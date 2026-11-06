@@ -11572,7 +11572,8 @@ and for the API's own uses.
 
 ## 208 — The game server's frames stall in a fight
 
-**Pending. Found 6 November reading 195's playtest; cause not known.** Belongs to **M6**, with 202. Nothing is blocking it.
+**In progress. The frame watch is built, and found a first answer before any fight: the stalls it caught were the game
+thread blocked on the hard disk (below). One fight will say whether the fight's stalls are the same.** Belongs to **M6**, with 202.
 This is what ADR-0018's gain is capped by: a hit can show no sooner than the server's next update.
 
 **What the staged server's log shows** (every line carries the frame counter; a 30 Hz server is 33 ms a frame):
@@ -11588,17 +11589,60 @@ reach the server (195, 209); the bolt came back in 136 ms where 198 had about 50
 stretches by the clock, because it is judged on simulated time (195).
 
 **What the log rules in and out, without proving a cause:**
-- **It follows the shooting, not merely two clients being open.** Both were running and the target still rolling in
-  the 12 s with none.
+- **It comes and goes with the fight, not merely with two clients being open**: both were running and the target still
+  rolling in the 12 s with none. **But not shot by shot.** Only 13 of the fight's 29 stalls have a shot in them, 21 are
+  within half a second of one (and half a second either side of 26 shots covers over half of those 45 s, so that is
+  little better than chance), the worst began half a second before a shot with none in the 3.6 s before it, and a
+  stall of 585 ms came 4 s before the first shot. So whatever it is goes with the fight, and is not the shot's handling.
 - **Not only the API's work on the same cores.** The stall around shot 5, 390 ms across one frame step, came with no API
   call in flight: the last was answered 2.6 s earlier, and shot 5 missed.
 - **Probably not the shot's own code.** From arrival to asking the API took 2 and 7 ms on shots 21 and 24, and up to 227
-  ms on others, for shots of the same length. Work that varies a hundredfold looks like waiting for a core, not like
-  work. Not proven: `ClearDistanceMetres` walks the terrain in 2 m steps on the game thread, and has never been timed.
+  ms on others, for shots of a similar length. Work that varies a hundredfold is waiting for something, not working.
+  Not proven: `ClearDistanceMetres` walks the terrain in 2 m steps on the game thread, and has never been timed.
 
-**Next, measure:** log any server frame over 100 ms with how long its network, actor tick and HTTP completions each
-took. Then one fight with both clients capped (`t.MaxFPS 60` in each console, no code), which separates a machine with
-no core to spare from the server's own work. Two clients, a server, the API and Postgres on eight cores is also not what
+### The frame watch, built 6 November
+Joe: "start on 208". `USpaceMMOFrameWatchSubsystem`, on the server and every client. Any frame over
+`SpaceMMO.FrameWatchMs` (100; 0 is off) logs a `FRAME:` line, and a `FRAMES:` summary every ten seconds says it ran.
+- **By stage**, from the engine's own delegates: waiting (before the world ticks: the tick-rate wait), receiving (packets
+  and RPCs), actors, sending, after (HTTP answers; drawing, on a client).
+- **Each both by the clock and as how long the game thread actually ran**, with how busy the machine was. That is the
+  point: ran most of it is the server's own work; ran none on a busy machine is waiting for a core; ran none on a quiet
+  machine is blocked on something. The clock alone reads the same for all three. Thread time comes from Windows
+  (`GetThreadTimes`), good to about 16 ms.
+- **Verified:** client suite 356 (3 new). A frame walked through by hand lands in the right stages and the line reads as
+  it should; summaries come every ten seconds and start over. `AWaitingThreadReadsAsNotRunning` is the measurement
+  itself, against the real clocks: a quarter-second's sleep and a quarter-second's spin must read differently. **Broken
+  on purpose, each failing:** a stage charged to the one being entered; a summary that never starts over; "running" read
+  off the clock (the sleep then read 0.251 s of running). Re-cooked, and seen running in the staged server, below.
+
+### Found before any fight, 6 November: D: is a spinning hard disk
+The rig (`scripts/rig-remote-drawing.ps1`, three headless clients, nothing rendering) run once to see the watch work
+found the server stalling with the game thread not running at all, on a machine with cores to spare:
+
+| The same 45 s rig | first run, after the cook | run again, files warm |
+|---|---|---|
+| slow frames | 6 | 1 |
+| worst | 952 ms | 787 ms |
+| game thread ran in them | **0 ms, all six** | 250 ms, the one |
+| machine busy | 22–68% | 100% |
+| where the time went | receiving, in five | waiting |
+
+- **Blocked, neither working nor short of a core.** So not what the section above guessed, for these.
+- **Each comes the first time something runs.** The first client's connection took 480 ms and the next two under 1 ms;
+  the first character's spawn 885 ms and the next two 1 ms. Warm, they vanish.
+- **`D:` is a Seagate ST2000DM001, 7,200 rpm.** The engine, both clients' binaries and content, the staged server, the
+  API and every log are on it. Postgres is on `C:`, a Samsung 990 PRO. A thread that misses the cache waits on a disk
+  head: no CPU, an idle-looking machine. Reads on `D:` in the warm run: 0.2 a second.
+- **What it may also explain, unproven:** the first hit's 2.6 s "between" in the API (202), which is 224 ms warm on an
+  idle machine, and 26-minute builds.
+- **Not shown: that a fight's stalls are this.** The rig's are all first-time. A fight's come and go for 45 s.
+- **Also found:** a re-cook deletes the staged server's logs. The fight of 6 November's `SpaceMMO.log` went with the
+  cook, after the numbers here were taken from it. Copy it first.
+
+**Next: one fight**, with the watch on and disk counters recording, a minute as usual and a minute with both clients at
+`t.MaxFPS 60`. Each `FRAME:` line then says which it is, and the counters say what `D:` was doing. If it is the
+disk, the fix is moving the project off `D:`; `C:` has 635 GB free, and a junction would keep every path in the scripts.
+Joe's call, and its size is not measured. Two clients, a server, the API and Postgres on eight cores is also not what
 players will have.
 
 ## 209 — A dodge's direction should travel with its press
