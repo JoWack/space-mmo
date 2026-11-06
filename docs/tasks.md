@@ -10695,7 +10695,30 @@ Each offered against alternatives, Claude's suggestion first:
   Clicking one opens it like a recipe row, showing the materials it needs against what is here and the credits; the
   bottom bar's note says what the maximum falls to ("max 100 → 98") and its button becomes "Repair Mining Laser
   250 cr", without the runs count. Offered against a sixth tab, and against a Repair button on the item in the
-  inventory and equipment screens while docked. The mock is the ASCII one Joe approved, in this session's question.
+  inventory and equipment screens while docked. The mock Joe approved, copied here on 6 November from the session's
+  question, where nothing would have kept it. Its numbers are illustrative and predate the rates below: a full repair
+  is 100 to 82 and 15 cr.
+  ```
+                      BORLASH
+   1 Market [2 Industry] 3 Quests 4 My orders 5 Ships
+
+   RECIPES
+    Ferrite Plate x2               40 s  refining lv 2
+    Crude Thruster x1          2 m 0 s  shipcrafting lv 3
+
+   JOBS
+    Ferrite Plate x2                   READY  [ Claim ]
+
+   REPAIRS
+    Laser Rifle    worn    [####......]   40 / 98
+   +------------------------------------------------+
+   | Mining Laser   worn    [..........] BROKEN 0/100|
+   |   Ferrite Plate 2/2   Crude Lens 0/1    250 cr  |
+   +------------------------------------------------+
+    Spare Laser    hangar  [########..]   82 / 100
+
+   max 100 -> 98       [ Repair Mining Laser  250 cr ]
+  ```
 - **Instant**: pay and it is done. Offered against a timed job in JOBS.
 - **The maximum lost is in proportion to what is restored**: 2 per 100, so topping up 90 to 98 costs almost
   nothing. Offered against a flat 2 per repair (the preview's), which makes never repairing until broken the thrifty
@@ -11488,9 +11511,8 @@ server owning the fight". Beyond the above it settles: reports every 2 s and whe
 at once and costed in one transaction, every report carrying an id the API applies once (writing behind without that
 is how MMOs duplicate things), and four stages, the per-hit endpoint kept until the switch so both can be fought.
 
-**Accepted 6 November**, Joe: "yes, I accept ADR-0018", answering "Do you accept ADR-0018, and is (a) your answer to
-point 6?". He named only the first half, so (a), the rule ported to C++ with shared cases, is Claude's reading of
-that yes: confirm it before 204 is built on it. ADR-0003 is marked amended and M6 names it. The stages are 204 to 207.
+**Accepted 6 November**, Joe: "yes, I accept ADR-0018", and of point 6, the rule ported to C++ with shared cases, "yes
+to (a)". ADR-0003 is marked amended and M6 names it. The stages are 204 to 207.
 
 **What the move was** (the plan as written before it, 20 October):
 - **Install PostgreSQL 17 on Windows as a service:** `winget install PostgreSQL.PostgreSQL.17`, EnterpriseDB's
@@ -11521,8 +11543,7 @@ kept for the next" warning in the server's log for a report that `Api.log` shows
 
 ## 204 — ADR-0018 stage 1: combat's rules in C++, kept equal by shared cases
 
-**Pending. Blocked on Joe confirming point 6's (a)** (202 says why it needs confirming). Belongs to **M6**.
-[ADR-0018](adr/0018-the-game-server-owns-the-fight.md) point 6. `Pvp.CanAttack`, `FactionSpace`'s zones and territory, and
+**Pending.** Belongs to **M6**. [ADR-0018](adr/0018-the-game-server-owns-the-fight.md) point 6. `Pvp.CanAttack`, `FactionSpace`'s zones and territory, and
 `Hits.Damage` ported to C++, about 360 lines of C# with comments, all pure. The C# suite writes a file of cases from the
 real faction space (positions, factions, protection, attack times, and the answer), and the client suite reads it and
 must agree, so neither copy drifts without a test going red. The C# stays the reference. Nothing calls the port yet.

@@ -44,9 +44,7 @@ every 30 s, and the API awards the XP (task 101).
 
 ## Decision
 
-Proposed by Claude and accepted by Joe on 6 November: "yes, I accept ADR-0018", answering a question that also asked
-whether (a) was his answer to point 6. So (a) stands below, and is the line to change if that reads too much into it;
-nothing is built on it yet.
+Proposed by Claude and accepted by Joe on 6 November: "yes, I accept ADR-0018", and of point 6, "yes to (a)".
 
 ### 1. The game server decides every hit and applies it at once
 
