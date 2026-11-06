@@ -1184,6 +1184,166 @@ FString FSpaceMMOBackendProtocol::MakeClaimJobBody(const int32 CharacterId, cons
 		TEXT("{\"characterId\":%d,\"jobId\":%lld}"), CharacterId, JobId);
 }
 
+FString FSpaceMMOBackendProtocol::MakeRepairBody(
+	const int32 CharacterId, const int32 StationId, const int64 ItemInstanceId)
+{
+	return FString::Printf(
+		TEXT("{\"characterId\":%d,\"stationId\":%d,\"itemInstanceId\":%lld}"), CharacterId, StationId, ItemInstanceId);
+}
+
+bool FSpaceMMOBackendProtocol::ParseRepairQuotes(const FString& Json, TArray<FBackendRepairQuote>& OutQuotes)
+{
+	TArray<TSharedPtr<FJsonValue>> Values;
+
+	if (!ParseArray(Json, Values))
+	{
+		return false;
+	}
+
+	OutQuotes.Reset();
+
+	for (const TSharedPtr<FJsonValue>& Value : Values)
+	{
+		if (!Value.IsValid())
+		{
+			continue;
+		}
+
+		const TSharedPtr<FJsonObject> Object = Value->AsObject();
+
+		FBackendRepairQuote Quote;
+
+		if (!Object.IsValid() || !ReadInt64(Object, TEXT("itemInstanceId"), Quote.ItemInstanceId)
+			|| Quote.ItemInstanceId <= 0)
+		{
+			continue;
+		}
+
+		Object->TryGetStringField(TEXT("itemKey"), Quote.ItemKey);
+		Object->TryGetStringField(TEXT("name"), Quote.Name);
+		Object->TryGetBoolField(TEXT("wornOut"), Quote.bWornOut);
+		Object->TryGetBoolField(TEXT("priced"), Quote.bPriced);
+
+		ReadInt64(Object, TEXT("creditsMinorUnits"), Quote.CreditsMinorUnits);
+
+		int64 Scratch = 0;
+
+		if (ReadInt64(Object, TEXT("itemDefId"), Scratch))
+		{
+			Quote.ItemDefId = static_cast<int32>(Scratch);
+		}
+
+		if (ReadInt64(Object, TEXT("category"), Scratch))
+		{
+			Quote.Category = ToEnum(Scratch, EBackendItemCategory::Raw, 8);
+		}
+
+		if (ReadInt64(Object, TEXT("style"), Scratch))
+		{
+			Quote.Style = ToEnum(Scratch, EBackendItemStyle::Common, 4);
+		}
+
+		if (ReadInt64(Object, TEXT("kind"), Scratch))
+		{
+			Quote.Kind = ToEnum(Scratch, EBackendInventoryKind::CharacterCarried, 3);
+		}
+
+		if (ReadInt64(Object, TEXT("condition"), Scratch))
+		{
+			Quote.Condition = static_cast<int32>(Scratch);
+		}
+
+		if (ReadInt64(Object, TEXT("maxConditionHundredths"), Scratch))
+		{
+			Quote.MaxConditionHundredths = static_cast<int32>(Scratch);
+		}
+
+		if (ReadInt64(Object, TEXT("conditionAfter"), Scratch))
+		{
+			Quote.ConditionAfter = static_cast<int32>(Scratch);
+		}
+
+		if (ReadInt64(Object, TEXT("maxConditionAfterHundredths"), Scratch))
+		{
+			Quote.MaxConditionAfterHundredths = static_cast<int32>(Scratch);
+		}
+
+		const TArray<TSharedPtr<FJsonValue>>* Materials = nullptr;
+
+		if (Object->TryGetArrayField(TEXT("materials"), Materials) && Materials != nullptr)
+		{
+			for (const TSharedPtr<FJsonValue>& Entry : *Materials)
+			{
+				const TSharedPtr<FJsonObject> Fields = Entry.IsValid() ? Entry->AsObject() : nullptr;
+
+				if (!Fields.IsValid())
+				{
+					continue;
+				}
+
+				FBackendRepairMaterial Material;
+
+				Fields->TryGetStringField(TEXT("itemKey"), Material.ItemKey);
+				Fields->TryGetStringField(TEXT("name"), Material.Name);
+
+				if (ReadInt64(Fields, TEXT("itemDefId"), Scratch))
+				{
+					Material.ItemDefId = static_cast<int32>(Scratch);
+				}
+
+				if (ReadInt64(Fields, TEXT("units"), Scratch))
+				{
+					Material.Units = static_cast<int32>(Scratch);
+				}
+
+				if (ReadInt64(Fields, TEXT("held"), Scratch))
+				{
+					Material.Held = static_cast<int32>(Scratch);
+				}
+
+				if (ReadInt64(Fields, TEXT("owedAfterTenThousandths"), Scratch))
+				{
+					Material.OwedAfterTenThousandths = static_cast<int32>(Scratch);
+				}
+
+				Quote.Materials.Add(Material);
+			}
+		}
+
+		OutQuotes.Add(Quote);
+	}
+
+	return true;
+}
+
+bool FSpaceMMOBackendProtocol::ParseRepairResult(const FString& Json, FBackendRepairResult& OutResult)
+{
+	const TSharedPtr<FJsonObject> Object = ParseObject(Json);
+
+	if (!Object.IsValid() || !ReadInt64(Object, TEXT("itemInstanceId"), OutResult.ItemInstanceId))
+	{
+		return false;
+	}
+
+	Object->TryGetBoolField(TEXT("destroyed"), OutResult.bDestroyed);
+
+	ReadInt64(Object, TEXT("creditsMinorUnits"), OutResult.CreditsMinorUnits);
+
+	int64 Scratch = 0;
+
+	if (ReadInt64(Object, TEXT("condition"), Scratch))
+	{
+		OutResult.Condition = static_cast<int32>(Scratch);
+	}
+
+	if (ReadInt64(Object, TEXT("maxConditionHundredths"), Scratch))
+	{
+		OutResult.MaxConditionHundredths = static_cast<int32>(Scratch);
+	}
+
+	return true;
+}
+
 bool FSpaceMMOBackendProtocol::ParseFactionSale(
 	const FString& Json, int32& OutQuantitySold, int64& OutPaidMinorUnits)
 {
@@ -2141,6 +2301,11 @@ FBackendFailure FSpaceMMOBackendProtocol::ClassifyFailure(const int32 HttpStatus
 	FBackendFailure Failure;
 	Failure.HttpStatus = HttpStatus;
 	Failure.Message = ExtractErrorMessage(Body);
+
+	if (const TSharedPtr<FJsonObject> Object = ParseObject(Body))
+	{
+		Object->TryGetStringField(TEXT("reason"), Failure.Reason);
+	}
 
 	if (HttpStatus == 0)
 	{

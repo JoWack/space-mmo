@@ -778,6 +778,8 @@ void USpaceMMOBackendClient::LogOut()
 	Characters.Reset();
 	Skills.Reset();
 	Inventory.Reset();
+	RepairQuotes.Reset();
+	RepairQuotesStationId = 0;
 	SelectedCharacterId = 0;
 
 	OnSessionChanged.Broadcast(false);
@@ -871,6 +873,8 @@ void USpaceMMOBackendClient::SelectCharacter(const int32 CharacterId)
 	{
 		Skills.Reset();
 		Inventory.Reset();
+		RepairQuotes.Reset();
+		RepairQuotesStationId = 0;
 	}
 
 	SelectedCharacterId = CharacterId;
@@ -1136,6 +1140,154 @@ void USpaceMMOBackendClient::ClaimJob(const int32 CharacterId, const int64 JobId
 				// work out which action forgot.
 				Self->FetchCharacters();
 			}
+		});
+}
+
+void USpaceMMOBackendClient::FetchRepairs(const int32 CharacterId, const int32 StationId)
+{
+	// Send says nothing to the callbacks with no session, so a repair waiting on this list would wait forever.
+	if (!Session.IsValid())
+	{
+		SettleRepair();
+
+		return;
+	}
+
+	const int32 Asked = ++RepairsAsked;
+
+	TWeakObjectPtr<USpaceMMOBackendClient> WeakThis(this);
+
+	Send(
+		TEXT("GET"),
+		FString::Printf(TEXT("/industry/repairs?characterId=%d&stationId=%d"), CharacterId, StationId),
+		FString(),
+		true,
+		[WeakThis, StationId, Asked](const FString& Body)
+		{
+			USpaceMMOBackendClient* Self = WeakThis.Get();
+
+			// Only the newest. A poll asked just before a repair can land after the list that followed it,
+			// and would put the repaired row back on screen.
+			if (Self == nullptr || Asked != Self->RepairsAsked)
+			{
+				return;
+			}
+
+			TArray<FBackendRepairQuote> Parsed;
+
+			if (FSpaceMMOBackendProtocol::ParseRepairQuotes(Body, Parsed))
+			{
+				Self->RepairQuotes = MoveTemp(Parsed);
+				Self->RepairQuotesStationId = StationId;
+			}
+
+			Self->SettleRepair();
+
+			Self->OnIndustryChanged.Broadcast();
+		},
+		FString(),
+		[WeakThis, Asked](const FBackendFailure& Failure)
+		{
+			USpaceMMOBackendClient* Self = WeakThis.Get();
+
+			if (Self == nullptr || Asked != Self->RepairsAsked)
+			{
+				return;
+			}
+
+			Self->SettleRepair();
+
+			// Anything else is a passing failure, and the last list is still the best there is.
+			if (Failure.Reason == TEXT("not_docked"))
+			{
+				Self->RepairQuotes.Reset();
+				Self->RepairQuotesStationId = 0;
+			}
+
+			Self->OnIndustryChanged.Broadcast();
+		});
+}
+
+void USpaceMMOBackendClient::SettleRepair()
+{
+	if (bRepairAnswered)
+	{
+		bRepairAnswered = false;
+		bRepairInFlight = false;
+	}
+}
+
+void USpaceMMOBackendClient::RepairItem(
+	const int32 CharacterId,
+	const int32 StationId,
+	const int64 ItemInstanceId,
+	TFunction<void(const FBackendRepairResult&)> OnRepaired,
+	TFunction<void(const FBackendFailure&)> OnRefused)
+{
+	if (bRepairInFlight || !Session.IsValid())
+	{
+		return;
+	}
+
+	bRepairInFlight = true;
+
+	TWeakObjectPtr<USpaceMMOBackendClient> WeakThis(this);
+
+	Send(
+		TEXT("POST"),
+		TEXT("/industry/repairs"),
+		FSpaceMMOBackendProtocol::MakeRepairBody(CharacterId, StationId, ItemInstanceId),
+		true,
+		[WeakThis, CharacterId, StationId, OnRepaired](const FString& Body)
+		{
+			USpaceMMOBackendClient* Self = WeakThis.Get();
+
+			if (Self == nullptr)
+			{
+				return;
+			}
+
+			Self->bRepairAnswered = true;
+
+			FBackendRepairResult Result;
+
+			// The server has done it by now, so a body that will not parse still refreshes everything below. What
+			// is lost is the sentence and the loadout refresh, which is why it says so.
+			if (!FSpaceMMOBackendProtocol::ParseRepairResult(Body, Result))
+			{
+				UE_LOG(LogSpaceMMOBackend, Warning, TEXT("Repair: done, but the answer could not be read: %s"), *Body);
+			}
+			else if (OnRepaired)
+			{
+				OnRepaired(Result);
+			}
+
+			Self->FetchRepairs(CharacterId, StationId);
+
+			// The item's condition, and the materials it took, are the inventory's.
+			Self->SelectCharacter(CharacterId);
+
+			// And the credits it took: anything that might touch the wallet refreshes it (ClaimJob says why).
+			Self->FetchCharacters();
+		},
+		FString(),
+		[WeakThis, CharacterId, StationId, OnRefused](const FBackendFailure& Failure)
+		{
+			USpaceMMOBackendClient* Self = WeakThis.Get();
+
+			if (Self == nullptr)
+			{
+				return;
+			}
+
+			Self->bRepairAnswered = true;
+
+			if (OnRefused)
+			{
+				OnRefused(Failure);
+			}
+
+			Self->FetchRepairs(CharacterId, StationId);
 		});
 }
 
@@ -1878,6 +2030,60 @@ void USpaceMMOBackendClient::UseSampleDataForLook()
 	Running.SecondsRemaining = 54;
 	Jobs.Add(Running);
 
+	// REPAIRS (task 196): one of everything the section can show, at the rates the server has, each opened by its
+	// own word (SpaceMMOLookPanels).
+	RepairQuotes.Reset();
+	RepairQuotesStationId = Borlash.Id;
+
+	auto Repair = [this](const int64 Id, const TCHAR* Name, const EBackendItemStyle Style, const EBackendInventoryKind Kind,
+		const int32 Condition, const int32 MaxHundredths, const int32 MaxAfterHundredths, const int64 Credits,
+		const TArray<TTuple<const TCHAR*, int32, int32>>& Materials)
+	{
+		FBackendRepairQuote Made;
+		Made.ItemInstanceId = Id;
+		Made.Name = Name;
+		Made.Style = Style;
+		Made.Kind = Kind;
+		Made.Condition = Condition;
+		Made.MaxConditionHundredths = MaxHundredths;
+		Made.ConditionAfter = MaxAfterHundredths / 100;
+		Made.MaxConditionAfterHundredths = MaxAfterHundredths;
+		Made.bPriced = true;
+		Made.CreditsMinorUnits = Credits;
+
+		for (const TTuple<const TCHAR*, int32, int32>& Material : Materials)
+		{
+			FBackendRepairMaterial Line;
+			Line.Name = Material.Get<0>();
+			Line.Units = Material.Get<1>();
+			Line.Held = Material.Get<2>();
+			Made.Materials.Add(Line);
+		}
+
+		RepairQuotes.Add(Made);
+	};
+
+	const EBackendInventoryKind Worn = EBackendInventoryKind::Equipped;
+	const EBackendInventoryKind Pockets = EBackendInventoryKind::CharacterCarried;
+	const EBackendInventoryKind Hangar = EBackendInventoryKind::StationHangar;
+
+	Repair(601, TEXT("Laser Rifle"), EBackendItemStyle::Martian, Worn, 40, 9820, 8776, 900,
+		{{TEXT("Ferrite Plate"), 1, 30}, {TEXT("Scrap Alloy"), 1, 18}});
+	Repair(602, TEXT("Crude Mining Laser"), EBackendItemStyle::Common, Worn, 0, 10000, 8200, 1500, {{TEXT("Scrap Alloy"), 2, 18}});
+	Repair(603, TEXT("Laser Rifle"), EBackendItemStyle::Terran, Pockets, 90, 10000, 9820, 200,
+		{{TEXT("Ferrite Plate"), 0, 30}, {TEXT("Scrap Alloy"), 0, 18}});
+	Repair(604, TEXT("Crude Mining Laser"), EBackendItemStyle::Common, Pockets, 96, 9890, 9854, 0, {{TEXT("Scrap Alloy"), 0, 18}});
+	Repair(607, TEXT("Laser Rifle"), EBackendItemStyle::Verdant, Hangar, 0, 10000, 8200, 1500,
+		{{TEXT("Ferrite Plate"), 1, 1}, {TEXT("Scrap Alloy"), 2, 0}});
+
+	// Destroyed by its repair, so nothing is charged and no materials are listed.
+	Repair(605, TEXT("Crude Mining Laser"), EBackendItemStyle::Common, Hangar, 0, 1100, 902, 0, {});
+	RepairQuotes.Last().bWornOut = true;
+
+	// Nothing makes it. None ships: it is here so the section can be looked at.
+	Repair(606, TEXT("Relic Blade"), EBackendItemStyle::Common, Hangar, 40, 10000, 8920, 0, {});
+	RepairQuotes.Last().bPriced = false;
+
 	// Quests: one finished and waiting to be handed in, and the next one on offer -- shown together to
 	// show both buttons, though in play the chain offers the next only after the last is handed in.
 	Journal.Reset();
@@ -2038,5 +2244,11 @@ void USpaceMMOBackendClient::UseSampleDataForLook()
 
 	UE_LOG(LogSpaceMMOBackend, Warning,
 		TEXT("Look: the panels are showing SAMPLE DATA (UseSampleDataForLook), docked at Borlash. Not a session."));
+}
+
+void USpaceMMOBackendClient::ClearRepairsForLook(const bool bAnswered)
+{
+	RepairQuotes.Reset();
+	RepairQuotesStationId = bAnswered ? DockedStationId : 0;
 }
 #endif

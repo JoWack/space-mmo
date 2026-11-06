@@ -404,6 +404,285 @@ TArray<FSpaceMMOJobRowText> FSpaceMMOStationWork::BuildJobRows(
 	return Rows;
 }
 
+namespace SpaceMMOStationWorkRepairs
+{
+	/** How finely the server keeps a maximum. "The whole part of the maximum" is this division, never a rounding. */
+	constexpr int32 HundredthsPerPoint = 100;
+
+	/** The names of what this repair is short of. */
+	TArray<FString> ShortOf(const FBackendRepairQuote& Quote)
+	{
+		TArray<FString> Short;
+
+		for (const FBackendRepairMaterial& Material : Quote.Materials)
+		{
+			if (Material.Held < Material.Units)
+			{
+				Short.Add(Material.Name);
+			}
+		}
+
+		return Short;
+	}
+
+	/** Named when there are one or two, as the recipe bar does; "materials" past that, or with none to name. */
+	FString ShortWords(const TArray<FString>& Short)
+	{
+		return Short.Num() >= 1 && Short.Num() <= 2 ? FString::Join(Short, TEXT(" and ")) : FString(TEXT("materials"));
+	}
+}
+
+FString FSpaceMMOStationWork::RepairPlace(const EBackendInventoryKind Kind)
+{
+	switch (Kind)
+	{
+	case EBackendInventoryKind::Equipped:
+		return TEXT("worn");
+
+	case EBackendInventoryKind::CharacterCarried:
+		return TEXT("pockets");
+
+	case EBackendInventoryKind::StationHangar:
+		return TEXT("hangar");
+
+	default:
+		return FString();
+	}
+}
+
+FString FSpaceMMOStationWork::RepairCredits(const int64 MinorUnits)
+{
+	if (MinorUnits <= 0)
+	{
+		return TEXT("free");
+	}
+
+	// The mock's "15 cr", not the market's "15.00 cr": a repair is rounded to the credit, so the digits
+	// after the point would only ever be noise on a button.
+	FString Credits = FSpaceMMOBackendProtocol::FormatCredits(MinorUnits);
+	Credits.RemoveFromEnd(TEXT(".00"));
+
+	return Credits + TEXT(" cr");
+}
+
+FString FSpaceMMOStationWork::MaximumFall(const int32 BeforeHundredths, const int32 AfterHundredths)
+{
+	using namespace SpaceMMOStationWorkRepairs;
+
+	const int32 Before = BeforeHundredths / HundredthsPerPoint;
+	const int32 After = AfterHundredths / HundredthsPerPoint;
+
+	if (Before != After)
+	{
+		return FString::Printf(TEXT("max %d → %d"), Before, After);
+	}
+
+	return FString::Printf(TEXT("max %d.%02d → %d.%02d"), Before, BeforeHundredths % HundredthsPerPoint, After,
+		AfterHundredths % HundredthsPerPoint);
+}
+
+const FBackendRepairQuote* FSpaceMMOStationWork::FindRepair(
+	const TArray<FBackendRepairQuote>& Quotes, const int64 ItemInstanceId)
+{
+	return Quotes.FindByPredicate(
+		[ItemInstanceId](const FBackendRepairQuote& Quote) { return Quote.ItemInstanceId == ItemInstanceId; });
+}
+
+TArray<FSpaceMMORepairRowText> FSpaceMMOStationWork::BuildRepairRows(
+	const TArray<FBackendRepairQuote>& Quotes, const int64 Selected)
+{
+	using namespace SpaceMMOStationWorkRepairs;
+
+	TArray<FSpaceMMORepairRowText> Rows;
+
+	for (const FBackendRepairQuote& Quote : Quotes)
+	{
+		FSpaceMMORepairRowText Row;
+
+		const int32 WholeMax = Quote.MaxConditionHundredths / HundredthsPerPoint;
+
+		Row.ItemInstanceId = Quote.ItemInstanceId;
+		Row.Name = Quote.Name;
+		Row.Style = Quote.Style;
+		Row.Place = RepairPlace(Quote.Kind);
+		Row.Condition = FString::Printf(TEXT("%d / %d"), Quote.Condition, WholeMax);
+		Row.Fraction = WholeMax > 0
+			? FMath::Clamp(static_cast<float>(Quote.Condition) / static_cast<float>(WholeMax), 0.0f, 1.0f)
+			: 0.0f;
+		Row.bBroken = Quote.Condition <= 0;
+		Row.bSelected = Selected != 0 && Quote.ItemInstanceId == Selected;
+
+		// What it takes only on the open row, for the reason a recipe's inputs are.
+		if (Row.bSelected)
+		{
+			if (Quote.bWornOut)
+			{
+				Row.Detail = TEXT("worn out: it cannot be repaired again");
+			}
+			else if (!Quote.bPriced)
+			{
+				Row.Detail = TEXT("nothing makes this, so no repair can be priced");
+			}
+			else
+			{
+				for (const FBackendRepairMaterial& Material : Quote.Materials)
+				{
+					// A share too small to reach a whole unit stays on the item's tab, which is most top-ups.
+					if (Material.Units > 0)
+					{
+						FSpaceMMORecipeInputText Line;
+
+						Line.Name = Material.Name;
+						Line.Held = Material.Held;
+						Line.Needed = Material.Units;
+
+						Row.Materials.Add(Line);
+					}
+				}
+
+				if (Row.Materials.Num() == 0)
+				{
+					Row.Detail = TEXT("no materials this time");
+				}
+
+				Row.Credits = RepairCredits(Quote.CreditsMinorUnits);
+			}
+		}
+
+		Rows.Add(Row);
+	}
+
+	return Rows;
+}
+
+FSpaceMMOStartBarText FSpaceMMOStationWork::BuildRepairBar(
+	const TArray<FBackendRepairQuote>& Quotes, const int64 Selected, const bool bConfirming, const bool bBusy)
+{
+	using namespace SpaceMMOStationWorkRepairs;
+
+	FSpaceMMOStartBarText Bar;
+
+	const FBackendRepairQuote* const Quote = Selected != 0 ? FindRepair(Quotes, Selected) : nullptr;
+
+	if (Quote == nullptr)
+	{
+		return Bar;
+	}
+
+	Bar.bRepair = true;
+	Bar.bCanPress = !bBusy;
+
+	// Worn out first, because the server is: it destroys the item before it ever looks for a recipe.
+	if (Quote->bWornOut)
+	{
+		Bar.bDestroys = true;
+		Bar.bShort = true;
+		Bar.Note = TEXT("worn out: this destroys it");
+		Bar.Label = bConfirming
+			? FString(TEXT("Click again to destroy"))
+			: FString::Printf(TEXT("Destroy %s"), *Quote->Name);
+
+		return Bar;
+	}
+
+	if (!Quote->bPriced)
+	{
+		Bar.bCanPress = false;
+		Bar.bShort = true;
+		Bar.Note = TEXT("cannot be repaired");
+		Bar.Label = FString::Printf(TEXT("Repair %s"), *Quote->Name);
+
+		return Bar;
+	}
+
+	Bar.Label = FString::Printf(TEXT("Repair %s %s"), *Quote->Name, *RepairCredits(Quote->CreditsMinorUnits));
+	Bar.Note = MaximumFall(Quote->MaxConditionHundredths, Quote->MaxConditionAfterHundredths);
+
+	// Short is said and the button stays pressable, as Start does: the server's refusal is the verdict.
+	const TArray<FString> Short = ShortOf(*Quote);
+
+	if (Short.Num() > 0)
+	{
+		Bar.bShort = true;
+		Bar.Note += FString::Printf(TEXT("  ·  short of %s"), *ShortWords(Short));
+	}
+
+	return Bar;
+}
+
+void FSpaceMMOStationWork::CloseRecipeRows(TArray<FSpaceMMORecipeRowText>& Rows)
+{
+	for (FSpaceMMORecipeRowText& Row : Rows)
+	{
+		Row.bSelected = false;
+		Row.Inputs.Reset();
+		Row.Tool.Reset();
+	}
+}
+
+ESpaceMMORepairPress FSpaceMMOStationWork::RepairPress(
+	const FBackendRepairQuote& Quote, const bool bConfirming, const bool bBusy)
+{
+	if (bBusy)
+	{
+		return ESpaceMMORepairPress::Nothing;
+	}
+
+	if (Quote.bWornOut)
+	{
+		return bConfirming ? ESpaceMMORepairPress::Send : ESpaceMMORepairPress::AskToConfirm;
+	}
+
+	return Quote.bPriced ? ESpaceMMORepairPress::Send : ESpaceMMORepairPress::Nothing;
+}
+
+FString FSpaceMMOStationWork::RepairDoneLine(const FBackendRepairQuote& Quote, const FBackendRepairResult& Result)
+{
+	using namespace SpaceMMOStationWorkRepairs;
+
+	return Result.bDestroyed
+		? FString::Printf(TEXT("%s wore out and is gone"), *Quote.Name)
+		: FString::Printf(TEXT("Repaired %s: %d / %d"), *Quote.Name, Result.Condition,
+			Result.MaxConditionHundredths / HundredthsPerPoint);
+}
+
+FString FSpaceMMOStationWork::RepairRefusalLine(const FBackendRepairQuote& Quote, const FBackendFailure& Failure)
+{
+	using namespace SpaceMMOStationWorkRepairs;
+
+	if (Failure.Reason == TEXT("not_docked"))
+	{
+		return TEXT("Dock at a station to repair");
+	}
+
+	if (Failure.Reason == TEXT("not_here"))
+	{
+		return FString::Printf(TEXT("%s is not here any more"), *Quote.Name);
+	}
+
+	if (Failure.Reason == TEXT("not_damaged"))
+	{
+		return FString::Printf(TEXT("%s needs no repair"), *Quote.Name);
+	}
+
+	if (Failure.Reason == TEXT("no_recipe"))
+	{
+		return FString::Printf(TEXT("Nothing makes %s, so it cannot be priced"), *Quote.Name);
+	}
+
+	if (Failure.Reason == TEXT("insufficient_items"))
+	{
+		return FString::Printf(TEXT("Short of %s for this repair"), *ShortWords(ShortOf(Quote)));
+	}
+
+	if (Failure.Reason == TEXT("insufficient_funds"))
+	{
+		return FString::Printf(TEXT("Not enough credits: this repair costs %s"), *RepairCredits(Quote.CreditsMinorUnits));
+	}
+
+	return Failure.Message.IsEmpty() ? FString::Printf(TEXT("Refused (%d)"), Failure.HttpStatus) : Failure.Message;
+}
+
 TArray<FSpaceMMOQuestRowText> FSpaceMMOStationWork::BuildQuestRows(
 	const TArray<FBackendJournalEntry>& Journal, const TArray<FBackendAvailableQuest>& Available)
 {
@@ -492,6 +771,18 @@ namespace SpaceMMOStationWorkRows
 			Widget->SetVisibility(bShown ? Visible : ESlateVisibility::Collapsed);
 		}
 	}
+
+	/** One part of an open row's second line, red when short of it. */
+	UTextBlock* Note(UWidgetTree* Tree, const FString& Words, const bool bShort)
+	{
+		UTextBlock* Part = Tree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
+		Part->SetText(FText::FromString(Words));
+
+		SpaceMMO::PanelLook::Apply(Part, SpaceMMO::Style::ETextRole::Note,
+			bShort ? TOptional<FLinearColor>(SpaceMMO::Style::ErrorRed()) : TOptional<FLinearColor>());
+
+		return Part;
+	}
 }
 
 // ---------------------------------------------------------------------------------------------------
@@ -518,13 +809,7 @@ void USpaceMMORecipeRow::SetRow(const FSpaceMMORecipeRowText& InRow)
 
 		auto Note = [this](const FString& Words, const bool bShort)
 		{
-			UTextBlock* Part = WidgetTree->ConstructWidget<UTextBlock>(UTextBlock::StaticClass());
-			Part->SetText(FText::FromString(Words));
-
-			SpaceMMO::PanelLook::Apply(Part, SpaceMMO::Style::ETextRole::Note,
-				bShort ? TOptional<FLinearColor>(SpaceMMO::Style::ErrorRed()) : TOptional<FLinearColor>());
-
-			return Part;
+			return SpaceMMOStationWorkRows::Note(WidgetTree, Words, bShort);
 		};
 
 		bool bPicker = false;
@@ -739,6 +1024,94 @@ void USpaceMMOJobRow::Claim()
 	{
 		Overlay->ClaimJob(Row.JobId);
 	}
+}
+
+// ---------------------------------------------------------------------------------------------------
+// Repair row
+
+void USpaceMMORepairRow::SetOwningOverlay(USpaceMMOStationOverlay* const Overlay)
+{
+	OwningOverlay = Overlay;
+}
+
+void USpaceMMORepairRow::SetRow(const FSpaceMMORepairRowText& InRow)
+{
+	Row = InRow;
+
+	SpaceMMOStationWorkRows::SetText(NameText, Row.Name);
+	SpaceMMOStationWorkRows::SetText(PlaceText, Row.Place);
+	SpaceMMOStationWorkRows::SetText(ConditionText, Row.Condition);
+
+	SpaceMMO::ItemStyleTag::Apply(StyleTagText, Row.Style);
+
+	if (ConditionBar != nullptr)
+	{
+		ConditionBar->SetPercent(Row.Fraction);
+	}
+
+	if (BrokenText != nullptr)
+	{
+		BrokenText->SetVisibility(Row.bBroken ? ESlateVisibility::HitTestInvisible : ESlateVisibility::Hidden);
+	}
+
+	if (InputsBox != nullptr)
+	{
+		InputsBox->ClearChildren();
+
+		for (const FSpaceMMORecipeInputText& Material : Row.Materials)
+		{
+			InputsBox->AddChild(SpaceMMOStationWorkRows::Note(WidgetTree,
+				FString::Printf(TEXT("%s %d/%d"), *Material.Name, Material.Held, Material.Needed), Material.IsShort()));
+		}
+
+		if (!Row.Detail.IsEmpty())
+		{
+			InputsBox->AddChild(SpaceMMOStationWorkRows::Note(WidgetTree, Row.Detail, false));
+		}
+
+		if (!Row.Credits.IsEmpty())
+		{
+			InputsBox->AddChild(SpaceMMOStationWorkRows::Note(WidgetTree, Row.Credits, false));
+		}
+
+		// Words only: a click on them opens the row like a click anywhere else on it.
+		SpaceMMOStationWorkRows::Show(InputsBox, InputsBox->GetChildrenCount() > 0, ESlateVisibility::HitTestInvisible);
+	}
+
+	RequestRestyle();
+}
+
+SpaceMMO::Style::ERowLook USpaceMMORepairRow::Look() const
+{
+	return Row.bSelected ? SpaceMMO::Style::ERowLook::Selected : Super::Look();
+}
+
+void USpaceMMORepairRow::StyleTexts(const SpaceMMO::Style::ERowLook InLook)
+{
+	using namespace SpaceMMO;
+
+	PanelLook::Apply(NameText, Style::ETextRole::Body);
+
+	// Restyled with the row, so the tag keeps its world's colour over the row's own text colour.
+	ItemStyleTag::Apply(StyleTagText, Row.Style);
+
+	PanelLook::ApplyFigure(PlaceText, Style::ETextRole::Figure, 90.0f);
+	PanelLook::ApplyFigure(ConditionText, Style::ETextRole::Figure, 110.0f);
+	PanelLook::ApplyFigure(BrokenText, Style::ETextRole::Column, 90.0f);
+	PanelLook::Apply(BrokenText, Style::ETextRole::Column, Style::ErrorRed());
+	PanelLook::ApplyBar(ConditionBar);
+}
+
+FReply USpaceMMORepairRow::NativeOnMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event)
+{
+	if (USpaceMMOStationOverlay* Overlay = OwningOverlay.Get())
+	{
+		Overlay->SelectRepair(Row.ItemInstanceId);
+
+		return FReply::Handled();
+	}
+
+	return FReply::Unhandled();
 }
 
 // ---------------------------------------------------------------------------------------------------

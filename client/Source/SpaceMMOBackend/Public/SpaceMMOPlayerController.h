@@ -207,6 +207,9 @@ public:
 	 * numbers (task 194). SignedInElsewhere and Disconnected are the panel a window shows once its session is over
 	 * (task 199).
 	 *
+	 * Station Industry takes a word for REPAIRS (task 196), scrolled to it: repair, topup, free, wornout, confirm,
+	 * unpriced and repairshort each open the sample row that shows them; nodamage and checking empty the section.
+	 *
 	 * With "shot", the screen is captured with its interface three seconds later -- once the rows have been
 	 * built -- to Saved/Screenshots/LookPanels_<view>.png, and the game quits two seconds after that. A dev
 	 * build's look check, like SpaceMMOShowMenu: nothing is sent, and it is never in a shipping build.
@@ -311,6 +314,8 @@ public:
 	void GetStationWork(
 		TArray<struct FSpaceMMORecipeRowText>& OutRecipes,
 		TArray<struct FSpaceMMOJobRowText>& OutJobs,
+		TArray<struct FSpaceMMORepairRowText>& OutRepairs,
+		bool& bOutRepairsAnswered,
 		TArray<struct FSpaceMMOQuestRowText>& OutQuests,
 		struct FSpaceMMOStartBarText& OutStartBar) const;
 
@@ -330,6 +335,34 @@ public:
 	void StartSelectedJob();
 
 	void ClaimJob(int64 JobId);
+
+	/**
+	 * Opens a damaged item's row in REPAIRS (task 196), which shuts any open recipe: one row is open on the
+	 * tab, and the bar under the list is about that one.
+	 */
+	void SelectRepair(int64 ItemInstanceId);
+
+	/** Which repair row is open, or 0 for none, which leaves the bar the selected recipe's. */
+	int64 GetSelectedRepair() const { return SelectedRepairInstanceId; }
+
+	/** The bar's button: Repair when a repair row is open, Start otherwise. */
+	void PressStartBar();
+
+	/** Whether the repair that destroys an item has had its first press. */
+	bool IsConfirmingDestroy() const { return ConfirmingDestroyInstanceId != 0; }
+
+	/** Gives the repair that destroys this item its first press: the button now asks. */
+	void ArmDestroyConfirm(int64 ItemInstanceId) { ConfirmingDestroyInstanceId = ItemInstanceId; }
+
+	/** Takes back that first press. Choosing another row, another tab or another screen does. */
+	void CancelRepairConfirm() { ConfirmingDestroyInstanceId = 0; }
+
+	/**
+	 * What follows a repair the server carried out: says what happened, shuts the row, and asks the game
+	 * server to read the loadout again. It reads it only on joining or when asked, and fires nothing while
+	 * it holds no weapon, so without that a repaired rifle stays silent until the next sign-in.
+	 */
+	void HandleRepaired(const FBackendRepairQuote& Quote, const FBackendRepairResult& Result);
 
 	void HandInQuest(const FString& QuestKey, const FString& QuestName);
 
@@ -837,6 +870,18 @@ private:
 	 * the next build, and comes back if the goods do.
 	 */
 	TOptional<EBackendItemStyle> PickedMainStyle;
+
+	/** The open repair row (task 196), or 0. Kept by item rather than by place in a list that keeps being re-read. */
+	int64 SelectedRepairInstanceId = 0;
+
+	/** The repair that destroys, once it has had its first press, or 0 (Joe, 6 November: two presses). */
+	int64 ConfirmingDestroyInstanceId = 0;
+
+	/** The repair list, if it was answered for where the player is docked; empty, and not answered, otherwise. */
+	const TArray<FBackendRepairQuote>& RepairsHere(bool& bOutAnswered) const;
+
+	/** Sends the open repair, or arms it first when it destroys. */
+	void RepairSelected(const FBackendRepairQuote& Quote);
 
 #if !UE_BUILD_SHIPPING
 	/** SpaceMMOLookPanels Flight: show the flight HUD on foot, over sample figures (task 173). */

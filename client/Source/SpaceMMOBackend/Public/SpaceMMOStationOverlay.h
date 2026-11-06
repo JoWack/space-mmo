@@ -548,8 +548,16 @@ public:
 	/** The selected recipe's main input's ◂ (-1) and ▸ (+1): which style to make it from (task 187). */
 	void StepMainInputStyle(int32 Direction);
 	void ClaimJob(int64 JobId);
+
+	/** Opens a damaged item's row in REPAIRS (task 196). */
+	void SelectRepair(int64 ItemInstanceId);
 	void HandInQuest(const FString& QuestKey, const FString& QuestName);
 	void AcceptQuest(const FString& QuestKey);
+
+#if !UE_BUILD_SHIPPING
+	/** SpaceMMOLookPanels: REPAIRS is at the foot of the list, so a capture of it wants the list scrolled there. */
+	void ScrollIndustryToEndForLook() { bLookScrollIndustry = true; }
+#endif
 
 	/** Picks the item whose book is shown below the list. */
 	void SelectMarketItem(int32 ItemDefId);
@@ -753,6 +761,9 @@ protected:
 	TSubclassOf<USpaceMMOJobRow> JobRowClass;
 
 	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "SpaceMMO|HUD")
+	TSubclassOf<USpaceMMORepairRow> RepairRowClass;
+
+	UPROPERTY(EditDefaultsOnly, BlueprintReadOnly, Category = "SpaceMMO|HUD")
 	TSubclassOf<USpaceMMOQuestRow> QuestRowClass;
 
 	/**
@@ -764,6 +775,10 @@ protected:
 
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<class UTextBlock> StartNote;
+
+	/** The box round the count, gone while the bar is a repair's: a repair has no runs (task 196). */
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<class UWidget> RunsBox;
 
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<class UButton> RunsLess;
@@ -864,6 +879,20 @@ private:
 
 	/** So the order list is asked for on opening the tab rather than every tick. */
 	bool bRequestedMyOrders = false;
+
+	/**
+	 * Which station REPAIRS was last asked for, or 0: asked on opening the Industry tab and on arriving
+	 * somewhere with it open. The poll keeps it fresh after that. A station rather than a bool for
+	 * ListedStationId's reason.
+	 */
+	int32 RepairsAskedStationId = 0;
+
+	/** Whether the Start button is drawn plain, for the repair that destroys. Set only when it changes. */
+	bool bStartButtonPlain = false;
+
+#if !UE_BUILD_SHIPPING
+	bool bLookScrollIndustry = false;
+#endif
 
 	/** Which item's book is shown, or 0. */
 	int32 SelectedItemDefId = 0;

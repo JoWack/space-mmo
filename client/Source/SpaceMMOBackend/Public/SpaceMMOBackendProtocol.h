@@ -118,6 +118,15 @@ public:
 	/** Parses a JSON array of industry jobs. */
 	static bool ParseIndustryJobs(const FString& Json, TArray<FBackendIndustryJob>& OutJobs);
 
+	/**
+	 * Parses the REPAIRS list (task 196). An item with no instance id is dropped: a repair names one, so a
+	 * row without it would offer a button that could only ever be refused.
+	 */
+	static bool ParseRepairQuotes(const FString& Json, TArray<FBackendRepairQuote>& OutQuotes);
+
+	/** Reads what a repair did. False when the answer has no item in it. */
+	static bool ParseRepairResult(const FString& Json, FBackendRepairResult& OutResult);
+
 	/** Parses one station's order book for one item. */
 	static bool ParseBook(const FString& Json, TArray<FBackendBookEntry>& OutEntries);
 
@@ -186,6 +195,9 @@ public:
 
 	/** JSON body for claiming a job. */
 	static FString MakeClaimJobBody(int32 CharacterId, int64 JobId);
+
+	/** JSON body for repairing one item at a station (task 196). */
+	static FString MakeRepairBody(int32 CharacterId, int32 StationId, int64 ItemInstanceId);
 
 	/**
 	 * Reads what a faction standing order actually took and paid.
