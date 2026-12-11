@@ -22,11 +22,15 @@ def run(t):
     t.A.rejoin(place_on(capital))
     t.check("stands at Borlash", bool(t.A.until(lambda s: s["me"].get("on_ground"), 30)), "never landed")
     t.A.do("wait", seconds=5)
+    # On by default: nobody has touched the switch yet.
+    t.check("the sky is up by default", bool(t.A.logged(r"Sky: raised, clouds on")), "no 'Sky: raised, clouds on' before any console command")
+
+    t.A.console("SpaceMMO.Sky 0")
+    t.A.do("wait", seconds=2)
     t.shot("A", "capital_without_sky")
 
     t.A.console("SpaceMMO.Sky 1")
     t.A.do("wait", seconds=2)
-    t.check("the sky went up", bool(t.A.logged(r"Sky: raised, clouds on")), "no 'Sky: raised, clouds on' in the log")
     t.check("over the Capital", bool(t.A.logged(r"Sky: over '%s'" % capital["key"])), "no 'Sky: over' line for it")
 
     for hour in HOURS:

@@ -1,10 +1,12 @@
 """
 Pictures of the Rooftop Predator's clips for review (task 217), in a background Blender:
 
-    blender.exe --background <dir>/animated.blend --python tools/creatures/predator_preview.py -- <dir> [clip ...] [--stills]
+    blender.exe --background <dir>/animated.blend --python tools/creatures/predator_preview.py -- <dir> [clip ...] [--stills] [--angles]
 
 A video of each clip over a floor of lines a quarter-metre apart, moving at the speed the clip was made for: a paw on
 the ground should stay on its line, and one that slides is wrong. --stills writes six frames a clip instead.
+--angles writes the clip's last frame from behind, from either side and from above: the review camera stands at the
+front-left, and the dead pose's hind feet were wrong in a way it never showed.
 Also the wireframe, from the side and from above.
 """
 
@@ -18,6 +20,7 @@ from mathutils import Matrix, Vector
 args = sys.argv[sys.argv.index("--") + 1:]
 DIR = args[0]
 STILLS = "--stills" in args
+ANGLES = "--angles" in args
 ONLY = [a for a in args[1:] if not a.startswith("--")]
 
 sc = bpy.context.scene
@@ -89,6 +92,15 @@ def play(name):
 
 for name in ONLY or [a.name for a in bpy.data.actions if a.slots]:
     frames = play(name)
+    if ANGLES:
+        sc.render.image_settings.file_format = "PNG"
+        sc.frame_set(sc.frame_end)
+        for view, loc in (("behind", (0.3, 4.2, 1.3)), ("left", (3.8, 0.2, 1.0)), ("right", (-3.8, 0.2, 1.0)),
+                          ("above", (0.4, 0.25, 4.5))):
+            aim(loc, (0, 0.15, 0.25))
+            sc.render.filepath = "%s/angle_%s_%s.png" % (DIR, name, view)
+            bpy.ops.render.render(write_still=True)
+        continue
     if STILLS:
         sc.render.image_settings.file_format = "PNG"
         for k in range(6):
@@ -121,7 +133,7 @@ for name in ONLY or [a.name for a in bpy.data.actions if a.slots]:
     bpy.ops.render.render(animation=True)
     print("VIDEO", name, sc.frame_end - sc.frame_start + 1)
 
-if not ONLY and not STILLS:
+if not ONLY and not STILLS and not ANGLES:
     # The wireframe: the body in grey with every edge drawn over it.
     arm.animation_data.action = None
     for pb in arm.pose.bones:

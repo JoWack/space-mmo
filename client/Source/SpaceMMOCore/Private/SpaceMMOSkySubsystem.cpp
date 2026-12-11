@@ -13,8 +13,8 @@
 
 namespace
 {
-	/** Off until Joe has seen it (task 212). */
-	int32 GSky = 0;
+	/** On by default since Joe saw it, 11 December (task 212). 0 brings back the black sky and the old light. */
+	int32 GSky = 1;
 
 	FAutoConsoleVariableRef CVarSky(
 		TEXT("SpaceMMO.Sky"),

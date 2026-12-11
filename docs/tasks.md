@@ -11817,12 +11817,13 @@ game afterwards: Verdance green, Grimhold black, the Capital pale grey.
 
 ## 212 — A sky
 
-**Built behind a switch, waiting on Joe's yes (11 December).** Belongs to **M7**. Every world's sky is black, day and night, and nothing on any of them says otherwise.
+**On by default since 11 December, on Joe's yes; stars, per-world air and the server's clock still to do.** Belongs to **M7**. Every world's sky is black, day and night, and nothing on any of them says otherwise.
 First of the Capital's tasks ([worlds/capital.md](worlds/capital.md)): the largest part of every picture, what the others
 are judged under, and built once for five worlds. Air, sun, clouds, and a day that turns, with each world's own colours
 in `data/` beside its palette. Show Joe before building.
 
-**Built 11 December, behind `SpaceMMO.Sky` (default 0) until Joe has seen it.** `USpaceMMOSkySubsystem` puts the
+**Built 11 December behind `SpaceMMO.Sky`, and switched on by default the same day when Joe had seen the pictures.**
+`SpaceMMO.Sky 0` still brings back the black sky and the old light, for comparing. `USpaceMMOSkySubsystem` puts the
 engine's sky atmosphere and volumetric clouds on the nearest body's centre (`PlanetCenterAtComponentTransform`, a ground
 radius of 20 km, which the engine takes down to 0.1 km), moves them when the render origin rebases, and turns the key
 light to the sun. Turning the switch off destroys both and puts the key light and ambient back as they were: a playtest
@@ -11844,8 +11845,10 @@ took the same picture before and after and they match.
   dark night with the city's lights, clouds over both Borlash and Terra. The first run's pictures were taken while
   shaders compiled and had no clouds; the second, with them warm, did. **Still wrong, and not the sky's:** the
   Capital's ground is near-white by day, which is the exposure (bias 8, manual) and 213's palette.
-- **Not done:** stars at night, each world's own air colour in `data/`, the hour from the server, and switching it on
-  by default, which waits on Joe's yes.
+- **On by default.** The playtest scenario now checks the sky is up before anyone touches the switch, then takes its
+  picture without it by turning it off.
+- **Not done:** stars at night, each world's own air colour in `data/`, and the hour from the server, with a day
+  length that is Joe's to choose.
 
 ## 213 — The Capital's ground
 
@@ -11873,7 +11876,8 @@ Fighting is 218.
 
 ## 217 — The Rooftop Predator, ready for the game
 
-**Made, and sent to Joe for review, 11 December; not yet in the game.** Belongs to **M6**. The first of five: a light
+**Joe approved the look and the clips on 11 December, all but Die, which was redone the same day and sent back; not yet
+in the game.** Belongs to **M6**. The first of five: a light
 mesh with the detail baked in, its size, a skeleton, and its clips. **Measured 11 December:** 1.5 million triangles, one
 mesh, one 4096 texture set, no skeleton, no clips; the other four the same. The wireframe and the clips go to Joe before
 they go in the game.
@@ -11896,7 +11900,14 @@ videos). The editable source is `client/RawContent/Creatures/RooftopPredator/ani
   measured on every frame. Only paws in the air fall short: up to 10 cm in Rake's swipes and 6 cm in Pounce's flight.
 - **Known weak:** the unwrap is Blender's automatic one, thousands of small islands; it wastes texture and may show seams
   far off. A hand unwrap is the fix if it does. The Run is a plain gallop, not yet looked at against reference.
-- **Next, on Joe's yes:** export, import onto its own skeleton in Unreal with root motion on Pounce, and put it in the
+- **Die, redone after Joe's review:** "the feet stick up weird in the back". The review camera stands at the front left
+  and never showed it. From behind (`predator_preview.py ... Die --angles`, added for this), the hind paws had been
+  kept in a standing pose under hips that drop half a metre. The legs folded into a crouch, and the left one, lifted
+  clear because the body rolls, ended in the air with its toes up, because the toes hold a world orientation that
+  ignored the paw tipping. Now the hind legs go limp: they slide back, each paw tips until it lies flat behind the
+  hock, and the toes turn with it to trail. Mid-fall the paws leave the ground, so the toes knuckle over as they drag
+  rather than swinging through the floor. Every leg still reaches where it is sent (0.0 cm worst).
+- **Next, on Joe's yes to the new Die:** export, import onto its own skeleton in Unreal with root motion on Pounce, and put it in the
   world for the playtester to look at. 216 and 218 are what make it move and fight.
 
 ## 218 — Fighting creatures
@@ -11916,3 +11927,22 @@ gives, how long it stays, and whether only the killer may gather it.
 **Pending, after the Capital.** Belongs to **M7**. Terra, Verdance, Ares and Grimhold each get a page in `docs/worlds`,
 then ground, plants or none, water or none, and creatures of their own, each from Joe's board for it. The sky, the
 scatter and the creatures are built by then; this is mostly art and content. To be split into a task a world.
+
+## 221 — Move the engine and the project off the hard disk
+
+**In progress, 11 December. Joe chose `H:`.** Belongs to no milestone: it is the machine, not the game. 208 found
+`D:` is a 7,200 rpm disk and the game's first-time stalls were the game thread waiting on it, and a one-line change
+took a 13-minute build the day this was decided.
+
+- **Measured 11 December:** the engine (`D:\Programming\UnrealEngineSource`) 320.5 GB in 477,671 files, of which
+  plugins 153, binaries 49, source 40, build products 36, git 31; the project 34.5 GB, of which 23.6 GB is build
+  products; Joe's art (`D:\Documents\SpaceMMOAssets`) 1.7 GB, left where it is. `H:` is an NVMe drive with 636 GB free
+  once Joe had cleared it.
+- **The local shader and asset cache moves with the engine.** A source engine keeps it in `Engine/DerivedDataCache`
+  (`BaseEngine.ini`, `[DerivedDataBackendGraph] Local`), not under `%LOCALAPPDATA%`.
+- **How:** `robocopy` each folder to the same path on `H:`, rename the `D:` original out of the way, and leave a
+  directory junction at the old path. Every script, build command, `.uproject` association and git worktree keeps its
+  `D:` path. A last `robocopy` pass with nothing running catches what changed during the long copy.
+- **The project's swap needs every Claude session closed.** A process whose working directory is inside a folder
+  stops Windows renaming it, and this session's is the project.
+- **The `D:` copies are deleted only after a week of normal use**, and only on Joe's word.

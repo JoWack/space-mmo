@@ -297,6 +297,9 @@ def hurt(t, d):
     tail(wave=18 * hit, lift=10 * hit, phase=t * 30)
 
 
+HIND_DEAD = {"hl": (Vector((0.14, 0.40, 0.0)), 105.0, 165.0), "hr": (Vector((-0.06, 0.46, 0.0)), 105.0, 165.0)}
+
+
 def die(t, d):
     rear = key(t, [(0, 0.0), (0.22, 1.0), (0.4, 0.0)])
     fall = key(t, [(0.25, 0.0), (0.95, 1.0)])
@@ -306,11 +309,19 @@ def die(t, d):
     world_rot("chest", roll=-6 * fall)
     world_rot("neck", pitch=20 * rear - 26 * head_down, yaw=12 * head_down)
     world_rot("head", pitch=8 * rear - 8 * head_down, roll=-25 * head_down)
-    # It rolls onto its right side, so the left hind leg comes off the ground with it rather than reaching for it.
-    spread = {"fl": Vector((0.12, -0.40, 0)), "fr": Vector((-0.02, -0.30, 0)), "hl": Vector((0.06, 0.22, 0.16)),
-              "hr": Vector((0.0, 0.32, 0))}
-    for leg in LEGS:
+    spread = {"fl": Vector((0.12, -0.40, 0)), "fr": Vector((-0.02, -0.30, 0))}
+    for leg in ("fl", "fr"):
         place_leg(leg, NEUTRAL[leg] + spread[leg] * fall + Vector((0, 0, 0.02 * fall)), -12 - 28 * fall, 20 * fall)
+    # The hind legs go limp. They slide back as the hips come down, and each paw tips over until it lies flat with its
+    # sole to the sky and its toes trailing, as a cat's do when it lies down. Kept in a standing pose under hips half a
+    # metre lower, they folded into a crouch with one paw in the air and its toes up (Joe, 11 December).
+    # HIND_DEAD: how far back and out each ball goes, how far the paw tips (pastern from pointing up to lying forward
+    # along the ground), and how far the toes turn (from forward to trailing back). The paws leave the ground while
+    # they tip, so the toes knuckle over as they drag rather than swinging through the floor.
+    drag = math.sin(math.pi * fall)
+    for leg, (reach, tip, toes) in HIND_DEAD.items():
+        ball = NEUTRAL[leg] + reach * fall + Vector((0, 0, 0.09 * drag - 0.03 * fall))
+        place_leg(leg, ball, -12 + (tip + 12) * fall, toes * fall)
     tail(wave=8 * (1 - fall), droop=26 * fall, phase=t * 10)
 
 
