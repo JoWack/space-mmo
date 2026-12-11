@@ -770,6 +770,18 @@ which need a source build. See §2.
 
 ---
 
+## Playtesting without a player
+
+Compile, then:
+
+    python tools/playtest/playtest.py up
+    python tools/playtest/playtest.py run smoke
+    python tools/playtest/playtest.py down
+
+It brings up a private game, with nothing of yours in it, and plays it (task 210). `run` alone does every scenario in
+`tools/playtest/scenarios`; `do A shot name=look` takes a picture; the rest is in the script's docstring. Everything it
+leaves is in `client/Saved/Playtest`. Or ask Claude to have the playtester agent check something.
+
 ## Working with the repo
 
 ```bash

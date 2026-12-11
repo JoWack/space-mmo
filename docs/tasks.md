@@ -11662,3 +11662,101 @@ outlast nothing, and its comment says otherwise until then.
 
 **Ruled out:** a hop reaching the server for any other reason. The 24 presses that arrived within 301 ms were all
 rolls, and the 2 that took longer than the hold were both hops.
+
+## 210 — An agent that playtests the game
+
+**Built 11 December.** Joe: *"I would love an agent to automate the user testing that I'm currently required to do."*
+
+`tools/playtest/playtest.py` runs a private game and plays it: its own database (`spacemmo_playtest`), API (5091),
+server (7799) and accounts, and clients that draw on the real graphics card to no window. Commands reach a client
+through `USpaceMMOPlaytestDriver`, which is there only with `-PlaytestDir=`: it presses keys and clicks **through Slate,
+as a hand does**, so what is tested includes the binding, the focus and the screen in the way. It answers with the
+words on the screen and where they are, where the character is, and pictures. `.claude/agents/playtester.md` is the agent.
+
+- **No cook.** Server and clients run from the editor's build, so compile and go: up in about 45 s warm.
+- **Scenarios** in `tools/playtest/scenarios`: `smoke` (15 checks: walk, sprint, three screens, gather scrap) and `worlds`
+  (stands on all five and takes a picture).
+- **Verified:** both run and their pictures looked at. Client suite 358. `SpaceMMO.Playtest.SteersTowardWhatItIsSentTo`
+  covers the steering's signs.
+
+**What went wrong building it, each a way for it to lie or do harm:**
+- **It overwrote Joe's remembered sign-in**, `client/Saved/session.txt`, with a playtest account's. Sign-ins are only
+  signatures and the playtest API had Joe's signing key, so his next game would have opened as whoever is account 1 in
+  his database. Now its API has its own key, and `up` fails if that file changes. **The cause was a bug in the game**,
+  fixed: the login screen, which exists behind every sign-in, remembered one made from a credentials file too.
+- **"E mines it" passed on the prompt's own words.** Looks in the inventory now.
+- **The API's service secret is in user secrets**, which outrank `ServiceSecretFile`; the environment outranks both.
+- **A server is ready when it ticks** (a `FRAMES:` line), not when its socket opens, which can be minutes earlier.
+- **`-DisablePython`**, or editor add-ons hold it up for minutes.
+
+**It cannot tell:** whether a cook works, what real players' frame times are (everything shares one machine), how
+anything feels, or sound.
+
+## 211 — All five worlds were drawn in Ares' colours
+
+**Done 11 December; found by 210's first tour.** Belongs to **M7**, with 123. Verdance and Grimhold both drew red-brown.
+On a client the palette arrives a frame before the planet's `BeginPlay`, which put the plain material back over it. Joe's
+own log of 6 November has the same order, so every networked game had it. The log said each world was "painted", and
+each had been.
+
+Two faults, either enough alone: `ApplyTerrainMaterial` replaced the painted instance, and `SetTerrainPalette`, coming
+first, painted an instance of the engine's placeholder, which takes any parameter and draws none.
+`SpaceMMO.Terrain.PaletteReachesTheGroundInEitherOrder` tries both orders, and failed on the old one. Seen in the running
+game afterwards: Verdance green, Grimhold black, the Capital pale grey.
+
+## 212 — A sky
+
+**Pending.** Belongs to **M7**. Every world's sky is black, day and night, and nothing on any of them says otherwise.
+First of the Capital's tasks ([worlds/capital.md](worlds/capital.md)): the largest part of every picture, what the others
+are judged under, and built once for five worlds. Air, sun, clouds, and a day that turns, with each world's own colours
+in `data/` beside its palette. Show Joe before building.
+
+**To find out first:** whether the engine's sky atmosphere can take a planet this small (20 km) and a world whose up
+changes as you walk. It can be centred on a point, which is the half that matters; the rest is not tried. One can be
+drawn at a time, so it follows the nearest body. Where the sun is now is also why three of four starts are dark.
+
+## 213 — The Capital's ground
+
+**Pending, after 212.** Belongs to **M7**. Textures where 121 left flat colours, on the channels it left for them. And
+its palette: the board is green and stone, `origin.json` is grey, and grey is what 211 showed. Textures per world are
+then content, as the palette is.
+
+## 214 — The Capital's plants
+
+**Pending, after 213.** Belongs to **M7**. Grass, bushes and trees scattered by every client from the terrain function, as
+121 sketched: no content, no network, and nothing to gather. Trees are the exception if a player cannot walk through
+one, because the server then has to agree where it is (ADR-0013): decide before building.
+
+## 215 — The Capital's sea
+
+**Pending.** Belongs to **M7**. The board says 68% water. The cheap way is a sphere at a sea level, with the ground
+showing where it is higher; what makes it expensive is walking into it, which the server adjudicates. Joe to say: a
+shore that stops you, wading, or swimming.
+
+## 216 — Creatures: zones, roaming, chasing
+
+**Pending Joe's yes to [worlds/capital.md](worlds/capital.md).** Belongs to **M6** (PvE). Zones in `data/`, and creatures
+the game server spawns in them that wander, notice, chase, give up and go home. Plain shapes will do until 217.
+Fighting is 218.
+
+## 217 — The Rooftop Predator, ready for the game
+
+**Pending Joe's yes.** Belongs to **M6**. The first of five: a light mesh with the detail baked in, its size, a skeleton,
+and its clips. **Measured 11 December:** 1.5 million triangles, one mesh, one 4096 texture set, no skeleton, no clips; the
+other four the same. The wireframe and the clips go to Joe before they go in the game.
+
+## 218 — Fighting creatures
+
+**Pending. Blocked on 204 and 205**, which give the game server the fight; today's `POST /combat/hits` is one character
+hitting another. And on 216. Belongs to **M6**. The Predator first: its three attacks, its weak point, the XP, and whatever
+Joe decides a body gives.
+
+## 219 — The Capital's other four creatures
+
+**Pending, after 217 and 218.** Belongs to **M6**: Canal Strider, City Avian, Pollinator Drone, Verdant Soul.
+
+## 220 — The four homeworlds, the Capital's way
+
+**Pending, after the Capital.** Belongs to **M7**. Terra, Verdance, Ares and Grimhold each get a page in `docs/worlds`,
+then ground, plants or none, water or none, and creatures of their own, each from Joe's board for it. The sky, the
+scatter and the creatures are built by then; this is mostly art and content. To be split into a task a world.

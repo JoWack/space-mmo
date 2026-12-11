@@ -501,8 +501,8 @@ future credit source must route through them.
    are lost, half dropped and half destroyed; gear and ships are kept and wear; insurance is retired.
    Open: what a disabled ship gives up, and whether faction space keeps a defended player's drop.
 8. **PvE** — Joe confirmed on 15 October that there will be creatures to fight, with weak points
-   (task 192, [weapons/README.md](weapons/README.md)). What they are, where they live, what they drop,
-   and how they fit a world whose materials are planet-locked are all undesigned. Hosted by M6.
+   (task 192, [weapons/README.md](weapons/README.md)). The Capital's are drafted in
+   [worlds/capital.md](worlds/capital.md), with what they drop for Joe to decide. Hosted by M6.
 
 ### Recently resolved
 

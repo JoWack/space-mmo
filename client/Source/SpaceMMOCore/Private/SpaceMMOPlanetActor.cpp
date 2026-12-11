@@ -392,6 +392,15 @@ ASpaceMMOPlanetActor::ASpaceMMOPlanetActor()
 
 void ASpaceMMOPlanetActor::ApplyTerrainMaterial()
 {
+	// Already painted: the instance is this material with a world's own colours in it, and putting the plain one back
+	// is how five worlds were drawn as one (task 211). On a client the palette arrives before BeginPlay.
+	if (TerrainMaterialInstance != nullptr)
+	{
+		UE_LOG(LogSpaceMMO, Log, TEXT("Terrain material kept: '%s' is already painted."), *BodyKey);
+
+		return;
+	}
+
 	// Said on every path, including the one that does nothing.
 	//
 	// The first version returned silently when nothing was configured, so a material that failed to
@@ -449,6 +458,10 @@ void ASpaceMMOPlanetActor::SetTerrainPalette(
 
 	if (TerrainMaterialInstance == nullptr)
 	{
+		// Whichever of this and BeginPlay is first has to load it, or the colours go into the engine's placeholder,
+		// which takes any parameter and draws none.
+		ApplyTerrainMaterial();
+
 		UMaterialInterface* const Source = Surface->GetMaterial(0);
 
 		if (Source == nullptr)

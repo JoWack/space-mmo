@@ -67,6 +67,10 @@ void USpaceMMOLoginScreen::SignIn(
 
 void USpaceMMOLoginScreen::HandleSessionChanged(const bool bIsSignedIn)
 {
+	// Only a sign-in made here is remembered. This screen exists behind every sign-in, so without this one made from a
+	// credentials file was remembered too, and whoever that was became the next person to start the game (task 210).
+	const bool bAskedHere = bSigningIn;
+
 	bSigningIn = false;
 
 	if (!bIsSignedIn)
@@ -76,7 +80,7 @@ void USpaceMMOLoginScreen::HandleSessionChanged(const bool bIsSignedIn)
 
 	FailureText.Empty();
 
-	if (bRememberMe)
+	if (bAskedHere && bRememberMe)
 	{
 		if (USpaceMMOBackendClient* Client = Backend())
 		{

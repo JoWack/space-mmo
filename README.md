@@ -4,7 +4,7 @@ A space MMO in Unreal Engine 5: procedurally generated galaxy, seamless planet
 landing, four playable races across two factions, RuneScape-style 1–99 skills, and a
 player-driven economy in which every tradeable good was manufactured by a player.
 
-**Status: M0–M3 complete, M4 next — 798 tests passing** (161 client, 637 backend). The backend
+**Status: M0–M3 complete; M4 to M7 all under way** (`docs/tasks.md` says where each is). The backend
 economy core was built first, because it can be fully validated without Unreal, art, or players;
 the client now closes the loop on top of it.
 
@@ -199,8 +199,8 @@ dotnet run --project services/SpaceMMO.Api -- --seed
 - **M6** — combat, and the rules that already assume it: personal and ship weapons, each a 0–99
   skill with a New World-style ability tree, two equipped at once
   ([ADR-0015](docs/adr/0015-every-weapon-is-a-skill.md); task 192), the `constitution`,
-  `stamina` and pilot skills, PvE (creatures to fight, which Joe confirmed on 15 October and nothing yet
-  designs), security zones and pairwise aggression
+  `stamina` and pilot skills, PvE (creatures in zones of their own, the
+  Capital's five first: [worlds/capital.md](docs/worlds/capital.md), tasks 216 to 219), security zones and pairwise aggression
   ([ADR-0008](docs/adr/0008-factions-pvp-and-markets.md),
   [ADR-0009](docs/adr/0009-retaliation.md)), health, damage from crafted tiers, a stamina pool and
   a dodge roll ([ADR-0017](docs/adr/0017-the-scale-of-health-damage-and-stamina.md)), and death made
@@ -208,7 +208,8 @@ dotnet run --project services/SpaceMMO.Api -- --seed
   docked station ([ADR-0016](docs/adr/0016-death-costs-materials-and-gear-wears.md), superseding
   ADR-0006's insurance), with the game server owning the fight and the backend what it costs
   ([ADR-0018](docs/adr/0018-the-game-server-owns-the-fight.md))
-- **M7** — a world worth being in: terrain that is textured rather than grey, cube-sphere LOD so a
+- **M7** — a world worth being in: a sky, textured ground, plants and water on each world,
+  the Capital first ([worlds/capital.md](docs/worlds/capital.md), tasks 212 to 215, then 220), cube-sphere LOD so a
   planet is not one patch on a smooth ball, caves
   ([ADR-0011](docs/adr/0011-caves-are-authored-volumes.md)), settlements, buildings you can walk
   into and objects you cannot walk through
