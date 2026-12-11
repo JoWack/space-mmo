@@ -10,6 +10,7 @@
 #include "SpaceMMOLog.h"
 #include "EngineUtils.h"
 #include "SpaceMMOPlanetActor.h"
+#include "SpaceMMOSkySubsystem.h"
 #include "SpaceMMOTestScene.h"
 
 namespace
@@ -19,6 +20,9 @@ namespace
 	// Daylight is orders of magnitude higher; these are a starting point, not a physical claim.
 	float GKeyLightLux = 25.0f;
 	float GFillLightLux = 6.0f;
+
+	/** Where the key light points when no sky says where the sun is. */
+	const FRotator KeyLightRotation(-45.0, 45.0, 0.0);
 
 	/**
 	 * Manual exposure, in stops.
@@ -183,9 +187,26 @@ void USpaceMMOWorldSubsystem::Tick(const float DeltaTime)
 		FillLight->SetIntensity(GFillLightLux);
 	}
 
-	if (SkyLight != nullptr && !FMath::IsNearlyEqual(SkyLight->Intensity, GAmbientLux))
+	const USpaceMMOSkySubsystem* const Sky = GetWorld()->GetSubsystem<USpaceMMOSkySubsystem>();
+	const bool bSky = Sky != nullptr && Sky->IsOn();
+
+	// Where the sky says the sun is, or where it has always been without one.
+	if (KeyLight != nullptr)
 	{
-		SkyLight->SetIntensity(GAmbientLux);
+		const FRotator Wanted = bSky ? (-Sky->GetTowardSun()).Rotation() : KeyLightRotation;
+
+		if (!KeyLight->GetComponentRotation().Equals(Wanted, 0.01))
+		{
+			KeyLight->SetWorldRotation(Wanted);
+		}
+	}
+
+	// A night that is dark, and not black: a fifth of the day's.
+	const float Ambient = bSky ? GAmbientLux * FMath::Lerp(0.2f, 1.0f, static_cast<float>(Sky->GetDaylight())) : GAmbientLux;
+
+	if (SkyLight != nullptr && !FMath::IsNearlyEqual(SkyLight->Intensity, Ambient, 0.01f))
+	{
+		SkyLight->SetIntensity(Ambient);
 	}
 
 	if (Exposure != nullptr
@@ -344,7 +365,7 @@ void USpaceMMOWorldSubsystem::BuildScenery()
 	// silhouettes and it is possible to tell which way one is facing.
 	if (ADirectionalLight* KeyLightActor = World->SpawnActor<ADirectionalLight>(
 		ADirectionalLight::StaticClass(),
-		FTransform(FRotator(-45.0, 45.0, 0.0)),
+		FTransform(KeyLightRotation),
 		SpawnParameters))
 	{
 		// GetLightComponent rather than GetComponent: it is declared on ALight, so it survives
@@ -375,6 +396,10 @@ void USpaceMMOWorldSubsystem::BuildScenery()
 			// guessing by brightness — which means the choice could change when a light is dimmed.
 			Component->ForwardShadingPriority = 1;
 
+			// Filtered by the air between it and each place, not by the air over one: on a planet this small, noon and
+			// sunset are a walk apart. Nothing changes where there is no sky.
+			Component->bPerPixelAtmosphereTransmittance = true;
+
 			Component->MarkRenderStateDirty();
 
 			KeyLight = Component;
@@ -402,6 +427,9 @@ void USpaceMMOWorldSubsystem::BuildScenery()
 			Component->SetMobility(EComponentMobility::Movable);
 			Component->SetIntensity(GFillLightLux);
 			Component->SetLightColor(FLinearColor(0.45f, 0.52f, 0.7f));
+
+			// Every directional light is a sun by default, and the sky has one.
+			Component->SetAtmosphereSunLight(false);
 
 			FillLight = Component;
 

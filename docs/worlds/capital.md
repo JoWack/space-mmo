@@ -91,10 +91,11 @@ decide.
 
 ### What they drop
 
-**Joe's to decide; this is the recommendation.** The economy rule is that material is only ever made by gathering
-(`economy-design.md`), so that mining stays worth doing. New World fits that rule: **the kill pays weapon XP, and
-the body is then something to gather from**, with the gathering skill. Never credits, and never finished gear, which
-would undercut every crafter.
+**Decided by Joe on 11 December: New World's way.** The kill pays weapon XP, and the body is then something to gather
+from, with the gathering skill. Never credits, and never finished gear, which would undercut every crafter. It keeps the
+economy's rule that material is only ever made by gathering (`economy-design.md`), so that mining stays worth doing.
+What each body gives, how long it stays to be gathered, and whether only the killer may gather it are still open, and
+belong to task 218.
 
 ### What the models need
 

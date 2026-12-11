@@ -11817,14 +11817,35 @@ game afterwards: Verdance green, Grimhold black, the Capital pale grey.
 
 ## 212 — A sky
 
-**Pending.** Belongs to **M7**. Every world's sky is black, day and night, and nothing on any of them says otherwise.
+**Built behind a switch, waiting on Joe's yes (11 December).** Belongs to **M7**. Every world's sky is black, day and night, and nothing on any of them says otherwise.
 First of the Capital's tasks ([worlds/capital.md](worlds/capital.md)): the largest part of every picture, what the others
 are judged under, and built once for five worlds. Air, sun, clouds, and a day that turns, with each world's own colours
 in `data/` beside its palette. Show Joe before building.
 
-**To find out first:** whether the engine's sky atmosphere can take a planet this small (20 km) and a world whose up
-changes as you walk. It can be centred on a point, which is the half that matters; the rest is not tried. One can be
-drawn at a time, so it follows the nearest body. Where the sun is now is also why three of four starts are dark.
+**Built 11 December, behind `SpaceMMO.Sky` (default 0) until Joe has seen it.** `USpaceMMOSkySubsystem` puts the
+engine's sky atmosphere and volumetric clouds on the nearest body's centre (`PlanetCenterAtComponentTransform`, a ground
+radius of 20 km, which the engine takes down to 0.1 km), moves them when the render origin rebases, and turns the key
+light to the sun. Turning the switch off destroys both and puts the key light and ambient back as they were: a playtest
+took the same picture before and after and they match.
+
+- **One sun for the system, turning about Y, leaning 25 degrees.** About Z, the obvious axis, it would stand for ever
+  over Borlash, which is on the Capital's +Z pole. `SpaceMMO.Sky.SunGivesEveryStartADayAndANight` checks Borlash and a
+  real homeworld start (`origin.json`) each get a full day and a full night, and that noon at Borlash is hour 12. It
+  was made to fail by turning the sun about Z: "Full night at some hour over Z=1" failed, as it should.
+- **The hour is `SpaceMMO.Hour`, a console variable, for now.** It should come from the server's clock so everyone
+  agrees, and how long a day is is Joe's to say. A consequence of the lean worth knowing: small caps round ±Y have a
+  polar summer and a polar night, as Earth's poles do.
+- **The clouds are `/Game/Sky/M_Clouds`, made by `tools/sky/ue_make_clouds.py`.** The engine's own cloud materials
+  are sampled across a flat world, and would streak on every side of a ball but the top. These are a noise in
+  kilometres from the planet's centre, which the game sets each rebase, so they are the same all round.
+- **The fill light was a second sun.** Every directional light is an atmosphere sun by default; the fill light is told
+  not to be.
+- **Seen in the running game** (`python tools/playtest/playtest.py run sky`): blue by day, gold at dawn, dusk glow, a
+  dark night with the city's lights, clouds over both Borlash and Terra. The first run's pictures were taken while
+  shaders compiled and had no clouds; the second, with them warm, did. **Still wrong, and not the sky's:** the
+  Capital's ground is near-white by day, which is the exposure (bias 8, manual) and 213's palette.
+- **Not done:** stars at night, each world's own air colour in `data/`, the hour from the server, and switching it on
+  by default, which waits on Joe's yes.
 
 ## 213 — The Capital's ground
 
@@ -11852,15 +11873,39 @@ Fighting is 218.
 
 ## 217 — The Rooftop Predator, ready for the game
 
-**Pending Joe's yes.** Belongs to **M6**. The first of five: a light mesh with the detail baked in, its size, a skeleton,
-and its clips. **Measured 11 December:** 1.5 million triangles, one mesh, one 4096 texture set, no skeleton, no clips; the
-other four the same. The wireframe and the clips go to Joe before they go in the game.
+**Made, and sent to Joe for review, 11 December; not yet in the game.** Belongs to **M6**. The first of five: a light
+mesh with the detail baked in, its size, a skeleton, and its clips. **Measured 11 December:** 1.5 million triangles, one
+mesh, one 4096 texture set, no skeleton, no clips; the other four the same. The wireframe and the clips go to Joe before
+they go in the game.
+
+Three scripts rebuild it from Joe's FBX in about a minute, each in a background Blender
+(`tools/creatures/predator_bake.py`, `predator_rig.py`, `predator_animate.py`; `predator_preview.py` makes the review
+videos). The editable source is `client/RawContent/Creatures/RooftopPredator/animated.blend`, with its four maps beside it.
+
+- **Mesh:** 20,000 triangles at 2.4 times the modelled size: 2.8 m nose to tail-tip and 1.08 m at the shoulder, a big
+  cat's. Colour, normal, roughness and metal baked from the original at 2048 on the GPU. Then `_ORM` (roughness and
+  metal where Unreal reads them) and `_E`, a mask of its lights taken from the cyan in its colour: 3.8% of the texture,
+  checked by eye against the colour map. That is what Pounce brightens and Go dark puts out.
+- **Skeleton:** 29 bones: root, pelvis, three spine, neck, head, six tail, four per leg. Joints read off pictures of each
+  side over a 10 cm grid (it stands mid-stride, so the sides differ) and centred in each limb from the mesh. Nearly rigid
+  skin, at most three influences, because it is a machine with pinned joints. Bent to extremes, every part stays whole.
+- **Clips, at 30 fps, in place unless said:** Idle 2.0 s, Walk 1.0 s for 0.8 m/s, Run 0.6 s for 6 m/s, Rake 1.0 s
+  (claws land at 0.30 and 0.55 s), Pounce 1.9 s (crouches to 0.8 s, lands at 1.53 s, and carries **10 m of root motion**),
+  Bite 0.9 s (hit at 0.35 s: the strike out of Go dark), Hurt 0.5 s, Die 1.6 s. Times are on each Action as properties.
+  Written as where the paws go, solved by IK and baked to every bone: **every paw on the ground reaches where it was sent**,
+  measured on every frame. Only paws in the air fall short: up to 10 cm in Rake's swipes and 6 cm in Pounce's flight.
+- **Known weak:** the unwrap is Blender's automatic one, thousands of small islands; it wastes texture and may show seams
+  far off. A hand unwrap is the fix if it does. The Run is a plain gallop, not yet looked at against reference.
+- **Next, on Joe's yes:** export, import onto its own skeleton in Unreal with root motion on Pounce, and put it in the
+  world for the playtester to look at. 216 and 218 are what make it move and fight.
 
 ## 218 — Fighting creatures
 
 **Pending. Blocked on 204 and 205**, which give the game server the fight; today's `POST /combat/hits` is one character
-hitting another. And on 216. Belongs to **M6**. The Predator first: its three attacks, its weak point, the XP, and whatever
-Joe decides a body gives.
+hitting another. And on 216. Belongs to **M6**. The Predator first: its three attacks, its weak point, the XP, and the
+body to gather from. **Loot decided by Joe on 11 December: New World's way**, the kill pays weapon XP and the body is
+gathered from with the gathering skill, never credits or finished gear (`worlds/capital.md`). Still open: what each body
+gives, how long it stays, and whether only the killer may gather it.
 
 ## 219 — The Capital's other four creatures
 

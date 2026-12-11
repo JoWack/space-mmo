@@ -502,7 +502,8 @@ future credit source must route through them.
    Open: what a disabled ship gives up, and whether faction space keeps a defended player's drop.
 8. **PvE** — Joe confirmed on 15 October that there will be creatures to fight, with weak points
    (task 192, [weapons/README.md](weapons/README.md)). The Capital's are drafted in
-   [worlds/capital.md](worlds/capital.md), with what they drop for Joe to decide. Hosted by M6.
+   [worlds/capital.md](worlds/capital.md). What they drop, decided by Joe on 11 December: the kill pays weapon XP and
+   the body is gathered from with the gathering skill, never credits or finished gear. Hosted by M6.
 
 ### Recently resolved
 
