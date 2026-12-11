@@ -645,6 +645,37 @@ namespace SpaceMMOBuildMenus
 		ThinBar(B, Body);
 	}
 
+	/**
+	 * A damaged item in REPAIRS (task 196), to the mock Joe approved on 24 October: name, where it is, a
+	 * condition bar, BROKEN, then "40 / 98", with what the repair takes on a second line once it is open.
+	 */
+	void BuildRepairRow(const FBuilder& B)
+	{
+		UVerticalBox* Body = StationRowShell(B);
+
+		UHorizontalBox* Top = B.Make<UHorizontalBox>(TEXT("TopLine"));
+		AddV(Body, Top);
+
+		AddH(Top, B.Text(TEXT("NameText"), TEXT("Crude Mining Laser"), 19.0f, TextPrimary, TEXT("Regular"), 0, true), false);
+		AddH(Top, B.Text(TEXT("StyleTagText"), TEXT("[TER]"), 15.0f, TextSecondary, TEXT("Regular"), 0, true), false,
+			FMargin(10, 0, 0, 0));
+		AddH(Top, B.Make<USpacer>(TEXT("TitleGap")), true);
+		AddH(Top, B.Text(TEXT("PlaceText"), TEXT("hangar"), 19.0f, TextSecondary, TEXT("Regular"), 0, true), false);
+
+		USizeBox* Size = B.Make<USizeBox>(TEXT("BarSize"));
+		Size->SetWidthOverride(150.0f);
+		Size->SetHeightOverride(6.0f);
+		AddH(Top, Size, false, FMargin(16, 0, 0, 0));
+		Size->AddChild(B.Make<UProgressBar>(TEXT("ConditionBar"), true));
+
+		AddH(Top, B.Text(TEXT("BrokenText"), TEXT("BROKEN"), 15.0f, TextSecondary, TEXT("Regular"), 0, true), false);
+		AddH(Top, B.Text(TEXT("ConditionText"), TEXT("40 / 98"), 19.0f, TextSecondary, TEXT("Regular"), 0, true), false);
+
+		UWrapBox* Inputs = B.Make<UWrapBox>(TEXT("InputsBox"), true);
+		Inputs->SetInnerSlotPadding(FVector2D(22.0, 2.0));
+		AddV(Body, Inputs, FMargin(0, 6, 0, 0));
+	}
+
 	void BuildQuestRow(const FBuilder& B)
 	{
 		UVerticalBox* Body = StationRowShell(B);
@@ -1258,6 +1289,7 @@ int32 USpaceMMOBuildMenusCommandlet::Main(const FString& Params)
 		// overlay itself is Joe's and is restyled rather than built.
 		{TEXT("WBP_RecipeRow"), TEXT("/Script/SpaceMMOBackend.SpaceMMORecipeRow"), &BuildRecipeRow, nullptr, nullptr, {}, TEXT("/Game/UI")},
 		{TEXT("WBP_JobRow"), TEXT("/Script/SpaceMMOBackend.SpaceMMOJobRow"), &BuildJobRow, nullptr, nullptr, {}, TEXT("/Game/UI")},
+		{TEXT("WBP_RepairRow"), TEXT("/Script/SpaceMMOBackend.SpaceMMORepairRow"), &BuildRepairRow, nullptr, nullptr, {}, TEXT("/Game/UI")},
 		{TEXT("WBP_QuestRow"), TEXT("/Script/SpaceMMOBackend.SpaceMMOQuestRow"), &BuildQuestRow, nullptr, nullptr, {}, TEXT("/Game/UI")},
 
 		// Task 193. The two slot shapes first, since the screen is built of them.

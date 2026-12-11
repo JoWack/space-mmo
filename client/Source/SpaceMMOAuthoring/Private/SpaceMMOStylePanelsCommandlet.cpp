@@ -1250,6 +1250,9 @@ namespace SpaceMMOStylePanels
 		if (UBorder* Runs = E.Find<UBorder>(TEXT("RunsBox")))
 		{
 			Runs->SetBrush(Rounded(White(0.02f), White(0.30f), 1.0f, RowCorners()));
+
+			// Bound, so the overlay can take the count away while the bar is a repair's (task 196).
+			Runs->bIsVariable = true;
 		}
 
 		for (const TCHAR* Name : {TEXT("RunsLess"), TEXT("RunsMore")})
@@ -1308,6 +1311,7 @@ namespace SpaceMMOStylePanels
 		const TPair<const TCHAR*, const TCHAR*> Rows[] = {
 			{TEXT("RecipeRowClass"), TEXT("/Game/UI/WBP_RecipeRow.WBP_RecipeRow_C")},
 			{TEXT("JobRowClass"), TEXT("/Game/UI/WBP_JobRow.WBP_JobRow_C")},
+			{TEXT("RepairRowClass"), TEXT("/Game/UI/WBP_RepairRow.WBP_RepairRow_C")},
 			{TEXT("QuestRowClass"), TEXT("/Game/UI/WBP_QuestRow.WBP_QuestRow_C")},
 		};
 
@@ -1946,7 +1950,7 @@ int32 USpaceMMOStylePanelsCommandlet::Main(const FString& Params)
 		{TEXT("/Game/UI/WBP_InventoryScreen"), &InventoryScreen, {TEXT("WorldDim"), TEXT("PanelRoot")}},
 		{TEXT("/Game/UI/WBP_StationOverlay"), &StationOverlay,
 			{TEXT("WorldDim"), TEXT("PanelRoot"), TEXT("MarketTabFrame"), TEXT("ShipsTabFrame"), TEXT("MarketTabText"),
-				TEXT("ShipsTabText"), TEXT("StartBar"), TEXT("StartButton"), TEXT("RunsText"), TEXT("PromptStyleBox"),
+				TEXT("ShipsTabText"), TEXT("StartBar"), TEXT("StartButton"), TEXT("RunsText"), TEXT("RunsBox"), TEXT("PromptStyleBox"),
 				TEXT("PromptStyleTag"), TEXT("PromptStylePrevious"), TEXT("PromptStyleNext")},
 			&StationOverlayDefaults},
 		{TEXT("/Game/UI/WBP_FlightReadout"), &FlightReadout, {TEXT("ReadoutCard"), TEXT("ProximityChip"), TEXT("ReadoutRule")}},

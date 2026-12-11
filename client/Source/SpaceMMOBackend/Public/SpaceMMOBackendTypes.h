@@ -1087,6 +1087,122 @@ enum class EBackendItemCategory : uint8
 	Hull = 8,
 };
 
+/**
+ * One material a repair takes (task 196), against what this station's hangar and the character's pockets
+ * hold together, which is where a repair takes it from.
+ */
+USTRUCT(BlueprintType)
+struct SPACEMMOBACKEND_API FBackendRepairMaterial
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Industry")
+	int32 ItemDefId = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Industry")
+	FString ItemKey;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Industry")
+	FString Name;
+
+	/** Whole units this repair charges. Zero is common: a top-up's share stays on the item's tab. */
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Industry")
+	int32 Units = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Industry")
+	int32 Held = 0;
+
+	/** What stays on the item's tab after, in ten-thousandths of a unit. */
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Industry")
+	int32 OwedAfterTenThousandths = 0;
+};
+
+/**
+ * One damaged item at this station, what repairing it does and what it costs (task 196).
+ *
+ * <strong>Every number is the server's.</strong> The maximum's fall, the tab's carried fractions and the
+ * rounding of the credits are rules a client would have to copy exactly to show the right price, and a
+ * copy that drifted would be a button that charges something else.
+ */
+USTRUCT(BlueprintType)
+struct SPACEMMOBACKEND_API FBackendRepairQuote
+{
+	GENERATED_BODY()
+
+	/** What the repair names. */
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Industry")
+	int64 ItemInstanceId = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Industry")
+	int32 ItemDefId = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Industry")
+	FString ItemKey;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Industry")
+	FString Name;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Industry")
+	EBackendItemCategory Category = EBackendItemCategory::Raw;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Industry")
+	EBackendItemStyle Style = EBackendItemStyle::Common;
+
+	/** Where it is: Equipped (worn), CharacterCarried (pockets) or StationHangar (this station's). */
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Industry")
+	EBackendInventoryKind Kind = EBackendInventoryKind::CharacterCarried;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Industry")
+	int32 Condition = 0;
+
+	/** Kept finer than whole points so a small repair is not rounded away: 9820 is a maximum of 98.20. */
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Industry")
+	int32 MaxConditionHundredths = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Industry")
+	int32 ConditionAfter = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Industry")
+	int32 MaxConditionAfterHundredths = 0;
+
+	/** This repair destroys the item instead, and charges nothing. */
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Industry")
+	bool bWornOut = false;
+
+	/** False when nothing makes the item, so nothing prices its repair and the server refuses it. */
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Industry")
+	bool bPriced = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Industry")
+	TArray<FBackendRepairMaterial> Materials;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Industry")
+	int64 CreditsMinorUnits = 0;
+};
+
+/** What a repair did: the server's answer, which is what the player is told. */
+USTRUCT(BlueprintType)
+struct SPACEMMOBACKEND_API FBackendRepairResult
+{
+	GENERATED_BODY()
+
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Industry")
+	int64 ItemInstanceId = 0;
+
+	/** Worn out: the item is gone and nothing was charged. */
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Industry")
+	bool bDestroyed = false;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Industry")
+	int32 Condition = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Industry")
+	int32 MaxConditionHundredths = 0;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Industry")
+	int64 CreditsMinorUnits = 0;
+};
+
 USTRUCT(BlueprintType)
 struct SPACEMMOBACKEND_API FBackendItemInstance
 {
@@ -1482,4 +1598,11 @@ struct SPACEMMOBACKEND_API FBackendFailure
 
 	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Backend")
 	FString Message;
+
+	/**
+	 * What a refusal says for code, "not_docked" or "insufficient_items", where the server gave one.
+	 * Empty otherwise. Message is often written for a log, with ids in it; this is what a client can act on.
+	 */
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Backend")
+	FString Reason;
 };

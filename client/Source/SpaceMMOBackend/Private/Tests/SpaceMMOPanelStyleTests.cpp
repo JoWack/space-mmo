@@ -44,7 +44,7 @@ bool FSpaceMMOPanelRowsStyleThemselvesTest::RunTest(const FString& Parameters)
 	// Rows that are drawn in a box. The text row is a plain line and has none.
 	const TArray<FString> Boxed = {TEXT("WBP_InventoryRow"), TEXT("WBP_MarketRow"), TEXT("WBP_BookRow"),
 		TEXT("WBP_ShipRow"), TEXT("WBP_MyOrderRow"), TEXT("WBP_SkillRow"), TEXT("WBP_RecipeRow"), TEXT("WBP_JobRow"),
-		TEXT("WBP_QuestRow")};
+		TEXT("WBP_RepairRow"), TEXT("WBP_QuestRow")};
 
 	TArray<FString> Rows = Boxed;
 	Rows.Add(TEXT("WBP_TextRow"));
@@ -81,7 +81,7 @@ bool FSpaceMMOPanelRowsStyleThemselvesTest::RunTest(const FString& Parameters)
 	// empty with nothing but one log line to say why -- a wiring fault that reads as no recipes at all.
 	if (const UWidgetBlueprintGeneratedClass* const Overlay = LoadPanel(TEXT("WBP_StationOverlay")))
 	{
-		for (const TCHAR* Property : {TEXT("RecipeRowClass"), TEXT("JobRowClass"), TEXT("QuestRowClass")})
+		for (const TCHAR* Property : {TEXT("RecipeRowClass"), TEXT("JobRowClass"), TEXT("RepairRowClass"), TEXT("QuestRowClass")})
 		{
 			const FClassProperty* const Slot = FindFProperty<FClassProperty>(Overlay, Property);
 
@@ -113,7 +113,13 @@ bool FSpaceMMOPanelsCarryTheirLookTest::RunTest(const FString& Parameters)
 		{TEXT("WBP_SkillsScreen"), {TEXT("WorldDim")}},
 		{TEXT("WBP_StationOverlay"),
 			{TEXT("WorldDim"), TEXT("MarketTabFrame"), TEXT("IndustryTabFrame"), TEXT("QuestsTabFrame"),
-				TEXT("MyOrdersTabFrame"), TEXT("ShipsTabFrame"), TEXT("StartBar"), TEXT("StartButton"), TEXT("RunsText")}},
+				TEXT("MyOrdersTabFrame"), TEXT("ShipsTabFrame"), TEXT("StartBar"), TEXT("StartButton"), TEXT("RunsText"),
+				TEXT("RunsBox")}},
+
+		// Task 196: every part the REPAIRS row fills, or the mock's row is missing a column with no error anywhere.
+		{TEXT("WBP_RepairRow"),
+			{TEXT("NameText"), TEXT("StyleTagText"), TEXT("PlaceText"), TEXT("ConditionBar"), TEXT("BrokenText"),
+				TEXT("ConditionText"), TEXT("InputsBox")}},
 
 		// Round two, 3 October: the readouts, the deposit prompt, the messages and the sign-in screen.
 		{TEXT("WBP_FlightReadout"), {TEXT("ReadoutCard"), TEXT("ProximityChip"), TEXT("DebugBox"), TEXT("SystemPositionBox")}},

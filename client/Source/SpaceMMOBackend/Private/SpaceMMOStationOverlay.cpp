@@ -3,6 +3,7 @@
 #include "Components/Border.h"
 #include "Components/Button.h"
 #include "Components/PanelWidget.h"
+#include "Components/ScrollBox.h"
 #include "Components/TextBlock.h"
 #include "Engine/GameInstance.h"
 #include "SpaceMMOBackendClient.h"
@@ -973,6 +974,15 @@ void USpaceMMOStationOverlay::SetTab(const ESpaceMMOStationTab Tab)
 	{
 		bRequestedMyOrders = false;
 	}
+
+	if (bIndustryTab)
+	{
+		RepairsAskedStationId = 0;
+	}
+	else if (ASpaceMMOPlayerController* Controller = Cast<ASpaceMMOPlayerController>(GetOwningPlayer()))
+	{
+		Controller->CancelRepairConfirm();
+	}
 }
 
 void USpaceMMOStationOverlay::NativeConstruct()
@@ -1024,10 +1034,12 @@ void USpaceMMOStationOverlay::FillStationWork(const ASpaceMMOPlayerController& C
 {
 	TArray<FSpaceMMORecipeRowText> Recipes;
 	TArray<FSpaceMMOJobRowText> Jobs;
+	TArray<FSpaceMMORepairRowText> Repairs;
+	bool bRepairsAnswered = false;
 	TArray<FSpaceMMOQuestRowText> Quests;
 	FSpaceMMOStartBarText Bar;
 
-	Controller.GetStationWork(Recipes, Jobs, Quests, Bar);
+	Controller.GetStationWork(Recipes, Jobs, Repairs, bRepairsAnswered, Quests, Bar);
 
 	auto Heading = [this](UPanelWidget* Container, const FString& Text, const bool bNote)
 	{
@@ -1075,6 +1087,21 @@ void USpaceMMOStationOverlay::FillStationWork(const ASpaceMMOPlayerController& C
 				FMath::RoundToInt(Row.Progress * 100.0f), static_cast<int32>(Row.Style));
 		}
 
+		Signature += bRepairsAnswered ? TEXT("#answered") : TEXT("#");
+
+		for (const FSpaceMMORepairRowText& Row : Repairs)
+		{
+			Signature += FString::Printf(TEXT("%lld%s%d%s%s%s%s%s"), Row.ItemInstanceId, *Row.Name, static_cast<int32>(Row.Style),
+				*Row.Place, *Row.Condition, Row.bSelected ? TEXT("*") : TEXT(""), *Row.Detail, *Row.Credits);
+
+			for (const FSpaceMMORecipeInputText& Material : Row.Materials)
+			{
+				Signature += FString::Printf(TEXT("%s%d/%d"), *Material.Name, Material.Held, Material.Needed);
+			}
+
+			Signature += TEXT("|");
+		}
+
 		if (Signature != IndustrySignature)
 		{
 			IndustrySignature = Signature;
@@ -1116,7 +1143,41 @@ void USpaceMMOStationOverlay::FillStationWork(const ASpaceMMOPlayerController& C
 					IndustryRows->AddChild(Widget);
 				}
 			}
+
+			Heading(IndustryRows, TEXT("Repairs"), false);
+
+			// Told apart, because the two want opposite conclusions (BuildBookRows says so of a market).
+			if (!bRepairsAnswered)
+			{
+				Heading(IndustryRows, TEXT("checking"), true);
+			}
+			else if (Repairs.Num() == 0)
+			{
+				Heading(IndustryRows, TEXT("nothing damaged"), true);
+			}
+
+			for (const FSpaceMMORepairRowText& Row : Repairs)
+			{
+				if (USpaceMMORepairRow* Widget = CreateWidget<USpaceMMORepairRow>(GetOwningPlayer(), RepairRowClass))
+				{
+					Widget->SetOwningOverlay(this);
+					Widget->SetRow(Row);
+
+					IndustryRows->AddChild(Widget);
+				}
+			}
 		}
+
+#if !UE_BUILD_SHIPPING
+		// Every tick rather than on a rebuild: the end is only known once the new rows have been laid out.
+		if (bLookScrollIndustry)
+		{
+			if (UScrollBox* List = Cast<UScrollBox>(IndustryRows->GetParent()))
+			{
+				List->ScrollToEnd();
+			}
+		}
+#endif
 	}
 
 	if (QuestRows != nullptr)
@@ -1172,8 +1233,25 @@ void USpaceMMOStationOverlay::FillStationWork(const ASpaceMMOPlayerController& C
 	// The bar is cheap to set every frame, and shows on the Industry tab only.
 	if (StartBar != nullptr)
 	{
-		StartBar->SetVisibility(bIndustryTab && Bar.bHasRecipe
+		StartBar->SetVisibility(bIndustryTab && (Bar.bHasRecipe || Bar.bRepair)
 			? ESlateVisibility::SelfHitTestInvisible : ESlateVisibility::Collapsed);
+	}
+
+	if (RunsBox != nullptr)
+	{
+		RunsBox->SetVisibility(Bar.bRepair ? ESlateVisibility::Collapsed : ESlateVisibility::Visible);
+	}
+
+	if (StartButton != nullptr)
+	{
+		StartButton->SetIsEnabled(Bar.bCanPress);
+
+		if (bStartButtonPlain != Bar.bDestroys)
+		{
+			bStartButtonPlain = Bar.bDestroys;
+
+			StartButton->SetStyle(SpaceMMO::Style::ButtonStyle(!Bar.bDestroys));
+		}
 	}
 
 	if (StartNote != nullptr)
@@ -1224,7 +1302,15 @@ void USpaceMMOStationOverlay::StartSelected()
 {
 	if (ASpaceMMOPlayerController* Controller = Cast<ASpaceMMOPlayerController>(GetOwningPlayer()))
 	{
-		Controller->StartSelectedJob();
+		Controller->PressStartBar();
+	}
+}
+
+void USpaceMMOStationOverlay::SelectRepair(const int64 ItemInstanceId)
+{
+	if (ASpaceMMOPlayerController* Controller = Cast<ASpaceMMOPlayerController>(GetOwningPlayer()))
+	{
+		Controller->SelectRepair(ItemInstanceId);
 	}
 }
 
@@ -1322,8 +1408,8 @@ void USpaceMMOStationOverlay::NativeTick(const FGeometry& Geometry, const float 
 		return;
 	}
 
-	if (RowClass == nullptr || RecipeRowClass == nullptr || JobRowClass == nullptr || QuestRowClass == nullptr
-		|| (IndustryRows == nullptr && QuestRows == nullptr))
+	if (RowClass == nullptr || RecipeRowClass == nullptr || JobRowClass == nullptr || RepairRowClass == nullptr
+		|| QuestRowClass == nullptr || (IndustryRows == nullptr && QuestRows == nullptr))
 	{
 		// Warned once rather than per tick: it is a wiring mistake, not an event. Without this a
 		// station overlay that opens completely empty is indistinguishable from a station with
@@ -1335,9 +1421,10 @@ void USpaceMMOStationOverlay::NativeTick(const FGeometry& Geometry, const float 
 			UE_LOG(LogSpaceMMOBackend, Warning,
 				TEXT("HUD: the station overlay shows nothing — %s. Set them in the Widget "
 					"Blueprint; IndustryRows and QuestRows are bound by name, and RowClass, "
-					"RecipeRowClass, JobRowClass and QuestRowClass are Class Defaults "
+					"RecipeRowClass, JobRowClass, RepairRowClass and QuestRowClass are Class Defaults "
 					"(SpaceMMOStylePanels sets them)."),
-				RowClass == nullptr || RecipeRowClass == nullptr || JobRowClass == nullptr || QuestRowClass == nullptr
+				RowClass == nullptr || RecipeRowClass == nullptr || JobRowClass == nullptr || RepairRowClass == nullptr
+					|| QuestRowClass == nullptr
 					? TEXT("a row class is not set")
 					: TEXT("neither IndustryRows nor QuestRows is bound"));
 		}
@@ -1583,6 +1670,21 @@ void USpaceMMOStationOverlay::NativeTick(const FGeometry& Geometry, const float 
 			}
 		}
 	}
+	// Asked on opening the tab, and on arriving somewhere with it open. After that the poll keeps it fresh.
+	const int32 RepairStation = bIndustryTab ? Controller->DockedStationId() : 0;
+
+	if (RepairStation != RepairsAskedStationId)
+	{
+		RepairsAskedStationId = RepairStation;
+
+		USpaceMMOBackendClient* Client = MarketClient();
+
+		if (RepairStation != 0 && Client != nullptr && Controller->GetCharacterId() != 0)
+		{
+			Client->FetchRepairs(Controller->GetCharacterId(), RepairStation);
+		}
+	}
+
 	FillStationWork(*Controller);
 }
 

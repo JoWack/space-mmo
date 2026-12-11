@@ -111,6 +111,55 @@ struct SPACEMMOBACKEND_API FSpaceMMOQuestRowText
 	FString Reward;
 };
 
+/**
+ * One damaged item's row in REPAIRS (task 196), already worded: where it is, a condition bar and
+ * "40 / 98", as Joe approved on 24 October. Open, it says what the repair takes.
+ */
+struct SPACEMMOBACKEND_API FSpaceMMORepairRowText
+{
+	/** What selecting it, and repairing it, names. */
+	int64 ItemInstanceId = 0;
+
+	FString Name;
+
+	EBackendItemStyle Style = EBackendItemStyle::Common;
+
+	/** "worn", "pockets" or "hangar". */
+	FString Place;
+
+	/** Condition against the whole maximum, 0 to 1, as "40 / 98" reads. */
+	float Fraction = 0.0f;
+
+	/** "40 / 98". */
+	FString Condition;
+
+	/** Condition 0, which says BROKEN in red. */
+	bool bBroken = false;
+
+	bool bSelected = false;
+
+	/** The open row's materials: only what this repair charges, so a top-up with none due lists none. */
+	TArray<FSpaceMMORecipeInputText> Materials;
+
+	/** The open row's words where there is no count to give: "no materials this time". Empty otherwise. */
+	FString Detail;
+
+	/** "15 cr" or "free". Open row only, and empty where nothing is charged because nothing can be. */
+	FString Credits;
+};
+
+/** What pressing the bar's button does to a repair: Joe chose two presses for the one that destroys (6 November). */
+enum class ESpaceMMORepairPress : uint8
+{
+	/** Nothing: a repair is already on its way, or nothing prices this one. */
+	Nothing,
+
+	/** The first press on a repair that destroys: the button asks. */
+	AskToConfirm,
+
+	Send,
+};
+
 /** The bar under the recipes: how many, what that comes to, and the start button's words. */
 struct SPACEMMOBACKEND_API FSpaceMMOStartBarText
 {
@@ -143,6 +192,18 @@ struct SPACEMMOBACKEND_API FSpaceMMOStartBarText
 
 	/** The style the output will have, for the label's tag. */
 	EBackendItemStyle OutputStyle = EBackendItemStyle::Common;
+
+	/** A repair row is open, so the bar is the repair's (task 196): no count, and Repair rather than Start. */
+	bool bRepair = false;
+
+	/**
+	 * False when pressing could do nothing: nothing prices the repair, which is the server's own verdict and
+	 * not a client's copy of one, or a repair is on its way. A recipe's button is always pressable.
+	 */
+	bool bCanPress = true;
+
+	/** The repair destroys the item, so the button is plain rather than the tab's inviting ice. */
+	bool bDestroys = false;
 };
 
 /**
@@ -227,6 +288,49 @@ struct SPACEMMOBACKEND_API FSpaceMMOStationWork
 
 	static TArray<FSpaceMMOJobRowText> BuildJobRows(
 		const TArray<FBackendIndustryJob>& Jobs, const TArray<FBackendRecipe>& Recipes);
+
+	/** "worn", "pockets" or "hangar", the only places the server lists a repair. Empty for anywhere else. */
+	static FString RepairPlace(EBackendInventoryKind Kind);
+
+	/** What a repair costs in words: "15 cr", or "free". Whole credits, since a repair is rounded to one. */
+	static FString RepairCredits(int64 MinorUnits);
+
+	/**
+	 * "max 100 → 82": the whole maximum, as the rows show it. To the hundredth where the whole part does
+	 * not move, "max 98.90 → 98.54", since "max 98 → 98" would read as costing nothing.
+	 */
+	static FString MaximumFall(int32 BeforeHundredths, int32 AfterHundredths);
+
+	/** The quote with this id, or null: a row can leave the list while it is open. */
+	static const FBackendRepairQuote* FindRepair(const TArray<FBackendRepairQuote>& Quotes, int64 ItemInstanceId);
+
+	/** Every damaged item, in the server's order. Selected is an item instance, or 0 for none open. */
+	static TArray<FSpaceMMORepairRowText> BuildRepairRows(const TArray<FBackendRepairQuote>& Quotes, int64 Selected);
+
+	/**
+	 * The bar for the open repair. Its bRepair is false when no row is open, which leaves the bar the recipe's.
+	 *
+	 * @param bConfirming The repair that destroys has had its first press.
+	 * @param bBusy       A repair is on its way.
+	 */
+	static FSpaceMMOStartBarText BuildRepairBar(
+		const TArray<FBackendRepairQuote>& Quotes, int64 Selected, bool bConfirming, bool bBusy);
+
+	/** Shuts the recipe rows, as an open repair does: one row is open on the tab, and the bar is about that one. */
+	static void CloseRecipeRows(TArray<FSpaceMMORecipeRowText>& Rows);
+
+	/** What a press of the bar's button does. Worn out comes first: the server destroys before it looks for a recipe. */
+	static ESpaceMMORepairPress RepairPress(const FBackendRepairQuote& Quote, bool bConfirming, bool bBusy);
+
+	/** "Repaired Laser Rifle: 82 / 82", from the server's answer, or that it wore out and is gone. */
+	static FString RepairDoneLine(const FBackendRepairQuote& Quote, const FBackendRepairResult& Result);
+
+	/**
+	 * What a refusal says to the player, by its reason, naming the row pressed. The server's sentences are
+	 * written for a log ("Character 7 is not docked at station 1."), so they are only the fallback, for a
+	 * reason this client does not know.
+	 */
+	static FString RepairRefusalLine(const FBackendRepairQuote& Quote, const FBackendFailure& Failure);
 
 	/** Held quests first, finished ones before running ones, then everything on offer. History is dropped. */
 	static TArray<FSpaceMMOQuestRowText> BuildQuestRows(
@@ -317,6 +421,51 @@ protected:
 
 private:
 	FSpaceMMOJobRowText Row;
+
+	TWeakObjectPtr<USpaceMMOStationOverlay> OwningOverlay;
+};
+
+/** A damaged item. Clicking it opens it, as a recipe row opens (task 196). */
+UCLASS()
+class SPACEMMOBACKEND_API USpaceMMORepairRow : public USpaceMMOPanelRow
+{
+	GENERATED_BODY()
+
+public:
+	void SetRow(const FSpaceMMORepairRowText& Row);
+
+	void SetOwningOverlay(USpaceMMOStationOverlay* Overlay);
+
+protected:
+	virtual SpaceMMO::Style::ERowLook Look() const override;
+	virtual void StyleTexts(SpaceMMO::Style::ERowLook InLook) override;
+	virtual FReply NativeOnMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event) override;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> NameText;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> StyleTagText;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> PlaceText;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UProgressBar> ConditionBar;
+
+	/** In its own text so it can be red. Hidden, not collapsed, or the bars would not line up down the list. */
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> BrokenText;
+
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<UTextBlock> ConditionText;
+
+	/** What the open row takes, one text each so a short one can be red. A wrap box, as a recipe's. */
+	UPROPERTY(meta = (BindWidgetOptional))
+	TObjectPtr<class UPanelWidget> InputsBox;
+
+private:
+	FSpaceMMORepairRowText Row;
 
 	TWeakObjectPtr<USpaceMMOStationOverlay> OwningOverlay;
 };

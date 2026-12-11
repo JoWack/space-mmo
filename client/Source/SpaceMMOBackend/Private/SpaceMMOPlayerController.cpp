@@ -490,6 +490,8 @@ FString ASpaceMMOPlayerController::DockedStationName() const
 void ASpaceMMOPlayerController::GetStationWork(
 	TArray<FSpaceMMORecipeRowText>& OutRecipes,
 	TArray<FSpaceMMOJobRowText>& OutJobs,
+	TArray<FSpaceMMORepairRowText>& OutRepairs,
+	bool& bOutRepairsAnswered,
 	TArray<FSpaceMMOQuestRowText>& OutQuests,
 	FSpaceMMOStartBarText& OutStartBar) const
 {
@@ -518,10 +520,157 @@ void ASpaceMMOPlayerController::GetStationWork(
 
 	OutJobs = FSpaceMMOStationWork::BuildJobRows(Client->GetJobs(), Client->GetRecipes());
 	OutQuests = FSpaceMMOStationWork::BuildQuestRows(Client->GetJournal(), Client->GetAvailableQuests());
+
+	const TArray<FBackendRepairQuote>& Quotes = RepairsHere(bOutRepairsAnswered);
+
+	OutRepairs = FSpaceMMOStationWork::BuildRepairRows(Quotes, SelectedRepairInstanceId);
+
+	const FSpaceMMOStartBarText RepairBar = FSpaceMMOStationWork::BuildRepairBar(
+		Quotes, SelectedRepairInstanceId, ConfirmingDestroyInstanceId == SelectedRepairInstanceId,
+		Client->IsRepairInFlight());
+
+	// Only when the open row is still in the list: a row that has left it leaves the recipe's bar and rows.
+	if (RepairBar.bRepair)
+	{
+		OutStartBar = RepairBar;
+
+		FSpaceMMOStationWork::CloseRecipeRows(OutRecipes);
+	}
+}
+
+const TArray<FBackendRepairQuote>& ASpaceMMOPlayerController::RepairsHere(bool& bOutAnswered) const
+{
+	static const TArray<FBackendRepairQuote> None;
+
+	const USpaceMMOBackendClient* Client = Backend();
+	const int32 Station = DockedStationId();
+
+	bOutAnswered = Client != nullptr && Station != 0 && Client->GetRepairQuotesStationId() == Station;
+
+	return bOutAnswered ? Client->GetRepairQuotes() : None;
+}
+
+void ASpaceMMOPlayerController::SelectRepair(const int64 ItemInstanceId)
+{
+	if (ItemInstanceId != SelectedRepairInstanceId)
+	{
+		CancelRepairConfirm();
+	}
+
+	SelectedRepairInstanceId = ItemInstanceId;
+}
+
+void ASpaceMMOPlayerController::PressStartBar()
+{
+	bool bAnswered = false;
+
+	const FBackendRepairQuote* Quote =
+		SelectedRepairInstanceId != 0 ? FSpaceMMOStationWork::FindRepair(RepairsHere(bAnswered), SelectedRepairInstanceId) : nullptr;
+
+	if (Quote != nullptr)
+	{
+		RepairSelected(*Quote);
+	}
+	else
+	{
+		StartSelectedJob();
+	}
+}
+
+void ASpaceMMOPlayerController::RepairSelected(const FBackendRepairQuote& Quote)
+{
+	USpaceMMOBackendClient* Client = Backend();
+
+	if (Client == nullptr)
+	{
+		return;
+	}
+
+	const ESpaceMMORepairPress Press = FSpaceMMOStationWork::RepairPress(
+		Quote, ConfirmingDestroyInstanceId == Quote.ItemInstanceId, Client->IsRepairInFlight());
+
+	if (Press == ESpaceMMORepairPress::AskToConfirm)
+	{
+		ArmDestroyConfirm(Quote.ItemInstanceId);
+
+		return;
+	}
+
+	if (Press != ESpaceMMORepairPress::Send || CharacterId == 0)
+	{
+		return;
+	}
+
+	CancelRepairConfirm();
+
+	const int32 Station = DockedStationId();
+
+	if (Station == 0)
+	{
+		ShowTransientMessage(TEXT("Dock at a station to repair"), ESpaceMMOMessageTone::Warning);
+
+		return;
+	}
+
+	// A copy: the list can be replaced while this is on its way, and the words want the row that was pressed.
+	const FBackendRepairQuote Pressed = Quote;
+
+	TWeakObjectPtr<ASpaceMMOPlayerController> WeakThis(this);
+
+	Client->RepairItem(
+		CharacterId,
+		Station,
+		Pressed.ItemInstanceId,
+		[WeakThis, Pressed](const FBackendRepairResult& Result)
+		{
+			if (ASpaceMMOPlayerController* Self = WeakThis.Get())
+			{
+				Self->HandleRepaired(Pressed, Result);
+			}
+		},
+		[WeakThis, Pressed](const FBackendFailure& Failure)
+		{
+			if (ASpaceMMOPlayerController* Self = WeakThis.Get())
+			{
+				Self->ShowNotice(FSpaceMMOStationWork::RepairRefusalLine(Pressed, Failure), false);
+			}
+		});
+}
+
+void ASpaceMMOPlayerController::HandleRepaired(const FBackendRepairQuote& Quote, const FBackendRepairResult& Result)
+{
+	ShowNotice(FSpaceMMOStationWork::RepairDoneLine(Quote, Result), !Result.bDestroyed);
+
+	if (SelectedRepairInstanceId == Quote.ItemInstanceId)
+	{
+		SelectedRepairInstanceId = 0;
+	}
+
+	// Logged both ways, so the playtest can see this ran and not only guess from a rifle that fires.
+	if (USpaceMMOCombatComponent* Combat =
+		GetPawn() != nullptr ? GetPawn()->FindComponentByClass<USpaceMMOCombatComponent>() : nullptr)
+	{
+		Combat->RequestLoadoutRefresh();
+
+		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Repair: item %lld done; asked the game server to read the loadout again."),
+			Quote.ItemInstanceId);
+	}
+	else
+	{
+		// Docked with nowhere to step out leaves the player in the ship, which has no combat component. Nothing
+		// is lost: the pawn they step out as reads the loadout when it is told its character.
+		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Repair: item %lld done; %s fights with nothing, so the next pawn will read the loadout."),
+			Quote.ItemInstanceId, *GetNameSafe(GetPawn()));
+	}
 }
 
 void ASpaceMMOPlayerController::SelectRecipe(const int32 Index)
 {
+	// First, and before the early return below: clicking the recipe that was selected all along still shuts
+	// an open repair row.
+	SelectedRepairInstanceId = 0;
+	CancelRepairConfirm();
+
 	const USpaceMMOBackendClient* Client = Backend();
 
 	const int32 Clamped = FSpaceMMOStationWork::ClampSelection(Index, Client != nullptr ? Client->GetRecipes().Num() : 0);
@@ -712,6 +861,14 @@ void ASpaceMMOPlayerController::PollServerState()
 	Client->FetchDockedStation(CharacterId);
 
 	RefreshBook();
+
+	// What could be repaired, and only while it is on screen: its counts move with the hangar, which a claim
+	// or a fill changes, but nothing else in the game reads it.
+	if (bStationOverlayOpen && StationOverlay != nullptr && StationOverlay->GetTab() == ESpaceMMOStationTab::Industry
+		&& DockedStationId() != 0)
+	{
+		Client->FetchRepairs(CharacterId, DockedStationId());
+	}
 }
 
 void ASpaceMMOPlayerController::HandleIndustryChanged()
@@ -977,7 +1134,15 @@ void ASpaceMMOPlayerController::UpdateHudContext()
 	// two order buttons are all clicked, but the empty half of a full-screen root must not be.
 	//
 	// Recomputed after the docking checks above, which can close it, so a closed overlay is never shown.
-	Show(StationOverlay, bStationOverlayOpen && !bEquipmentScreenOpen && !bLootScreenOpen, ESlateVisibility::SelfHitTestInvisible);
+	const bool bStationShowsNow = bStationOverlayOpen && !bEquipmentScreenOpen && !bLootScreenOpen;
+
+	Show(StationOverlay, bStationShowsNow, ESlateVisibility::SelfHitTestInvisible);
+
+	// A button that has asked "click again" must not still be asking when the player comes back to it.
+	if (!bStationShowsNow)
+	{
+		CancelRepairConfirm();
+	}
 }
 
 void ASpaceMMOPlayerController::ToggleStationOverlay()
@@ -2003,6 +2168,54 @@ void ASpaceMMOPlayerController::SpaceMMOLookPanels(
 		SelectRecipe(1);
 	}
 
+	// REPAIRS (task 196): each word opens the sample row that shows it. "confirm" gives the repair that
+	// destroys its first press; "nodamage" and "checking" empty the section.
+	auto HasWord = [&Words](const TCHAR* Word)
+	{
+		return Words.ContainsByPredicate([Word](const FString& W) { return W.Equals(Word, ESearchCase::IgnoreCase); });
+	};
+
+	const TPair<const TCHAR*, int64> RepairLooks[] = {
+		{TEXT("repair"), 602},
+		{TEXT("topup"), 603},
+		{TEXT("free"), 604},
+		{TEXT("wornout"), 605},
+		{TEXT("confirm"), 605},
+		{TEXT("unpriced"), 606},
+		{TEXT("repairshort"), 607},
+	};
+
+	bool bRepairLook = false;
+
+	for (const auto& Look : RepairLooks)
+	{
+		if (HasWord(Look.Key))
+		{
+			SelectRepair(Look.Value);
+
+			bRepairLook = true;
+		}
+	}
+
+	// Taken back first, since this runs twice (below) and a second press would be the one that sends.
+	if (HasWord(TEXT("confirm")))
+	{
+		CancelRepairConfirm();
+		PressStartBar();
+	}
+
+	if (HasWord(TEXT("nodamage")) || HasWord(TEXT("checking")))
+	{
+		Client->ClearRepairsForLook(HasWord(TEXT("nodamage")));
+
+		bRepairLook = true;
+	}
+
+	if (bRepairLook && StationOverlay != nullptr)
+	{
+		StationOverlay->ScrollIndustryToEndForLook();
+	}
+
 	UpdateHudContext();
 
 	if (bPrompt)
@@ -2077,10 +2290,13 @@ void ASpaceMMOPlayerController::SpaceMMOLookPanels(
 		return;
 	}
 
-	// A crate's variants each their own file (task 103): one name for all three kept only the last.
+	// A crate's variants each their own file (task 103): one name for all three kept only the last. REPAIRS' too
+	// (task 196), and for the reason below as well: the repeat puts the sample data back, so "nodamage" captured
+	// the full list until its word went again.
 	FString Variant;
 
-	for (const TCHAR* Word : {TEXT("far"), TEXT("fading")})
+	for (const TCHAR* Word : {TEXT("far"), TEXT("fading"), TEXT("repair"), TEXT("topup"), TEXT("free"), TEXT("wornout"),
+			 TEXT("confirm"), TEXT("unpriced"), TEXT("repairshort"), TEXT("nodamage"), TEXT("checking")})
 	{
 		if (Words.ContainsByPredicate([Word](const FString& W) { return W.Equals(Word, ESearchCase::IgnoreCase); }))
 		{

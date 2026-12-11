@@ -416,6 +416,9 @@ public:
 	 * shipping build. Said in the log, so a screenshot of sample data cannot pass for a real one.
 	 */
 	void UseSampleDataForLook();
+
+	/** REPAIRS with nothing in it (task 196): nothing damaged, or not answered yet. */
+	void ClearRepairsForLook(bool bAnswered);
 #endif
 
 	/**
@@ -507,6 +510,42 @@ public:
 
 	UFUNCTION(BlueprintCallable, Category = "SpaceMMO|Industry")
 	void ClaimJob(int32 CharacterId, int64 JobId);
+
+	/**
+	 * Asks for what could be repaired at a station (task 196): every damaged item worn, carried or in its
+	 * hangar, priced.
+	 *
+	 * <strong>A refusal is not shown.</strong> The list is polled while the Industry tab is open, so a
+	 * refusal here means the player undocked between two polls, not that they did anything to be told about.
+	 * It empties the list; the station it was for no longer applies.
+	 */
+	void FetchRepairs(int32 CharacterId, int32 StationId);
+
+	/** The last list. Read with GetRepairQuotesStationId: an answer about one station is not another's. */
+	const TArray<FBackendRepairQuote>& GetRepairQuotes() const { return RepairQuotes; }
+
+	/** Which station the list was answered for, or 0 while nothing has been. */
+	int32 GetRepairQuotesStationId() const { return RepairQuotesStationId; }
+
+	/**
+	 * Repairs one item, or destroys it when worn out. Ignored while another is on its way.
+	 *
+	 * Takes its callbacks rather than broadcasting, because the words want the row the player pressed --
+	 * the answer has no name in it -- and the caller has that. The list is asked for again either way, so a
+	 * refusal over a stale row corrects the row.
+	 */
+	void RepairItem(
+		int32 CharacterId,
+		int32 StationId,
+		int64 ItemInstanceId,
+		TFunction<void(const FBackendRepairResult&)> OnRepaired,
+		TFunction<void(const FBackendFailure&)> OnRefused);
+
+	/**
+	 * Whether a repair is waiting on the server, or on the list that follows it. A second press in that gap
+	 * would be refused as not_damaged, straight after the line saying it had worked.
+	 */
+	bool IsRepairInFlight() const { return bRepairInFlight; }
 
 	/**
 	 * Sells raw material to a faction standing order — the way back from an empty balance.
@@ -794,6 +833,25 @@ private:
 
 	UPROPERTY()
 	TArray<FBackendIndustryJob> Jobs;
+
+	UPROPERTY()
+	TArray<FBackendRepairQuote> RepairQuotes;
+
+	int32 RepairQuotesStationId = 0;
+
+	/** Counts the lists asked for, so only the newest answer is kept. */
+	int32 RepairsAsked = 0;
+
+	bool bRepairInFlight = false;
+
+	/**
+	 * The server has answered the repair, so the next list is the one that settles it. Without this a poll
+	 * answering while the repair was still out would let a second press through.
+	 */
+	bool bRepairAnswered = false;
+
+	/** A list has come back: if it is the one following a repair, the repair is over. */
+	void SettleRepair();
 
 	UPROPERTY()
 	TArray<FBackendJournalEntry> Journal;

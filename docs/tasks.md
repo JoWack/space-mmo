@@ -10673,8 +10673,9 @@ not reaching the server; a hop where a roll was expected is the step arriving wi
 
 ## 196 — Repair at a station
 
-**In progress: the look and the open rules decided by Joe, 24 October (below); the backend built 25 October (below).
-Next, the client's REPAIRS section, to the mock Joe approved, which needs the game closed to build.** Belongs to
+**In progress: the look and the open rules decided by Joe, 24 October (below); the backend built 25 October (below);
+the client's REPAIRS section built 6 November (below), on branch `claude/196-repairs-client-4d6f1a`. Next, Joe's
+merge, a re-cook and a playtest, which is the only thing that can show a repaired rifle firing.** Belongs to
 **M6**, with death, and to **M4**'s gear that matters. Decided in
 [ADR-0016](adr/0016-death-costs-materials-and-gear-wears.md):
 
@@ -10793,11 +10794,121 @@ Joe, 25 October: "start on 196's backend".
   none outside the new constraint. His rifle and mining laser are at 90 from the evening's fight: a top-up each.
 
 **Not verified:**
-- **Nothing on screen**: the client half is not built.
+- **Nothing on screen**: the client half is not built. (Built 6 November, below.)
 - **A repaired weapon in the game server's hands.** The server reads the loadout only when a character joins or asks
   it to (`RequestLoadoutRefresh`, which equipping uses), and fires nothing while it holds no weapon name
   (`SpaceMMOCombatComponent.cpp`, the shot's first check). A broken rifle reads as nothing in hand, so the REPAIRS
   button must ask for a refresh, or a repaired rifle stays silent until the next sign-in.
+
+### Decided by Joe, 6 November: what the mock did not cover
+Each shown as a sketch against alternatives, Claude's suggestion first unless said. The sketches used the numbers the
+API sends.
+- **The repair that destroys says Destroy, and takes two presses.** The note reads "worn out: this destroys it" in
+  red; the button, plain rather than ice, reads "Destroy Mining Laser" with no price, and the first press turns it into
+  "Click again to destroy". Choosing another row cancels it. **Joe took the two presses over Claude's suggestion of
+  one.** Also offered: keeping the 24 October words, "last repair: it wears out at 0", on a Repair button. Those read as
+  one more working repair, when the press destroys the item and gives nothing back, and it can hit an item that still
+  works (5 / 10 is destroyed too, since its maximum would fall below 10).
+- **An item nothing makes is listed, opens to say why, and its button is greyed**: "nothing makes this, so no repair
+  can be priced" on the row, "cannot be repaired" in the note. Greyed because `priced` is the server's own verdict, so
+  it does not break the rule that Start stays pressable when short. Offered against pressable, reading the refusal;
+  and against leaving it off the list.
+- **Refusals are in the player's words**, one line per reason in the red message stack, naming the item or material
+  from the row: "Dock at a station to repair", "Mining Laser is not here any more", "Mining Laser needs no repair",
+  "Nothing makes Mining Laser, so it cannot be priced", "Short of Scrap Alloy for this repair" ("short of materials"
+  past two names), "Not enough credits: this repair costs 15 cr". A reason the client does not know falls back to the
+  server's sentence. After any refusal the list is asked for again, so a stale row corrects itself. Offered against the
+  server's sentences, which are written for a log ("Character 7 is not docked at station 1.").
+- **A top-up with nothing due says so.** Materials charging no whole unit drop off the line; with none left it reads
+  "no materials this time". A repair costing nothing says "free", on the row and the button, rather than "0 cr". Offered
+  against listing every material with its zero ("Scrap Alloy 5/0"), and against showing the tab in fractions.
+- **With nothing damaged the heading stays**, with the note "nothing damaged", as JOBS says "none running". Until the
+  first answer lands it says "checking", so an unanswered list never claims nothing is damaged. Offered against hiding
+  the section.
+- **The rest, as sketched:** the world's tag on each row, as JOBS has it. Short of materials works as a short recipe
+  does: red counts, button still pressable, the server decides, and the note adds "short of Scrap Alloy". Materials
+  count the hangar and the pockets, which is where a repair takes them from. Where the whole maximum does not move the
+  note gives hundredths, "max 98.90 → 98.54", not "max 98 → 98". A repair says "Repaired Laser Rifle: 82 / 82" in green,
+  the row leaves the list, and the bar goes back to the selected recipe; a destroy says "Mining Laser wore out and is
+  gone". Clicking a recipe shuts an open repair row.
+
+### Client built, 6 November
+To the mock above and the decisions above it.
+- **The wire.** `FBackendRepairQuote`, `FBackendRepairMaterial` and `FBackendRepairResult`, read by `ParseRepairQuotes`
+  and `ParseRepairResult`. `FBackendFailure` gained `Reason`, read from any body that has one, because the player's
+  words key off it and `Message` is written for a log.
+- **The calls.** `USpaceMMOBackendClient::FetchRepairs` and `RepairItem`. The list is asked for on opening the Industry
+  tab, on arriving somewhere with it open, after a repair or a refusal, and on the two-second poll **only while the
+  Industry tab is showing**. A refusal of the list is not shown: it means the player undocked between two polls.
+- **The words.** All of them are pure statics on `FSpaceMMOStationWork`: `BuildRepairRows`, `BuildRepairBar`,
+  `RepairPress`, `RepairDoneLine`, `RepairRefusalLine`. The bar is the same `FSpaceMMOStartBarText` as a recipe's, with
+  `bRepair`, `bCanPress` and `bDestroys` added, so the overlay still fills one bar.
+- **The row.** `USpaceMMORepairRow` and `WBP_RepairRow` (`SpaceMMOBuildMenus -Rebuild=WBP_RepairRow`). `SpaceMMOStylePanels`
+  sets the overlay's `RepairRowClass` and makes `RunsBox` a bound part, so the count can go while the bar is a repair's.
+  **That commandlet re-saves everything it touches**: four unrelated Blueprints came back changed and were restored, so
+  only `WBP_StationOverlay` and `WBP_RepairRow` are in the commit.
+- **After a repair** `ASpaceMMOPlayerController::HandleRepaired` asks the possessed pawn's combat component for
+  `RequestLoadoutRefresh`, destroyed items included, and logs that it did. **Docked with nowhere to step out** the
+  player is in the ship, which has no combat component (`AttachGathering` puts it on `ASpaceMMOCharacterPawn` only), and
+  it logs that instead. Nothing is lost there, read from the code rather than played: the pawn they step out as is told
+  its character, and `SetCharacter` reads the loadout.
+- `SpaceMMOLookPanels Station Industry <word> shot` opens the sample row for `repair`, `topup`, `free`, `wornout`,
+  `confirm`, `unpriced` or `repairshort`, or empties the section with `nodamage` or `checking`.
+
+**Decided by Claude where Joe's answers left it open, each a line to change:**
+- **The bar is measured against the whole maximum**, so it says what "40 / 98" says, not 40 out of 100.
+- **"Click again to destroy" is also taken back by changing tab, closing the overlay or covering it** with the equipment
+  or loot screen. Joe said choosing another row cancels it; a button still asking when the player comes back to it would
+  be one press from destroying something they had stopped looking at. It has no timeout otherwise.
+- **A fast double-click counts as both presses.** Not guarded: Joe chose two presses, and a delay between them was not
+  offered. One line if the playtest finds it too easy.
+- **A destroy's message is in the warning tone**, "nothing was gained", not green. The note "cannot be repaired" is red.
+- **The button greys while a repair is on its way**, until the list that follows the server's answer lands, so a second
+  press cannot be refused as `not_damaged` straight after the line saying it worked.
+- **Clicking an open row leaves it open**, as a recipe's does.
+
+**Verified, and how** (6 November):
+- **Client suite: 370 tests, `PASS`, 0 failures** (`scripts/tests.bat`), against a build that said `Result: Succeeded`,
+  compiled with `-DisableAdaptiveUnity` so every file sat in its unity blob as a later build will put it.
+- **Against what the API really sends.** The list and the answer are task 196's wire JSON above. The worn-out list, the
+  destroyed answer and three refusals (`not_docked`, `not_damaged`, `insufficient_items`) were captured for this from
+  `RepairEndpointTests`, in a private database dropped afterwards. Each is followed through to the words on screen.
+- **Broken on purpose, 27 rules in three batches, each build checked for `Result: Succeeded` and for having compiled,
+  each rule failing the assertion that names it:** the maximum rounded rather than divided; the pockets called the
+  hangar; the bar against 100; materials charging nothing still listed; "0 cr"; the note always whole; being short
+  greying the button; one press destroying; unpriced checked before worn out; an unpriced repair pressable; an open
+  repair leaving the recipe open; the done line told from the quote, not the answer; every row saying what it takes;
+  one point reading BROKEN; "15.00 cr"; a press or the button not stopped while one is on its way; `wornOut` and
+  `maxConditionAfterHundredths` read by a wrong name; the reason not read; clicking the selected recipe leaving a
+  repair open; the loadout not asked for; the repaired row left open; any row shut by a repair; the server's sentence
+  shown; every material called short; an item with no id kept. Sources restored and compared byte for byte.
+- **The Blueprints.** `SpaceMMO.Panels` holds `WBP_RepairRow` to its seven parts and the overlay to `RepairRowClass` and
+  `RunsBox`, and failed with the row taken away.
+- **Rendered** (`SpaceMMOLookPanels`, 1920 x 1080, `-BackendUrl=http://localhost:9`), every state looked at: the broken
+  laser, a top-up, free, worn out, the second press, unpriced, short, nothing damaged, checking, and a recipe with the
+  bar back. Each matches the mock and the sketches. "Crude Mining Laser" stops about 20 px short of the place column:
+  the longest name that repairs, and it never carries a tag. A longer name with a tag would push the figures out of
+  the row.
+
+**Not verified:**
+- **A repaired rifle firing.** The test proves a repair reaches `RequestLoadoutRefresh` by the log line beside it, on a
+  bare pawn with no server behind it. That the game server then reads the loadout and fires is the playtest's.
+- **Anything against the real API from the game.** The JSON is real; the requests themselves have never left a client.
+- **The dedicated-server target was not compiled here**: from a fresh worktree it holds the build mutex for most of an
+  hour (task 103 says so). It compiles in the main checkout after the merge, before the re-cook.
+- **Taking back the first press on changing tab or closing the overlay** has no test: the overlay needs a live widget.
+  Row and recipe are tested. It is on the checklist.
+
+**Left open:** the inventory still shows "cond 82" and the Ships tab "82%", without the maximum the API now sends. A
+hull at 82 / 82 reads as 82% there, and wants Joe's word on how it should read before anyone changes it.
+
+**Learned.**
+- **`SpaceMMOLookPanels` runs itself again 2.5 s before the capture and puts the sample data back.** A look that changes
+  the data has to go in its variant list or it captures the unchanged panel, which is what `nodamage` would have done.
+- **`Send` has one exit that never reaches the callbacks**, with no session: it only broadcasts. Anything held until a
+  callback runs, as the repair's in-flight guard is, has to clear itself there too.
+- **A poll can answer while a POST is still out**, and clear a guard early. Only the list asked for after the POST's
+  answer settles a repair.
 
 ## 197 — Docking never counted toward quests, so nobody could finish the main story
 
