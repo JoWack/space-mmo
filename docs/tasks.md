@@ -11879,8 +11879,9 @@ Fighting is 218.
 
 ## 217 — The Rooftop Predator, ready for the game
 
-**Joe approved the look and the clips on 11 December, all but Die, which was redone the same day and sent back; not yet
-in the game.** Belongs to **M6**. The first of five: a light
+**In the game, 12 December, for looking at: one stands by Borlash's landing spot and plays any clip on a console
+command. Joe approved the look and the clips on 11 December, all but Die, which was redone the same day; he asked
+for it in the game the next.** Belongs to **M6**. The first of five: a light
 mesh with the detail baked in, its size, a skeleton, and its clips. **Measured 11 December:** 1.5 million triangles, one
 mesh, one 4096 texture set, no skeleton, no clips; the other four the same. The wireframe and the clips go to Joe before
 they go in the game.
@@ -11910,8 +11911,43 @@ videos). The editable source is `client/RawContent/Creatures/RooftopPredator/ani
   ignored the paw tipping. Now the hind legs go limp: they slide back, each paw tips until it lies flat behind the
   hock, and the toes turn with it to trail. Mid-fall the paws leave the ground, so the toes knuckle over as they drag
   rather than swinging through the floor. Every leg still reaches where it is sent (0.0 cm worst).
-- **Next, on Joe's yes to the new Die:** export, import onto its own skeleton in Unreal with root motion on Pounce, and put it in the
-  world for the playtester to look at. 216 and 218 are what make it move and fight.
+- **Into Unreal, 12 December.** `tools/creatures/predator_export.py` writes `RooftopPredator.fbx` (mesh, skeleton, all
+  eight clips as takes) from `animated.blend`; `tools/creatures/ue_import_predator.py` makes `/Game/Creatures/Shared/
+  M_Creature` (colour, normal, ORM, and the light mask as `GlowColour x Glow`, a parameter Pounce and Go dark can drive)
+  and, under `/Game/Creatures/RooftopPredator`, the textures, `MI_`, `SK_` on its own skeleton, and
+  `anim_RooftopPredator_<Clip>`, Pounce with root motion on. It measures what it made and prints a Result.
+- **Exported in metres, every animated pose was 1/100.** Blender's FBX, with either `FBX_SCALE_ALL` or
+  `FBX_SCALE_NONE`, gave Unreal a skeleton in metres under a root bone scaled 100. The mesh is bound under that same
+  scale, so the rest pose looked perfect: 276 cm long, hips at 83 cm. The clips carry no such scale on their root, so
+  they drew the body at 1/100: Pounce's leap stored as 10 cm, Die's hips dropping half a centimetre. The export now
+  works in centimetres: in memory, the scene's unit becomes the centimetre, the armature is scaled 100 (the mesh, its
+  child, with it; scaling both made the mesh 10,000 times larger) and applied, and every location key is multiplied
+  by 100. The `.blend` is not changed.
+- **Two of the three tries that led there were measured against the wrong skeleton.** Re-importing over an existing
+  skeleton reuses it and does not update its reference pose, so each export was read against the one before and looked
+  as if it changed nothing. The import now deletes the last mesh, skeleton and clips first.
+- **`SpaceMMO.Creature.PredatorIsTheReviewedOne`** checks the imported assets: size, skeleton at size with an unscaled
+  root, the head along the actor's +X once turned, every clip at its length, Pounce's root motion 10 m. Made to fail by
+  importing the metres export and by flipping the turn's sign: "Its root bone is not scaled" and "Turned, its head lies
+  along the actor's +X" both failed. **Pounce's 10 m alone does not catch the metres bug**: extracted root motion
+  includes the root's scale and still read 10 m. The root-scale line is what does.
+- **In the world: `ASpaceMMOCreatureActor`, placed by `USpaceMMOCreatureSubsystem`.** It is placed on each client, as
+  deposits are, once the planets wear their final terrain: one Predator 25 m from the Capital's +Z pole, facing it.
+  Not replicated, no collision, not on a dedicated server; 216 and 218 replace how it is placed, not how it is drawn.
+  The actor measures which way the mesh faces from its skeleton (tail tip to head: +Y in the mesh, so it turns it -90
+  degrees) rather than assuming the axes. `SpaceMMO.Creature.Play <Clip>` plays any clip; Idle, Walk and Run loop,
+  the others play once and go back to Idle, Die holds.
+- **Pounce's leap needs consuming.** The single-node player `PlayAnimation` uses extracts root motion from any clip
+  with it on, whatever the instance's mode (`FAnimNode_SingleNode::Evaluate_AnyThread` passes the sequence's own
+  flag), so the root is pinned and the leap handed over to be consumed. The first playtest's mid-leap picture had it
+  crouched where it started, and `NoRootMotionExtraction` changed nothing (the log showed mode 0 and a root at 0).
+  The actor now asks for root motion from everything, consumes it each tick and moves the body by it, as 216's
+  movement will; a new clip brings it home. It logs root and pelvis a few times a second during a one-shot clip:
+  at 1.20 s into Pounce the root is 526 cm forward and 109 cm up, the authored track.
+- **Seen in the running game** (`python tools/playtest/playtest.py run predator`): placed, mesh loaded and turned to
+  face the player walking up, idling, every clip taken. Pictures: it faces the camera, the cyan lights show, Rake's
+  paw is up, Pounce is in the air at the camera, Die lies down.
+- **Next:** 216 and 218, which make it move and fight. The Run against reference, and a hand unwrap if seams show.
 
 ## 218 — Fighting creatures
 
@@ -11967,5 +12003,7 @@ took a 13-minute build the day this was decided.
 - **Measured after, 12 December:** the one-off full rebuild, 3,607 actions, 2 h 20 min. A build with nothing to do,
   75 s (a one-line change took 13 minutes on `D:`). The suite, 376 tests, 1 min 57 s, all passing. The playtester's
   `up`, 60 s. `playtest.py run sky` passes, and its log shows `Sky: raised` at frame 0, before any console command.
-- **Left:** re-cook the dedicated server before `host-dedicated.bat`; delete `D:\Programming\*.on-D-old` after a week, on
-  Joe's word.
+- **Server re-cooked from `H:`, 12 December.** `SpaceMMOServer` rebuilt the engine once (998 actions, 57 min) as the
+  editor had. The first cook failed only because the test suite, run beside it, held port 8000 for a plugin's
+  listener; run alone it succeeded. Started once on a spare port with no backend: game mode, listening, world up.
+- **Left:** delete `D:\Programming\*.on-D-old` after a week, on Joe's word.

@@ -28,6 +28,7 @@
 #include "SpaceMMOBackendLog.h"
 #include "SpaceMMOCharacterPawn.h"
 #include "SpaceMMOCombatComponent.h"
+#include "SpaceMMOCreatureActor.h"
 #include "SpaceMMODepositActor.h"
 #include "SpaceMMODockingComponent.h"
 #include "SpaceMMOLootCrateActor.h"
@@ -234,6 +235,11 @@ namespace
 		for (TActorIterator<ASpaceMMOLootCrateActor> It(World); It; ++It)
 		{
 			Out.Add({*It, TEXT("crate"), LexToString(It->GetContainerId()), It->GetDroppedBy()});
+		}
+
+		for (TActorIterator<ASpaceMMOCreatureActor> It(World); It; ++It)
+		{
+			Out.Add({*It, TEXT("creature"), It->GetKind(), It->GetClip()});
 		}
 
 		for (TActorIterator<ASpaceMMOCharacterPawn> It(World); It; ++It)
