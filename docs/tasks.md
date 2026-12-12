@@ -11654,14 +11654,37 @@ kept for the next" warning in the server's log for a report that `Api.log` shows
 
 ## 204 — ADR-0018 stage 1: combat's rules in C++, kept equal by shared cases
 
-**Pending.** Belongs to **M6**. [ADR-0018](adr/0018-the-game-server-owns-the-fight.md) point 6. `Pvp.CanAttack`, `FactionSpace`'s zones and territory, and
+**Done 12 December. Nothing calls the port yet; 205 does.** Belongs to **M6**. [ADR-0018](adr/0018-the-game-server-owns-the-fight.md) point 6. `Pvp.CanAttack`, `FactionSpace`'s zones and territory, and
 `Hits.Damage` ported to C++, about 360 lines of C# with comments, all pure. The C# suite writes a file of cases from the
 real faction space (positions, factions, protection, attack times, and the answer), and the client suite reads it and
-must agree, so neither copy drifts without a test going red. The C# stays the reference. Nothing calls the port yet.
+must agree, so neither copy drifts without a test going red. The C# stays the reference.
+
+- **The port:** `client/Source/SpaceMMOBackend/Public/SpaceMMOCombatRules.h`: `FSpaceMMOFactionSpace` (`ZoneAt`,
+  `TerritoryAt`), `FSpaceMMOAttackAttempt`, `FSpaceMMOPvp` (`CanAttack`, `WasProvoked`), `FSpaceMMOHits` (`ZonePercent`,
+  `FacingPercent`, `Damage`). The arithmetic is in the C#'s order, so points exactly on a radius round the same way.
+  Times are `FDateTime`/`FTimespan`, whose 100 ns ticks are .NET's, so the retaliation window's edge compares exactly.
+  **Two choices the C# did not make:** a negative weapon damage is logged and does nothing, and an unknown zone or
+  facing counts as plain, both with an `ensure`, where C# throws: a game server should not fall over on bad content.
+- **The cases:** `client/Source/SpaceMMOBackend/Private/Tests/Cases/CombatRules.json`, 1,736 attacks and 441 hits,
+  written by `services/SpaceMMO.Data.Tests/Combat/CombatRuleCasesTests.cs` from the shipped `origin.json`. The points
+  are the Capital, every body, and points toward each body just inside, on and just outside both radii, and along
+  the divide. A second faction space puts whole-number points exactly on each radius and on the plane. Each pair of
+  factions is asked with and without protection, and with an attack never, a second ago, exactly the window ago, a
+  millisecond past it, and a millisecond in the future. Every weapon damage 0-40 (every remainder the half-up rounding
+  meets) and some large ones, on every zone and facing. No trigonometry or random numbers, whose last bits differ
+  between runtimes; square roots and the four operations are exact in IEEE, so the file comes out the same anywhere.
+- **A golden file.** When the C# answers move (a rule, or the authored faction space), its test rewrites the file and
+  fails, saying to commit it; the client's `SpaceMMO.Combat.RulesAgreeWithTheServer` then says whether the port agrees.
+- **Made to fail, five ways, each built and run alone:** the anchorage's edge made exclusive, the retaliation window's
+  edge made exclusive, a point on the divide given to Faction B, damage rounded down at a half, and protection made to
+  beat provocation. Every one went red, naming the case: for example the radius one on a point toward a body exactly
+  40 km out, and the rounding one on 1 damage to the head (1.5, which C# rounds to 2).
+- **Verified:** client suite PASS 378; C# Domain 609 and Data 346 passed.
 
 ## 205 — ADR-0018 stage 2: the game server decides and applies hits, and reports them in batches
 
-**Pending. Blocked on 204.** Belongs to **M6**. ADR-0018 points 1, 2, 3 and 5. The server judges a hit, works out the
+**Pending, unblocked: 204 is done.** Belongs to **M6**. ADR-0018 points 1, 2, 3 and 5. Judges with
+`FSpaceMMOPvp` and `FSpaceMMOHits`; the game server still has to load the faction space from content. The server judges a hit, works out the
 damage and takes it off health it holds. Every 2 s while anyone fights, and when a character leaves, one report: each
 hit's attacker, target, weapon skill, damage and time, and each fighter's health and last moment of combat. The API
 awards the XP, writes the attack records and stores health, in one transaction. **Every report carries an id the API
@@ -11873,7 +11896,8 @@ shore that stops you, wading, or swimming.
 
 ## 216 — Creatures: zones, roaming, chasing
 
-**Pending Joe's yes to [worlds/capital.md](worlds/capital.md).** Belongs to **M6** (PvE). Zones in `data/`, and creatures
+**Pending, unblocked: Joe agreed [worlds/capital.md](worlds/capital.md)'s creature rules on 12 December** ("the
+creature rules are good"). Belongs to **M6** (PvE). Zones in `data/`, and creatures
 the game server spawns in them that wander, notice, chase, give up and go home. Plain shapes will do until 217.
 Fighting is 218.
 

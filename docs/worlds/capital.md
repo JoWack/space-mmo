@@ -25,7 +25,8 @@ Five creatures, modelled by Joe: `D:/Documents/SpaceMMOAssets/FBX/Capital/Creatu
 
 ### How creatures work
 
-As in New World and World of Warcraft, where the two agree:
+**Agreed by Joe on 12 December: "the creature rules are good".** As in New World and World of Warcraft, where the
+two agree:
 
 - **Zones.** A creature belongs to a zone: a place, a size, which creatures and how many. Zones are content, in `data/`,
   placed with the authoring tool. Nothing hostile inside Borlash's walls.
