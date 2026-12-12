@@ -11946,3 +11946,17 @@ took a 13-minute build the day this was decided.
 - **The project's swap needs every Claude session closed.** A process whose working directory is inside a folder
   stops Windows renaming it, and this session's is the project.
 - **The `D:` copies are deleted only after a week of normal use**, and only on Joe's word.
+- **Engine moved 11 December:** 477,795 files, 320.5 GB, none failed, in 2 h 58 min (32 MB/s, the hard disk's pace).
+  The final `/MIR` pass found nothing changed. robocopy reports one directory skipped: the destination root, which
+  the script makes first. `D:\Programming\UnrealEngineSource` is now a junction; the original is `...on-D-old`.
+- **The first build after it recompiles the whole engine, once.** UBT resolves the junction and logs `H:` paths
+  throughout, so it rebuilt itself ("UnrealBuildTool assembly is newer"), and UnrealHeaderTool's new timestamp
+  outdated every module: 3,972 actions for a change of nothing. Expect the same, smaller, for the project's modules
+  after its swap.
+- **Project copied 11 December:** 28,594 files, 34.3 GB, none failed, 19 minutes. The engine's rebuild was stopped
+  at step 320 of 3,972 so the project could be swapped without a build writing into it; one full build after both
+  moves does the work of two, and what compiled is kept.
+- **Left, in order:** Joe closes every Claude session and runs
+  `powershell -ExecutionPolicy Bypass -File H:\Programming\SpaceMMO\scripts\move-to-drive.ps1 -Name SpaceMMO -Swap`
+  from outside the project. Then build (the long one), `scripts/tests.bat`, and `playtest.py run sky`, which also proves
+  the sky is on by default. The dedicated server needs its re-cook after that.
