@@ -11846,7 +11846,10 @@ took the same picture before and after and they match.
   shaders compiled and had no clouds; the second, with them warm, did. **Still wrong, and not the sky's:** the
   Capital's ground is near-white by day, which is the exposure (bias 8, manual) and 213's palette.
 - **On by default.** The playtest scenario now checks the sky is up before anyone touches the switch, then takes its
-  picture without it by turning it off.
+  picture without it by turning it off. Run 12 December from `H:`: passes, `Sky: raised` at frame 0.
+- **Night on Terra has bright clouds over dark ground, and that is right.** At 16:00 by Borlash's clock Terra is in
+  night (the sun 43 degrees down), but on a world of 20 km radius the line between day and night is a few kilometres
+  off, so distant clouds a few kilometres up are still in sunlight. Striking; not a bug.
 - **Not done:** stars at night, each world's own air colour in `data/`, and the hour from the server, with a day
   length that is Joe's to choose.
 
@@ -11930,7 +11933,7 @@ scatter and the creatures are built by then; this is mostly art and content. To 
 
 ## 221 — Move the engine and the project off the hard disk
 
-**In progress, 11 December. Joe chose `H:`.** Belongs to no milestone: it is the machine, not the game. 208 found
+**Done 12 December, all but deleting the `D:` copies. Joe chose `H:`.** Belongs to no milestone: it is the machine, not the game. 208 found
 `D:` is a 7,200 rpm disk and the game's first-time stalls were the game thread waiting on it, and a one-line change
 took a 13-minute build the day this was decided.
 
@@ -11956,7 +11959,13 @@ took a 13-minute build the day this was decided.
 - **Project copied 11 December:** 28,594 files, 34.3 GB, none failed, 19 minutes. The engine's rebuild was stopped
   at step 320 of 3,972 so the project could be swapped without a build writing into it; one full build after both
   moves does the work of two, and what compiled is kept.
-- **Left, in order:** Joe closes every Claude session and runs
-  `powershell -ExecutionPolicy Bypass -File H:\Programming\SpaceMMO\scripts\move-to-drive.ps1 -Name SpaceMMO -Swap`
-  from outside the project. Then build (the long one), `scripts/tests.bat`, and `playtest.py run sky`, which also proves
-  the sky is on by default. The dedicated server needs its re-cook after that.
+- **Project swapped 11 December by Joe**, with every session closed. His first run failed at the rename ("Access to
+  the path is denied": the app was still closing); the copy runs first and the rename changes nothing when it fails,
+  so the second run simply went through. Its `/MIR` pass then found nothing to copy.
+- **The session now opens at `H:\Programming\SpaceMMO`**, and Claude's memory for the project is filed by that path:
+  it started empty until copied across from the `D--` folder.
+- **Measured after, 12 December:** the one-off full rebuild, 3,607 actions, 2 h 20 min. A build with nothing to do,
+  75 s (a one-line change took 13 minutes on `D:`). The suite, 376 tests, 1 min 57 s, all passing. The playtester's
+  `up`, 60 s. `playtest.py run sky` passes, and its log shows `Sky: raised` at frame 0, before any console command.
+- **Left:** re-cook the dedicated server before `host-dedicated.bat`; delete `D:\Programming\*.on-D-old` after a week, on
+  Joe's word.
