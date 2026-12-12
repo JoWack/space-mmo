@@ -5,8 +5,14 @@
 #include "Components/SkeletalMeshComponent.h"
 #include "Engine/SkeletalMesh.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
+#include "Net/UnrealNetwork.h"
 #include "ReferenceSkeleton.h"
 #include "SpaceMMOBackendLog.h"
+#include "SpaceMMOCharacterPawn.h"
+#include "SpaceMMOCombatComponent.h"
+#include "SpaceMMOPlanetActor.h"
+#include "SpaceMMOPlanetTerrain.h"
 #include "SpaceMMORenderOrigin.h"
 
 namespace SpaceMMOCreature
@@ -15,6 +21,19 @@ namespace SpaceMMOCreature
 	bool Loops(const FString& Clip)
 	{
 		return Clip == TEXT("Idle") || Clip == TEXT("Walk") || Clip == TEXT("Run");
+	}
+
+	const TCHAR* GaitClip(const ECreatureGait Gait)
+	{
+		switch (Gait)
+		{
+		case ECreatureGait::Walk:
+			return TEXT("Walk");
+		case ECreatureGait::Run:
+			return TEXT("Run");
+		default:
+			return TEXT("Idle");
+		}
 	}
 
 	/** A bone's position in the mesh's own space at its reference pose, by walking up its parents. */
@@ -37,11 +56,47 @@ namespace SpaceMMOCreature
 
 		return Accumulated.GetLocation();
 	}
+
+	/** How quickly the drawing closes on the server's word, per second. A run's 6 m/s at 30 updates a second is 20 cm
+	 * an update, so this trails a runner by about half a metre and never stutters. */
+	constexpr double EasePerSecond = 12.0;
+
+	/** A jump the drawing takes at once rather than easing out: a spawn, or anything that is not walking. */
+	constexpr double SnapMetres = 20.0;
+
+	/** How far above the ground a player may be and still be seen: standing, jumping, on a rooftop. Not in a ship. */
+	constexpr double SeenUpToKilometres = 0.5;
+
+	const TCHAR* EventName(const ECreatureEvent Event)
+	{
+		switch (Event)
+		{
+		case ECreatureEvent::Noticed:
+			return TEXT("notices");
+		case ECreatureEvent::Startled:
+			return TEXT("is startled by");
+		case ECreatureEvent::GaveUp:
+			return TEXT("gives up on its chase and runs home");
+		case ECreatureEvent::LostThem:
+			return TEXT("has lost whom it chased and runs home");
+		case ECreatureEvent::Home:
+			return TEXT("is home");
+		default:
+			return TEXT("");
+		}
+	}
 }
 
 ASpaceMMOCreatureActor::ASpaceMMOCreatureActor()
 {
 	PrimaryActorTick.bCanEverTick = true;
+
+	bReplicates = true;
+
+	// Every client is sent every creature: few enough today, and relevancy by distance would need a position in this
+	// world's frame, which on the server it does not keep (see the class comment).
+	bAlwaysRelevant = true;
+	SetReplicatingMovement(false);
 
 	Root = CreateDefaultSubobject<USceneComponent>(TEXT("Root"));
 	SetRootComponent(Root);
@@ -49,7 +104,7 @@ ASpaceMMOCreatureActor::ASpaceMMOCreatureActor()
 	Body = CreateDefaultSubobject<USkeletalMeshComponent>(TEXT("Body"));
 	Body->SetupAttachment(Root);
 
-	// Nothing to collide with yet: it is for looking at (216 and 218 give it a body to fight).
+	// Nothing to collide with yet (218 gives it a body to fight).
 	Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Body->SetGenerateOverlapEvents(false);
 
@@ -57,38 +112,70 @@ ASpaceMMOCreatureActor::ASpaceMMOCreatureActor()
 	Body->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPose;
 }
 
-void ASpaceMMOCreatureActor::Configure(
-	const FString& InKind,
-	const FPlanetConfig& InPlanet,
-	const FPlanetTerrainConfig& InTerrain,
-	const FVector& InDirection,
-	const FVector& LookAt)
+void ASpaceMMOCreatureActor::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
+{
+	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
+
+	DOREPLIFETIME(ASpaceMMOCreatureActor, Asset);
+	DOREPLIFETIME(ASpaceMMOCreatureActor, BodyKey);
+	DOREPLIFETIME(ASpaceMMOCreatureActor, Direction);
+	DOREPLIFETIME(ASpaceMMOCreatureActor, Heading);
+	DOREPLIFETIME(ASpaceMMOCreatureActor, Gait);
+}
+
+void ASpaceMMOCreatureActor::StartOnServer(const FBackendCreatureKind& InKind, const FBackendCreatureZone& InZone,
+	const int32 InIndex, const FVector& Start, const int32 Seed)
 {
 	Kind = InKind;
-	Planet = InPlanet;
-	Terrain = InTerrain;
-	Direction = InDirection.GetSafeNormal();
+	ZoneKey = InZone.Key;
+	Index = InIndex;
+	Zone.Centre = InZone.Direction;
+	Zone.RadiusMetres = InZone.RadiusMetres;
+	Random.Initialize(Seed);
 
-	SurfacePosition = FPlanetTerrain::SurfacePosition(Planet, Terrain, Direction);
-	LookAtPosition = FPlanetTerrain::SurfacePosition(Planet, Terrain, LookAt);
+	Asset = InKind.Asset;
+	BodyKey = InZone.BodyKey;
 
-	const FString MeshPath = FString::Printf(TEXT("/Game/Creatures/%s/SK_%s.SK_%s"), *Kind, *Kind, *Kind);
+	Mind.Direction = Start.GetSafeNormal();
+	Mind.Heading = FCreatureBrain::TangentToward(Mind.Direction, Zone.Centre);
+
+	if (Mind.Heading.IsZero())
+	{
+		Mind.Heading = FVector::VectorPlaneProject(FVector::ForwardVector, Mind.Direction).GetSafeNormal();
+	}
+
+	// Each stands about for a while first, and not all for the same while.
+	Mind.SecondsLeft = Random.FRandRange(0.0, FCreatureBrain::PauseMaxSeconds);
+
+	Direction = Mind.Direction;
+	Heading = Mind.Heading;
+	Gait = static_cast<uint8>(ECreatureGait::Still);
+}
+
+void ASpaceMMOCreatureActor::UseMesh(const FString& InAsset)
+{
+	const UWorld* const World = GetWorld();
+
+	if (InAsset.IsEmpty() || (World != nullptr && World->GetNetMode() == NM_DedicatedServer))
+	{
+		return;
+	}
+
+	const FString MeshPath = FString::Printf(TEXT("/Game/Creatures/%s/SK_%s.SK_%s"), *InAsset, *InAsset, *InAsset);
 
 	USkeletalMesh* const Mesh = LoadObject<USkeletalMesh>(nullptr, *MeshPath);
 
 	if (Mesh == nullptr)
 	{
 		// Said, because a creature with no mesh is an empty actor that looks exactly like one never placed.
-		UE_LOG(LogSpaceMMOBackend, Warning, TEXT("Creature: no mesh at %s; '%s' will not be seen."), *MeshPath, *Kind);
+		UE_LOG(LogSpaceMMOBackend, Warning, TEXT("Creature: no mesh at %s; '%s' will not be seen."), *MeshPath, *InAsset);
 
 		return;
 	}
 
+	Asset = InAsset;
 	Body->SetSkeletalMeshAsset(Mesh);
 
-	// Which way the mesh faces is measured off its own skeleton, from the tail's tip to the head, rather than
-	// assumed from how Blender's exporter and Unreal's importer happened to agree on axes this time. The actor's +X
-	// is its facing; the mesh is turned until its head lies along it.
 	const FReferenceSkeleton& Skeleton = Mesh->GetRefSkeleton();
 	const FVector Facing = SpaceMMOCreature::ReferencePosition(Skeleton, TEXT("head"))
 		- SpaceMMOCreature::ReferencePosition(Skeleton, TEXT("tail_06"));
@@ -97,21 +184,24 @@ void ASpaceMMOCreatureActor::Configure(
 	Body->SetRelativeRotation(FRotator(0.0, -MeshYawDegrees, 0.0));
 
 	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Creature: %s's mesh faces %.1f degrees in its own space; turned to face +X."),
-		*Kind, MeshYawDegrees);
+		*Asset, MeshYawDegrees);
 
-	ApplyRenderTransform();
+	PlayedGait = 0xFF;
+	PlayGait();
 }
 
 bool ASpaceMMOCreatureActor::Play(const FString& InClip)
 {
 	const FString Path = FString::Printf(TEXT("/Game/Creatures/%s/anim_%s_%s.anim_%s_%s"),
-		*Kind, *Kind, *InClip, *Kind, *InClip);
+		*Asset, *Asset, *InClip, *Asset, *InClip);
 
-	UAnimSequence* const Sequence = LoadObject<UAnimSequence>(nullptr, *Path);
+	UAnimSequence* const Sequence = Body != nullptr && Body->GetSkeletalMeshAsset() != nullptr
+		? LoadObject<UAnimSequence>(nullptr, *Path)
+		: nullptr;
 
-	if (Sequence == nullptr || Body == nullptr || Body->GetSkeletalMeshAsset() == nullptr)
+	if (Sequence == nullptr)
 	{
-		UE_LOG(LogSpaceMMOBackend, Warning, TEXT("Creature: %s has no clip '%s' (%s)."), *Kind, *InClip, *Path);
+		UE_LOG(LogSpaceMMOBackend, Warning, TEXT("Creature: %s has no clip '%s' (%s)."), *Asset, *InClip, *Path);
 
 		return false;
 	}
@@ -120,12 +210,11 @@ bool ASpaceMMOCreatureActor::Play(const FString& InClip)
 
 	Body->PlayAnimation(Sequence, bLoops);
 
-	// Pounce carries its 10 m leap as root motion. The single-node player PlayAnimation uses always pins the root of
-	// a root-motion clip and hands the movement over to be consumed, whatever mode the instance is in
+	// Pounce carries its 10 m leap as root motion. The single-node player PlayAnimation uses always pins the root of a
+	// root-motion clip and hands the movement over to be consumed, whatever mode the instance is in
 	// (FAnimNode_SingleNode::Evaluate_AnyThread extracts by the sequence's own flag): the first playtest's mid-leap
-	// picture had it crouched where it started, and a mode of NoRootMotionExtraction changed nothing. So this
-	// consumes it, as 216's movement will -- the instance collects it, Tick moves the body by it -- and a new clip
-	// brings the body home. Set after PlayAnimation, which is what makes the instance.
+	// picture had it crouched where it started. So this consumes it -- the instance collects it, Draw moves the body by
+	// it -- and a new clip brings the body home. When 218 makes Pounce an attack, the server moves the creature instead.
 	if (UAnimInstance* const Instance = Body->GetAnimInstance())
 	{
 		Instance->SetRootMotionMode(ERootMotionMode::RootMotionFromEverything);
@@ -135,33 +224,166 @@ bool ASpaceMMOCreatureActor::Play(const FString& InClip)
 	Body->SetRelativeLocation(FVector::ZeroVector);
 
 	Clip = InClip;
-	SecondsToIdle = (bLoops || InClip == TEXT("Die")) ? 0.0f : Sequence->GetPlayLength();
+	SecondsToGait = (bLoops || InClip == TEXT("Die")) ? 0.0f : Sequence->GetPlayLength();
 
-	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Creature: %s plays %s (%.2f s, %s)."), *Kind, *InClip,
-		Sequence->GetPlayLength(), bLoops ? TEXT("looping") : InClip == TEXT("Die") ? TEXT("holds") : TEXT("then Idle"));
+	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Creature: %s plays %s (%.2f s, %s)."), *Asset, *InClip,
+		Sequence->GetPlayLength(), bLoops ? TEXT("looping") : InClip == TEXT("Die") ? TEXT("holds") : TEXT("then its gait"));
 
 	return true;
+}
+
+void ASpaceMMOCreatureActor::OnRep_Asset()
+{
+	UseMesh(Asset);
 }
 
 void ASpaceMMOCreatureActor::BeginPlay()
 {
 	Super::BeginPlay();
 
-	ApplyRenderTransform();
+	if (HasAuthority() && !Kind.Key.IsEmpty())
+	{
+		const ASpaceMMOPlanetActor* const Here = FindPlanet();
 
-	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Creature: %s at %s, %.4f km above the nominal radius."),
-		*Kind, *SurfacePosition.ToString(),
-		(SurfacePosition.Kilometres - Planet.Centre.Kilometres).Size() - Planet.RadiusKilometres);
+		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Creature: %s #%d of %s starts %.1f m from its zone's centre, on %s."),
+			*Asset, Index, *ZoneKey,
+			Here != nullptr
+				? FCreatureBrain::GroundMetres(Mind.Direction, Zone.Centre, Here->GetPlanetConfig().RadiusKilometres * 1000.0)
+				: -1.0,
+			*BodyKey);
+	}
 
-	Play(TEXT("Idle"));
+	// A listen server or standalone game draws its own; a client draws once Asset arrives (OnRep_Asset).
+	if (!Asset.IsEmpty() && Body->GetSkeletalMeshAsset() == nullptr)
+	{
+		UseMesh(Asset);
+	}
 }
 
 void ASpaceMMOCreatureActor::Tick(const float DeltaSeconds)
 {
 	Super::Tick(DeltaSeconds);
 
-	// The root motion the last pose extracted, applied to the body rather than the actor, so that where the creature
-	// stands -- derived from its direction on the planet -- stays put and the next clip starts from there.
+	if (HasAuthority() && !Kind.Key.IsEmpty())
+	{
+		ThinkOnServer(DeltaSeconds);
+	}
+
+	if (GetNetMode() != NM_DedicatedServer)
+	{
+		Draw(DeltaSeconds);
+	}
+}
+
+const ASpaceMMOPlanetActor* ASpaceMMOCreatureActor::FindPlanet()
+{
+	if (Planet.IsValid())
+	{
+		return Planet.Get();
+	}
+
+	for (TActorIterator<ASpaceMMOPlanetActor> It(GetWorld()); It; ++It)
+	{
+		if (It->BodyKey == BodyKey)
+		{
+			Planet = *It;
+			return *It;
+		}
+	}
+
+	return nullptr;
+}
+
+void ASpaceMMOCreatureActor::ThinkOnServer(const double DeltaSeconds)
+{
+	const ASpaceMMOPlanetActor* const Here = FindPlanet();
+
+	if (Here == nullptr)
+	{
+		return;
+	}
+
+	const FPlanetConfig PlanetConfig = Here->GetPlanetConfig();
+	const double RadiusMetres = PlanetConfig.RadiusKilometres * 1000.0;
+
+	// Everyone on foot on this body, alive, and on the ground rather than in a ship above it.
+	TArray<FCreatureSighting, TInlineAllocator<16>> Sightings;
+	TMap<uint32, FString> Names;
+
+	for (TActorIterator<ASpaceMMOCharacterPawn> It(GetWorld()); It; ++It)
+	{
+		const USpaceMMOCombatComponent* const Combat = It->FindComponentByClass<USpaceMMOCombatComponent>();
+
+		if (Combat != nullptr && Combat->IsDead())
+		{
+			continue;
+		}
+
+		const FVector Offset = It->GetSystemPosition().Kilometres - PlanetConfig.Centre.Kilometres;
+
+		if (Offset.Size() - PlanetConfig.RadiusKilometres > SpaceMMOCreature::SeenUpToKilometres)
+		{
+			continue;
+		}
+
+		Sightings.Add({It->GetUniqueID(), Offset.GetSafeNormal()});
+		Names.Add(It->GetUniqueID(), Combat != nullptr ? Combat->GetDisplayName() : It->GetName());
+	}
+
+	// The others on this body, to keep out of their way.
+	TArray<FVector, TInlineAllocator<16>> Kin;
+
+	for (TActorIterator<ASpaceMMOCreatureActor> It(GetWorld()); It; ++It)
+	{
+		if (*It != this && It->BodyKey == BodyKey)
+		{
+			Kin.Add(It->Direction);
+		}
+	}
+
+	const uint32 Before = Mind.TargetId;
+	const ECreatureEvent Event =
+		FCreatureBrain::Step(Mind, Zone, Kind, RadiusMetres, Sightings, Kin, Random, DeltaSeconds);
+
+	if (Event != ECreatureEvent::None)
+	{
+		// The transitions, with distances: what a playtest checks, and what a report of odd behaviour is read from.
+		const uint32 Whom = Mind.TargetId != 0 ? Mind.TargetId : Before;
+		const FCreatureSighting* const Them = Sightings.FindByPredicate(
+			[Whom](const FCreatureSighting& Each) { return Each.Id == Whom; });
+
+		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Creature: %s #%d of %s %s%s%s, %.1f m from home%s."),
+			*Asset, Index, *ZoneKey, SpaceMMOCreature::EventName(Event),
+			(Event == ECreatureEvent::Noticed || Event == ECreatureEvent::Startled) ? TEXT(" ") : TEXT(""),
+			(Event == ECreatureEvent::Noticed || Event == ECreatureEvent::Startled) ? *Names.FindRef(Whom) : TEXT(""),
+			FCreatureBrain::GroundMetres(Mind.Direction, Zone.Centre, RadiusMetres),
+			Them != nullptr
+				? *FString::Printf(TEXT(", them %.1f m away"), FCreatureBrain::GroundMetres(Mind.Direction, Them->Direction, RadiusMetres))
+				: TEXT(""));
+	}
+
+	Direction = Mind.Direction;
+	Heading = Mind.Heading;
+	Gait = static_cast<uint8>(Mind.Gait);
+}
+
+void ASpaceMMOCreatureActor::PlayGait()
+{
+	if (Gait == PlayedGait || SecondsToGait > 0.0f || Clip == TEXT("Die"))
+	{
+		return;
+	}
+
+	if (Play(SpaceMMOCreature::GaitClip(static_cast<ECreatureGait>(Gait))))
+	{
+		PlayedGait = Gait;
+	}
+}
+
+void ASpaceMMOCreatureActor::Draw(const double DeltaSeconds)
+{
+	// The root motion the last pose extracted (Pounce's leap), applied to the body rather than the actor, so where the
+	// creature stands -- the server's -- stays put and the next clip starts from there.
 	if (UAnimInstance* const Instance = Body != nullptr ? Body->GetAnimInstance() : nullptr)
 	{
 		const FRootMotionMovementParams Motion = Instance->ConsumeExtractedRootMotion(1.0f);
@@ -172,66 +394,57 @@ void ASpaceMMOCreatureActor::Tick(const float DeltaSeconds)
 		}
 	}
 
-	if (SecondsToIdle > 0.0f)
+	if (SecondsToGait > 0.0f)
 	{
-		// Where the clip actually has the body, a few times a second while a one-shot plays: a leap that does not
-		// show has to be told apart from one that is not happening, and a picture cannot do that.
-		SecondsSinceReport += DeltaSeconds;
+		SecondsToGait -= DeltaSeconds;
 
-		if (SecondsSinceReport >= 0.25f && Body != nullptr)
+		if (SecondsToGait <= 0.0f)
 		{
-			SecondsSinceReport = 0.0f;
-
-			const FTransform ToActor = GetActorTransform().Inverse();
-
-			const UAnimInstance* const Instance = Body->GetAnimInstance();
-
-			UE_LOG(LogSpaceMMOBackend, Log,
-				TEXT("Creature: %s %s at %.2f s: root %s, pelvis %s cm from where it stands (%s, root motion mode %d)."),
-				*Kind, *Clip, Body->GetPosition(),
-				*ToActor.TransformPosition(Body->GetBoneLocation(TEXT("root"))).ToCompactString(),
-				*ToActor.TransformPosition(Body->GetBoneLocation(TEXT("pelvis"))).ToCompactString(),
-				Instance != nullptr ? *Instance->GetClass()->GetName() : TEXT("no instance"),
-				Instance != nullptr ? static_cast<int32>(Instance->RootMotionMode.GetValue()) : -1);
-		}
-
-		SecondsToIdle -= DeltaSeconds;
-
-		if (SecondsToIdle <= 0.0f)
-		{
-			SecondsToIdle = 0.0f;
-			Play(TEXT("Idle"));
+			SecondsToGait = 0.0f;
+			PlayedGait = 0xFF;
 		}
 	}
 
-	const UWorld* const World = GetWorld();
+	PlayGait();
 
+	const ASpaceMMOPlanetActor* const Here = FindPlanet();
+	const UWorld* const World = GetWorld();
 	const USpaceMMORenderOriginSubsystem* const Origin =
 		World != nullptr ? World->GetSubsystem<USpaceMMORenderOriginSubsystem>() : nullptr;
 
-	// It does not move, so only a change of what world zero means can invalidate where it is drawn.
-	if (Origin != nullptr && Origin->GetRevision() != BuiltAtRevision)
+	if (Here == nullptr || Origin == nullptr)
 	{
-		ApplyRenderTransform();
-	}
-}
-
-void ASpaceMMOCreatureActor::ApplyRenderTransform()
-{
-	const UWorld* const World = GetWorld();
-
-	const USpaceMMORenderOriginSubsystem* const Origin =
-		World != nullptr ? World->GetSubsystem<USpaceMMORenderOriginSubsystem>() : nullptr;
-
-	if (Origin == nullptr)
-	{
+		// Not until this machine has the planet: hidden rather than drawn at the origin.
+		SetActorHiddenInGame(true);
 		return;
 	}
 
-	// Stands along the ground's normal, as a deposit does, and faces along the ground towards what it looks at.
-	const FVector Up = FPlanetTerrain::SurfaceNormal(Planet, Terrain, Direction);
-	const FVector Towards = LookAtPosition.Kilometres - SurfacePosition.Kilometres;
-	FVector Forward = FVector::VectorPlaneProject(Towards, Up).GetSafeNormal();
+	SetActorHiddenInGame(false);
+
+	const FPlanetConfig PlanetConfig = Here->GetPlanetConfig();
+	const FPlanetTerrainConfig Terrain = Here->GetTerrainConfig();
+	const double RadiusMetres = PlanetConfig.RadiusKilometres * 1000.0;
+
+	// Eased toward the server's word, along the ground; a long way off is taken at once.
+	if (DrawnDirection.IsZero()
+		|| FCreatureBrain::GroundMetres(DrawnDirection, Direction, RadiusMetres) > SpaceMMOCreature::SnapMetres)
+	{
+		DrawnDirection = Direction;
+		DrawnHeading = Heading;
+	}
+	else
+	{
+		const double Ease = 1.0 - FMath::Exp(-SpaceMMOCreature::EasePerSecond * DeltaSeconds);
+
+		DrawnDirection = FCreatureBrain::MoveAlong(DrawnDirection, FCreatureBrain::TangentToward(DrawnDirection, Direction),
+			FCreatureBrain::GroundMetres(DrawnDirection, Direction, RadiusMetres) * Ease, RadiusMetres);
+		DrawnHeading = FMath::Lerp(DrawnHeading, Heading, Ease).GetSafeNormal();
+	}
+
+	// Stands along the ground's normal, as a deposit does, and faces the way the server says along the ground.
+	const FSystemCoordinate Feet = FPlanetTerrain::SurfacePosition(PlanetConfig, Terrain, DrawnDirection);
+	const FVector Up = FPlanetTerrain::SurfaceNormal(PlanetConfig, Terrain, DrawnDirection);
+	FVector Forward = FVector::VectorPlaneProject(DrawnHeading, Up).GetSafeNormal();
 
 	if (Forward.IsNearlyZero())
 	{
@@ -239,7 +452,5 @@ void ASpaceMMOCreatureActor::ApplyRenderTransform()
 	}
 
 	// The mesh's feet are at its origin (predator_bake.py puts them on Z=0), so the anchor is the ground itself.
-	SetActorLocationAndRotation(Origin->ToWorldLocation(SurfacePosition), FRotationMatrix::MakeFromXZ(Forward, Up).ToQuat());
-
-	BuiltAtRevision = Origin->GetRevision();
+	SetActorLocationAndRotation(Origin->ToWorldLocation(Feet), FRotationMatrix::MakeFromXZ(Forward, Up).ToQuat());
 }

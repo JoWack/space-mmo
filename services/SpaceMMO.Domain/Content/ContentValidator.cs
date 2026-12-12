@@ -1,5 +1,6 @@
 using SpaceMMO.Domain.Characters;
 using SpaceMMO.Domain.Combat;
+using SpaceMMO.Domain.Creatures;
 using SpaceMMO.Domain.Items;
 using SpaceMMO.Domain.Progression;
 using SpaceMMO.Domain.Quests;
@@ -61,6 +62,7 @@ public static class ContentValidator
         ValidateUniverse(pack, systemKeys, bodyKeys, errors);
         ValidateFactionSpace(pack, errors);
         ValidateResourceNodes(pack, bodyKeys, itemKeys, skillKeys, errors);
+        ValidateCreatures(pack, bodyKeys, errors);
         ValidateRecipeGraphIsAcyclic(pack, errors);
         ValidatePrerequisitesAreAcyclic(pack, errors);
 
@@ -320,6 +322,129 @@ public static class ContentValidator
     /// <summary>
     /// Checks that every deposit sits on a real body, yields a real item, and has somewhere to be.
     /// </summary>
+    /// <summary>Creature kinds and the zones they live in (task 216).</summary>
+    private static void ValidateCreatures(ContentPack pack, HashSet<string> bodyKeys, List<ContentError> errors)
+    {
+        HashSet<string> creatureKeys = CollectKeys(pack.Creatures.Select(c => c.Key), "creature", errors);
+        CollectKeys(pack.CreatureZones.Select(z => z.Key), "creature zone", errors);
+
+        foreach (CreatureContent creature in pack.Creatures)
+        {
+            if (string.IsNullOrWhiteSpace(creature.Name))
+            {
+                errors.Add(new ContentError("creature", creature.Key, "Name is missing."));
+            }
+
+            // It names an Unreal folder and asset names, so nothing that could not be one.
+            if (string.IsNullOrEmpty(creature.Asset) || !creature.Asset.All(char.IsAsciiLetterOrDigit))
+            {
+                errors.Add(new ContentError(
+                    "creature", creature.Key, $"Asset '{creature.Asset}' must be letters and digits only."));
+            }
+
+            if (!Enum.IsDefined(creature.Temper))
+            {
+                errors.Add(new ContentError("creature", creature.Key, $"Unknown temper {(int)creature.Temper}."));
+            }
+
+            if (creature.Health <= 0)
+            {
+                errors.Add(new ContentError("creature", creature.Key, "Health must be positive."));
+            }
+
+            if (creature.WalkMetresPerSecond <= 0.0 || creature.RunMetresPerSecond < creature.WalkMetresPerSecond)
+            {
+                errors.Add(new ContentError(
+                    "creature", creature.Key, "Walking must be positive, and running at least as fast."));
+            }
+
+            if (creature.NoticeMetres <= 0.0)
+            {
+                errors.Add(new ContentError("creature", creature.Key, "Notice distance must be positive."));
+            }
+
+            if (creature.ChaseMetres < 0.0)
+            {
+                errors.Add(new ContentError("creature", creature.Key, "Chase distance cannot be negative."));
+            }
+
+            if (creature.RespawnSeconds <= 0)
+            {
+                errors.Add(new ContentError("creature", creature.Key, "Respawn seconds must be positive."));
+            }
+        }
+
+        foreach (CreatureZoneContent zone in pack.CreatureZones)
+        {
+            if (!bodyKeys.Contains(zone.Body))
+            {
+                errors.Add(new ContentError("creature zone", zone.Key, $"Unknown body '{zone.Body}'."));
+            }
+
+            CreatureContent? creature = pack.Creatures.FirstOrDefault(c => c.Key == zone.Creature);
+
+            if (!creatureKeys.Contains(zone.Creature) || creature is null)
+            {
+                errors.Add(new ContentError("creature zone", zone.Key, $"Unknown creature '{zone.Creature}'."));
+            }
+
+            if (zone.Count is < 1 or > 20)
+            {
+                errors.Add(new ContentError("creature zone", zone.Key, $"Count {zone.Count} is outside 1 to 20."));
+            }
+
+            if (zone.RadiusMetres <= 0.0)
+            {
+                errors.Add(new ContentError("creature zone", zone.Key, "Radius must be positive."));
+            }
+
+            if (zone.Direction is not { Length: 3 }
+                || (zone.Direction[0] == 0.0 && zone.Direction[1] == 0.0 && zone.Direction[2] == 0.0))
+            {
+                errors.Add(new ContentError(
+                    "creature zone", zone.Key, "Direction must be three non-zero components."));
+
+                continue;
+            }
+
+            if (creature is { Temper: CreatureTemper.Hostile })
+            {
+                ValidateHostileZoneIsClearOfStations(zone, creature, pack, errors);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Nothing hostile inside a settlement's walls (docs/worlds/capital.md): no hostile zone may reach a station's
+    /// ground, counting as far as its creatures will chase.
+    /// </summary>
+    /// <remarks>
+    /// A rule rather than a promise, because the leash is what stops a fight being dragged into the city, and the
+    /// leash is the zone plus its chase. A station's ground is its pad, levelled and blended, or failing a pad its
+    /// docking range.
+    /// </remarks>
+    private static void ValidateHostileZoneIsClearOfStations(
+        CreatureZoneContent zone, CreatureContent creature, ContentPack pack, List<ContentError> errors)
+    {
+        double reachKm = (zone.RadiusMetres + creature.ChaseMetres) / 1000.0;
+
+        foreach (StationContent station in pack.Stations.Where(s => s.Body == zone.Body && s.Direction is { Length: 3 }))
+        {
+            double groundKm = station.Pad is { } pad ? pad.FlatRadiusKm + pad.BlendKm : station.DockingRangeKm;
+            double apartKm = CreatureGround.GroundKilometres(zone.Direction, station.Direction!);
+
+            if (apartKm <= reachKm + groundKm)
+            {
+                errors.Add(new ContentError(
+                    "creature zone",
+                    zone.Key,
+                    $"Hostile, and reaches {station.Key}: {apartKm * 1000.0:0} m from it, where its zone and chase "
+                    + $"({reachKm * 1000.0:0} m) and the station's ground ({groundKm * 1000.0:0} m) need "
+                    + $"{(reachKm + groundKm) * 1000.0:0} m."));
+            }
+        }
+    }
+
     private static void ValidateResourceNodes(
         ContentPack pack,
         HashSet<string> bodyKeys,

@@ -1,0 +1,14 @@
+{
+  "$comment": "Where the Capital's creatures live (task 216). Placed by direction from the body's centre, as deposits are; radiusMetres is how far from the centre they wander. The validator refuses a hostile zone whose circle and chase reach a station's ground, which is what keeps them out of Borlash.",
+  "creatureZones": [
+    {
+      "$comment": "A pair, as capital.md has them, 600 m west of where a player lands and 1.1 km from Borlash: near enough to find on foot, clear of the scrap deposits north and south of the landing spot.",
+      "key": "zone_capital_predators_west",
+      "body": "body_capital",
+      "creature": "creature_rooftop_predator",
+      "count": 2,
+      "radiusMetres": 120,
+      "direction": [-0.03, 0.0, 1.0]
+    }
+  ]
+}

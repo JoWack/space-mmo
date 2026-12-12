@@ -1,4 +1,5 @@
 using SpaceMMO.Domain.Combat;
+using SpaceMMO.Domain.Creatures;
 using SpaceMMO.Domain.Economy;
 using SpaceMMO.Domain.Items;
 using SpaceMMO.Domain.Progression;
@@ -414,6 +415,52 @@ public sealed record FactionSpaceContent(
     double[] FactionADirection,
     double RetaliationSeconds);
 
+/// <summary>A kind of creature, as authored in <c>data/creatures/</c> (task 216).</summary>
+/// <param name="Key">Stable identifier, e.g. <c>creature_rooftop_predator</c>.</param>
+/// <param name="Name">What players are shown.</param>
+/// <param name="Asset">
+/// The folder its mesh and clips are in, <c>/Game/Creatures/&lt;Asset&gt;/</c>, as the importer names them
+/// (<c>SK_&lt;Asset&gt;</c>, <c>anim_&lt;Asset&gt;_&lt;Clip&gt;</c>).
+/// </param>
+/// <param name="Temper">How it treats a player who comes near.</param>
+/// <param name="Health">Against ADR-0017's 1,000 for a player; nothing takes it away until 218.</param>
+/// <param name="WalkMetresPerSecond">Wandering pace: its Walk clip's, so the feet do not slide.</param>
+/// <param name="RunMetresPerSecond">Chasing, fleeing and going home: its Run clip's.</param>
+/// <param name="NoticeMetres">How near a player has to come before it notices them.</param>
+/// <param name="ChaseMetres">
+/// How far past the edge of its zone it follows before it gives up, runs home and is whole again: the leash.
+/// </param>
+/// <param name="RespawnSeconds">How long after a kill it is back in its zone (218).</param>
+public sealed record CreatureContent(
+    string Key,
+    string Name,
+    string Asset,
+    CreatureTemper Temper,
+    int Health,
+    double WalkMetresPerSecond,
+    double RunMetresPerSecond,
+    double NoticeMetres,
+    double ChaseMetres,
+    int RespawnSeconds);
+
+/// <summary>Where creatures of one kind live, and how many (task 216).</summary>
+/// <param name="Key">Stable identifier, e.g. <c>zone_capital_predators_west</c>.</param>
+/// <param name="Body">The body it is on.</param>
+/// <param name="Creature">Which kind lives in it.</param>
+/// <param name="Count">How many at once.</param>
+/// <param name="RadiusMetres">How far from its centre they wander, along the ground.</param>
+/// <param name="Direction">
+/// Its centre, as a direction from the body's centre; normalised on load, as a deposit's is. No altitude: the
+/// terrain function answers that.
+/// </param>
+public sealed record CreatureZoneContent(
+    string Key,
+    string Body,
+    string Creature,
+    int Count,
+    double RadiusMetres,
+    double[] Direction);
+
 /// <summary>
 /// Everything loaded from <c>data/</c>, before it reaches the database.
 /// </summary>
@@ -438,6 +485,12 @@ public sealed record ContentPack(
     /// <summary>The system's PvP geometry, or null if the pack does not author it (task 104).</summary>
     public FactionSpaceContent? FactionSpace { get; init; }
 
+    /// <summary>Kinds of creature (task 216). Init-only, as the faction space is, so no pack built in a test changes.</summary>
+    public IReadOnlyList<CreatureContent> Creatures { get; init; } = [];
+
+    /// <summary>Where creatures live (task 216).</summary>
+    public IReadOnlyList<CreatureZoneContent> CreatureZones { get; init; } = [];
+
     /// <summary>Combines two packs, so content can be split across many files.</summary>
     public ContentPack Concat(ContentPack other)
     {
@@ -455,6 +508,8 @@ public sealed record ContentPack(
         {
             // One file authors it. The loader refuses a second, naming the file, before this is reached.
             FactionSpace = FactionSpace ?? other.FactionSpace,
+            Creatures = [.. Creatures, .. other.Creatures],
+            CreatureZones = [.. CreatureZones, .. other.CreatureZones],
         };
     }
 }

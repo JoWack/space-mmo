@@ -1,25 +1,28 @@
 #include "SpaceMMOCreatureSubsystem.h"
 
+#include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "HAL/IConsoleManager.h"
+#include "SpaceMMOBackendClient.h"
 #include "SpaceMMOBackendLog.h"
 #include "SpaceMMOCreatureActor.h"
+#include "SpaceMMOCreatureBrain.h"
 #include "SpaceMMOPlanetActor.h"
 #include "SpaceMMOTerrainPaintSubsystem.h"
 
 namespace SpaceMMOCreatures
 {
-	/** The Capital, and its landing spot by Borlash, on its +Z pole (origin.json gives it no other start). */
-	const TCHAR* const CapitalKey = TEXT("body_capital");
-	const FVector LandingDirection(0.0, 0.0, 1.0);
+	USpaceMMOBackendClient* BackendOf(const UWorld* World)
+	{
+		const UGameInstance* const GameInstance = World != nullptr ? World->GetGameInstance() : nullptr;
 
-	/** How far from the landing spot the Predator stands, in kilometres: near enough to see, far enough to step round. */
-	constexpr double PredatorOffsetKilometres = 0.025;
+		return GameInstance != nullptr ? GameInstance->GetSubsystem<USpaceMMOBackendClient>() : nullptr;
+	}
 
 	FAutoConsoleCommandWithWorldAndArgs PlayCommand(
 		TEXT("SpaceMMO.Creature.Play"),
-		TEXT("Plays a clip on every creature: Idle, Walk, Run, Rake, Pounce, Bite, Hurt, Die."),
+		TEXT("Plays a clip on every creature this machine has: Idle, Walk, Run, Rake, Pounce, Bite, Hurt, Die."),
 		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda([](const TArray<FString>& Args, UWorld* World)
 		{
 			USpaceMMOCreatureSubsystem* const Creatures =
@@ -52,7 +55,15 @@ void USpaceMMOCreatureSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 {
 	Super::OnWorldBeginPlay(InWorld);
 
-	if (InWorld.GetNetMode() == NM_DedicatedServer)
+	// A client is sent the server's.
+	if (InWorld.GetNetMode() == NM_Client)
+	{
+		return;
+	}
+
+	USpaceMMOBackendClient* const Backend = SpaceMMOCreatures::BackendOf(&InWorld);
+
+	if (Backend == nullptr)
 	{
 		return;
 	}
@@ -62,76 +73,98 @@ void USpaceMMOCreatureSubsystem::OnWorldBeginPlay(UWorld& InWorld)
 		Paint->OnPlanetsPainted.AddDynamic(this, &USpaceMMOCreatureSubsystem::HandlePlanetsPainted);
 	}
 
-	PlaceWhenReady();
+	Backend->OnCreaturesLoaded.AddUObject(this, &USpaceMMOCreatureSubsystem::HandleCreaturesLoaded);
+	Backend->FetchCreatures();
 }
 
 void USpaceMMOCreatureSubsystem::HandlePlanetsPainted()
 {
-	PlaceWhenReady();
+	SpawnWhenReady();
 }
 
-void USpaceMMOCreatureSubsystem::PlaceWhenReady()
+void USpaceMMOCreatureSubsystem::HandleCreaturesLoaded()
+{
+	SpawnWhenReady();
+}
+
+void USpaceMMOCreatureSubsystem::SpawnWhenReady()
 {
 	UWorld* const World = GetWorld();
-
+	const USpaceMMOBackendClient* const Backend = SpaceMMOCreatures::BackendOf(World);
 	const USpaceMMOTerrainPaintSubsystem* const Paint =
 		World != nullptr ? World->GetSubsystem<USpaceMMOTerrainPaintSubsystem>() : nullptr;
 
-	if (bPlaced || World == nullptr || Paint == nullptr || !Paint->HavePlanetsSettled())
+	if (bSpawned || World == nullptr || Backend == nullptr || Paint == nullptr || !Paint->HavePlanetsSettled()
+		|| Backend->GetCreatureZones().Num() == 0)
 	{
 		return;
 	}
 
-	const ASpaceMMOPlanetActor* Capital = nullptr;
+	bSpawned = true;
 
-	for (TActorIterator<ASpaceMMOPlanetActor> It(World); It; ++It)
+	int32 Spawned = 0;
+
+	for (const FBackendCreatureZone& Zone : Backend->GetCreatureZones())
 	{
-		if (It->BodyKey == SpaceMMOCreatures::CapitalKey)
+		const FBackendCreatureKind* const Kind = Backend->GetCreatureKinds().FindByPredicate(
+			[&Zone](const FBackendCreatureKind& Each) { return Each.Key == Zone.CreatureKey; });
+
+		const ASpaceMMOPlanetActor* Planet = nullptr;
+
+		for (TActorIterator<ASpaceMMOPlanetActor> It(World); It; ++It)
 		{
-			Capital = *It;
-			break;
+			if (It->BodyKey == Zone.BodyKey)
+			{
+				Planet = *It;
+				break;
+			}
+		}
+
+		if (Kind == nullptr || Planet == nullptr)
+		{
+			// Said, because a zone that spawns nothing looks exactly like one nobody authored.
+			UE_LOG(LogSpaceMMOBackend, Warning, TEXT("Creature: zone %s has %s; nothing spawned there."), *Zone.Key,
+				Kind == nullptr ? *FString::Printf(TEXT("no creature '%s'"), *Zone.CreatureKey)
+					: *FString::Printf(TEXT("no planet '%s' in this world"), *Zone.BodyKey));
+			continue;
+		}
+
+		const double RadiusMetres = Planet->GetPlanetConfig().RadiusKilometres * 1000.0;
+		const FCreatureZoneShape Shape{Zone.Direction, Zone.RadiusMetres};
+
+		// Seeded by the zone's key, so where they start is the same every run: a playtest reads the same log twice.
+		FRandomStream Placing(static_cast<int32>(GetTypeHash(Zone.Key)));
+
+		for (int32 Index = 0; Index < Zone.Count; ++Index)
+		{
+			const FVector Start = FCreatureBrain::PointInZone(Shape, RadiusMetres, Placing);
+
+			ASpaceMMOCreatureActor* const Creature = World->SpawnActorDeferred<ASpaceMMOCreatureActor>(
+				ASpaceMMOCreatureActor::StaticClass(), FTransform::Identity, nullptr, nullptr,
+				ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
+
+			if (Creature == nullptr)
+			{
+				continue;
+			}
+
+			Creature->StartOnServer(*Kind, Zone, Index, Start, Placing.RandHelper(MAX_int32));
+			Creature->FinishSpawning(FTransform::Identity);
+			++Spawned;
 		}
 	}
 
-	if (Capital == nullptr)
-	{
-		UE_LOG(LogSpaceMMOBackend, Warning, TEXT("Creature: no planet is '%s'; nothing placed."),
-			SpaceMMOCreatures::CapitalKey);
-
-		return;
-	}
-
-	bPlaced = true;
-
-	const FPlanetConfig Planet = Capital->GetPlanetConfig();
-	const FPlanetTerrainConfig Terrain = Capital->GetTerrainConfig();
-
-	// An angle from the pole, so the offset is the same distance along the ground whatever the radius.
-	const double Angle = SpaceMMOCreatures::PredatorOffsetKilometres / Planet.RadiusKilometres;
-	const FVector Direction(FMath::Sin(Angle), 0.0, FMath::Cos(Angle));
-
-	ASpaceMMOCreatureActor* const Predator = World->SpawnActorDeferred<ASpaceMMOCreatureActor>(
-		ASpaceMMOCreatureActor::StaticClass(), FTransform::Identity, nullptr, nullptr,
-		ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
-
-	if (Predator == nullptr)
-	{
-		return;
-	}
-
-	Predator->Configure(TEXT("RooftopPredator"), Planet, Terrain, Direction, SpaceMMOCreatures::LandingDirection);
-	Predator->FinishSpawning(FTransform::Identity);
-
-	Placed.Add(Predator);
+	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Creature: spawned %d in %d zone(s)."), Spawned,
+		Backend->GetCreatureZones().Num());
 }
 
 int32 USpaceMMOCreatureSubsystem::PlayOnAll(const FString& Clip)
 {
 	int32 Took = 0;
 
-	for (ASpaceMMOCreatureActor* const Creature : Placed)
+	for (TActorIterator<ASpaceMMOCreatureActor> It(GetWorld()); It; ++It)
 	{
-		if (Creature != nullptr && Creature->Play(Clip))
+		if (It->Play(Clip))
 		{
 			++Took;
 		}

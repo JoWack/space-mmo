@@ -1,0 +1,183 @@
+#pragma once
+
+#include "CoreMinimal.h"
+#include "Math/RandomStream.h"
+#include "SpaceMMOBackendTypes.h"
+
+/**
+ * What a creature is doing (task 216). The rules are docs/worlds/capital.md's, agreed by Joe on 12 December.
+ */
+enum class ECreatureMode : uint8
+{
+	/** Standing about between strolls. */
+	Pause = 0,
+
+	/** Walking to a spot in its zone. */
+	Wander = 1,
+
+	/** Running at the player it noticed, and standing over them once it is there. Hostile only. */
+	Chase = 2,
+
+	/** Running from whoever came near. Skittish only. */
+	Flee = 3,
+
+	/**
+	 * Gave up: running home, noticing nobody, whole again when it gets there. The leash. Home is within a body's length
+	 * of its zone's centre, since two cannot both stand on the one point.
+	 */
+	Return = 4,
+};
+
+/** How it is moving, which is what decides the clip: Idle, Walk or Run. Replicated; append, never reorder. */
+enum class ECreatureGait : uint8
+{
+	Still = 0,
+	Walk = 1,
+	Run = 2,
+};
+
+/** Its zone: a circle on the ground. */
+struct FCreatureZoneShape
+{
+	/** The centre, a unit direction from the body's centre. Also where it runs home to. */
+	FVector Centre = FVector::UpVector;
+
+	double RadiusMetres = 0.0;
+};
+
+/** One player it might see, on the same body. */
+struct FCreatureSighting
+{
+	/** Anything that tells players apart from one tick to the next. */
+	uint32 Id = 0;
+
+	/** Where they stand, a unit direction from the body's centre. */
+	FVector Direction = FVector::UpVector;
+};
+
+/** Everything that changes as a creature lives. The game server's; nothing of it is stored. */
+struct FCreatureMind
+{
+	/** Where it stands, a unit direction from the body's centre. */
+	FVector Direction = FVector::UpVector;
+
+	/** Which way it faces, along the ground: a unit vector perpendicular to Direction. */
+	FVector Heading = FVector::ForwardVector;
+
+	ECreatureMode Mode = ECreatureMode::Pause;
+	ECreatureGait Gait = ECreatureGait::Still;
+
+	/**
+	 * Pausing: how long before it strolls again. Strolling or going home: how long before it stops trying, the stuck
+	 * timer -- another creature standing on the way, or on the spot itself, would otherwise keep it walking in place.
+	 */
+	double SecondsLeft = 0.0;
+
+	/** Wandering: where this stroll ends. */
+	FVector Goal = FVector::UpVector;
+
+	/** Where in its zone it is making for, a stroll at a time; a new one once it is reached. */
+	FVector Destination = FVector::UpVector;
+
+	bool bHasDestination = false;
+
+	/** Chasing or fleeing: whom. */
+	uint32 TargetId = 0;
+};
+
+/** What changed in a step, for the log: the transitions are what a playtest checks and what a puzzle is read from. */
+enum class ECreatureEvent : uint8
+{
+	None,
+	Noticed,
+	Startled,
+	GaveUp,
+	LostThem,
+	Home,
+};
+
+/**
+ * How a creature behaves, as a pure function (task 216): the game server steps it, and the tests drive it with no
+ * world at all, as the walk and flight models are.
+ *
+ * Everything is on a sphere of the body's drawn radius: positions are directions from its centre and distances are
+ * along its ground, so a zone is the same size whatever the body. Height is the terrain function's, which every
+ * machine evaluates for itself when it draws the creature.
+ *
+ * Not yet: who hurt it most (218 brings damage, and with it the anger), and steering round things. Zones go on open
+ * ground, as capital.md says; there is no navigation mesh and cannot be one, because the ground is a function.
+ */
+struct SPACEMMOBACKEND_API FCreatureBrain
+{
+	/** How close a chasing creature comes: arm's length, where 218's attacks will reach. */
+	static constexpr double ArmsLengthMetres = 2.5;
+
+	/** How long it stands about between strolls. */
+	static constexpr double PauseMinSeconds = 3.0;
+	static constexpr double PauseMaxSeconds = 8.0;
+
+	/**
+	 * The longest stroll, in metres. It makes for a random point in its zone a stroll at a time, pausing between, so it
+	 * mills about rather than marching across a 120 m zone for two minutes without stopping (the first test had it
+	 * walking 96% of the time) -- and still reaches every part of it, which a new point every stroll did not (the next
+	 * had it dithering within 56 m of the middle).
+	 */
+	static constexpr double LongestStrollMetres = 20.0;
+
+	/**
+	 * How far apart creatures keep, centre to centre: the Predator is 2.7 m long. Without it, two chasing one player
+	 * close on the same line and two going home end on the same point, and run as one, two meshes in one place: the
+	 * first playtest with two had them give up, and get home, in the same millisecond.
+	 */
+	static constexpr double PersonalSpaceMetres = 3.0;
+
+	/** A skittish creature keeps running until whoever startled it is this many times its notice distance away. */
+	static constexpr double FleeUntilNoticeMultiple = 1.5;
+
+	/**
+	 * Advances one step.
+	 *
+	 * @param Sightings Every player on this body it could notice, wherever they are: it decides who is near.
+	 * @param Kin       Where every other creature on this body stands, so it keeps out of their space.
+	 * @return What changed, if anything did.
+	 */
+	static ECreatureEvent Step(
+		FCreatureMind& Mind,
+		const FCreatureZoneShape& Zone,
+		const FBackendCreatureKind& Kind,
+		double BodyRadiusMetres,
+		TConstArrayView<FCreatureSighting> Sightings,
+		TConstArrayView<FVector> Kin,
+		FRandomStream& Random,
+		double DeltaSeconds);
+
+	/**
+	 * Steps out of any other creature's space, no faster than it can run: separation, the oldest of the steering rules.
+	 * Two on exactly one spot part along the way it faces.
+	 */
+	static void KeepApart(FCreatureMind& Mind, TConstArrayView<FVector> Kin, double MetresPerSecond,
+		double BodyRadiusMetres, double DeltaSeconds);
+
+	/** How far apart two directions are along the ground, in metres. */
+	static double GroundMetres(const FVector& A, const FVector& B, double BodyRadiusMetres);
+
+	/** The unit tangent at From pointing along the ground toward To; zero when they coincide or are opposite. */
+	static FVector TangentToward(const FVector& From, const FVector& To);
+
+	/** From, moved Metres along the ground in the tangent direction Along. */
+	static FVector MoveAlong(const FVector& From, const FVector& Along, double Metres, double BodyRadiusMetres);
+
+	/** A random point in the zone, uniformly over its area. */
+	static FVector PointInZone(const FCreatureZoneShape& Zone, double BodyRadiusMetres, FRandomStream& Random);
+
+	/** How far from home it may be before it gives up: its zone, and its chase past the zone's edge. */
+	static double LeashMetres(const FCreatureZoneShape& Zone, const FBackendCreatureKind& Kind)
+	{
+		return Zone.RadiusMetres + Kind.ChaseMetres;
+	}
+
+private:
+	/** What it does, before it keeps out of the others' way. */
+	static ECreatureEvent Decide(FCreatureMind& Mind, const FCreatureZoneShape& Zone, const FBackendCreatureKind& Kind,
+		double BodyRadiusMetres, TConstArrayView<FCreatureSighting> Sightings, FRandomStream& Random, double DeltaSeconds);
+};

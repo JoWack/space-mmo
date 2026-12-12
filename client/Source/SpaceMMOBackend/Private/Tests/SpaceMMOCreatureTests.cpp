@@ -70,7 +70,7 @@ bool FSpaceMMOCreaturePredatorIsTheReviewedOneTest::RunTest(const FString& Param
 
 	if (TestNotNull(TEXT("The actor spawns"), Predator))
 	{
-		Predator->Configure(TEXT("RooftopPredator"), FPlanetConfig(), FPlanetTerrainConfig(), FVector::UpVector, FVector::ForwardVector);
+		Predator->UseMesh(TEXT("RooftopPredator"));
 
 		const FVector Facing = Predator->GetBody()->GetRelativeRotation().RotateVector(
 			SpaceMMOCreatureTests::ReferencePosition(Skeleton, TEXT("head"))

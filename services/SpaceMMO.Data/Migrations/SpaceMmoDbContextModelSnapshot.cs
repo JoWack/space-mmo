@@ -480,6 +480,146 @@ namespace SpaceMMO.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("SpaceMMO.Data.Entities.CreatureKind", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Asset")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("asset");
+
+                    b.Property<double>("ChaseMetres")
+                        .HasColumnType("double precision")
+                        .HasColumnName("chase_metres");
+
+                    b.Property<int>("Health")
+                        .HasColumnType("integer")
+                        .HasColumnName("health");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("key");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("name");
+
+                    b.Property<double>("NoticeMetres")
+                        .HasColumnType("double precision")
+                        .HasColumnName("notice_metres");
+
+                    b.Property<int>("RespawnSeconds")
+                        .HasColumnType("integer")
+                        .HasColumnName("respawn_seconds");
+
+                    b.Property<double>("RunMetresPerSecond")
+                        .HasColumnType("double precision")
+                        .HasColumnName("run_metres_per_second");
+
+                    b.Property<string>("Temper")
+                        .IsRequired()
+                        .HasMaxLength(48)
+                        .HasColumnType("character varying(48)")
+                        .HasColumnName("temper");
+
+                    b.Property<double>("WalkMetresPerSecond")
+                        .HasColumnType("double precision")
+                        .HasColumnName("walk_metres_per_second");
+
+                    b.HasKey("Id")
+                        .HasName("pk_creature_kinds");
+
+                    b.HasIndex("Key")
+                        .IsUnique()
+                        .HasDatabaseName("ix_creature_kinds_key");
+
+                    b.ToTable("creature_kinds", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_creature_kinds_chase_not_negative", "chase_metres >= 0");
+
+                            t.HasCheckConstraint("ck_creature_kinds_health_positive", "health > 0");
+
+                            t.HasCheckConstraint("ck_creature_kinds_notice_positive", "notice_metres > 0");
+
+                            t.HasCheckConstraint("ck_creature_kinds_respawn_positive", "respawn_seconds > 0");
+
+                            t.HasCheckConstraint("ck_creature_kinds_speeds", "walk_metres_per_second > 0 AND run_metres_per_second >= walk_metres_per_second");
+                        });
+                });
+
+            modelBuilder.Entity("SpaceMMO.Data.Entities.CreatureZone", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<int>("BodyId")
+                        .HasColumnType("integer")
+                        .HasColumnName("body_id");
+
+                    b.Property<int>("Count")
+                        .HasColumnType("integer")
+                        .HasColumnName("count");
+
+                    b.Property<int>("CreatureKindId")
+                        .HasColumnType("integer")
+                        .HasColumnName("creature_kind_id");
+
+                    b.Property<double>("DirectionX")
+                        .HasColumnType("double precision")
+                        .HasColumnName("direction_x");
+
+                    b.Property<double>("DirectionY")
+                        .HasColumnType("double precision")
+                        .HasColumnName("direction_y");
+
+                    b.Property<double>("DirectionZ")
+                        .HasColumnType("double precision")
+                        .HasColumnName("direction_z");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("key");
+
+                    b.Property<double>("RadiusMetres")
+                        .HasColumnType("double precision")
+                        .HasColumnName("radius_metres");
+
+                    b.HasKey("Id")
+                        .HasName("pk_creature_zones");
+
+                    b.HasIndex("BodyId")
+                        .HasDatabaseName("ix_creature_zones_body_id");
+
+                    b.HasIndex("CreatureKindId")
+                        .HasDatabaseName("ix_creature_zones_creature_kind_id");
+
+                    b.HasIndex("Key")
+                        .IsUnique()
+                        .HasDatabaseName("ix_creature_zones_key");
+
+                    b.ToTable("creature_zones", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_creature_zones_count_in_range", "count BETWEEN 1 AND 20");
+
+                            t.HasCheckConstraint("ck_creature_zones_direction_nonzero", "direction_x <> 0 OR direction_y <> 0 OR direction_z <> 0");
+
+                            t.HasCheckConstraint("ck_creature_zones_radius_positive", "radius_metres > 0");
+                        });
+                });
+
             modelBuilder.Entity("SpaceMMO.Data.Entities.DeathLoss", b =>
                 {
                     b.Property<long>("DeathRecordId")
@@ -2101,6 +2241,27 @@ namespace SpaceMMO.Data.Migrations
                     b.Navigation("Character");
 
                     b.Navigation("Skill");
+                });
+
+            modelBuilder.Entity("SpaceMMO.Data.Entities.CreatureZone", b =>
+                {
+                    b.HasOne("SpaceMMO.Data.Entities.Body", "Body")
+                        .WithMany()
+                        .HasForeignKey("BodyId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_creature_zones_bodies_body_id");
+
+                    b.HasOne("SpaceMMO.Data.Entities.CreatureKind", "CreatureKind")
+                        .WithMany()
+                        .HasForeignKey("CreatureKindId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_creature_zones_creature_kinds_creature_kind_id");
+
+                    b.Navigation("Body");
+
+                    b.Navigation("CreatureKind");
                 });
 
             modelBuilder.Entity("SpaceMMO.Data.Entities.DeathLoss", b =>

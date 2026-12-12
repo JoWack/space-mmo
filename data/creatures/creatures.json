@@ -1,0 +1,17 @@
+{
+  "$comment": "Kinds of creature (task 216; docs/worlds/capital.md, agreed by Joe 12 December). Health is against ADR-0017's 1,000 for a player, and nothing takes it away until 218. Walking and running speeds are the clips' (predator_animate.py: Walk 1.0 s for 0.8 m/s, Run 0.6 s for 6 m/s), so the feet do not slide. noticeMetres is how near a player comes before it notices them; chaseMetres how far past the edge of its zone it follows before it gives up, runs home and is whole again. Both guesses, to be played.",
+  "creatures": [
+    {
+      "key": "creature_rooftop_predator",
+      "name": "Rooftop Predator",
+      "asset": "RooftopPredator",
+      "temper": "Hostile",
+      "health": 900,
+      "walkMetresPerSecond": 0.8,
+      "runMetresPerSecond": 6.0,
+      "noticeMetres": 20,
+      "chaseMetres": 60,
+      "respawnSeconds": 300
+    }
+  ]
+}

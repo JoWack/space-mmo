@@ -245,6 +245,16 @@ public:
 	static bool ParseResourceNodes(const FString& Json, TArray<FBackendResourceNode>& OutNodes);
 
 	/**
+	 * Reads /world/creatures (task 216): every kind and every zone.
+	 *
+	 * A kind with an unknown temper, or no asset, is dropped, as is a zone with no usable direction, no creatures or
+	 * no size: each would spawn something that behaves or stands nowhere sensible, and the log says how many came.
+	 * False only when the answer is not the object it should be.
+	 */
+	static bool ParseCreatures(
+		const FString& Json, TArray<FBackendCreatureKind>& OutKinds, TArray<FBackendCreatureZone>& OutZones);
+
+	/**
 	 * Reads the station list, including stations the server has no position for.
 	 *
 	 * Unplaced stations are kept rather than dropped, because "this station exists and cannot be

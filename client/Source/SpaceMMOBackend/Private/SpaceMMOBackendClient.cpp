@@ -1886,6 +1886,34 @@ void USpaceMMOBackendClient::FetchStations()
 		});
 }
 
+void USpaceMMOBackendClient::FetchCreatures()
+{
+	Send(
+		TEXT("GET"),
+		TEXT("/world/creatures"),
+		FString(),
+		false,
+		[this](const FString& Body)
+		{
+			if (!FSpaceMMOBackendProtocol::ParseCreatures(Body, CreatureKinds, CreatureZones))
+			{
+				UE_LOG(LogSpaceMMOBackend, Warning, TEXT("Creatures: /world/creatures answered something unreadable."));
+			}
+
+			int32 Creatures = 0;
+
+			for (const FBackendCreatureZone& Zone : CreatureZones)
+			{
+				Creatures += Zone.Count;
+			}
+
+			UE_LOG(LogSpaceMMOBackend, Log, TEXT("Creatures: loaded %d kind(s) and %d zone(s), %d creature(s) in all."),
+				CreatureKinds.Num(), CreatureZones.Num(), Creatures);
+
+			OnCreaturesLoaded.Broadcast();
+		});
+}
+
 void USpaceMMOBackendClient::FetchDeposits()
 {
 	Deposits.Reset();

@@ -1606,3 +1606,51 @@ struct SPACEMMOBACKEND_API FBackendFailure
 	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Backend")
 	FString Reason;
 };
+
+/** How a creature treats a player who comes near (task 216). C#'s CreatureTemper; served by name. */
+enum class EBackendCreatureTemper : uint8
+{
+	Hostile = 0,
+	Neutral = 1,
+	Skittish = 2,
+};
+
+/** A kind of creature, from /world/creatures (task 216). */
+struct SPACEMMOBACKEND_API FBackendCreatureKind
+{
+	FString Key;
+	FString Name;
+
+	/** The folder its mesh and clips are in: /Game/Creatures/&lt;Asset&gt;/. */
+	FString Asset;
+
+	EBackendCreatureTemper Temper = EBackendCreatureTemper::Neutral;
+	int32 Health = 0;
+	double WalkMetresPerSecond = 0.0;
+	double RunMetresPerSecond = 0.0;
+
+	/** How near a player has to come before it notices them. */
+	double NoticeMetres = 0.0;
+
+	/** How far past the edge of its zone it follows before giving up. */
+	double ChaseMetres = 0.0;
+
+	int32 RespawnSeconds = 0;
+};
+
+/** Where creatures of one kind live, from /world/creatures (task 216). */
+struct SPACEMMOBACKEND_API FBackendCreatureZone
+{
+	FString Key;
+
+	/** The body, by the key its planet actor holds. */
+	FString BodyKey;
+
+	FString CreatureKey;
+	int32 Count = 0;
+	double RadiusMetres = 0.0;
+
+	/** The zone's centre, a unit direction from the body's centre. */
+	FVector Direction = FVector::ZeroVector;
+};
+

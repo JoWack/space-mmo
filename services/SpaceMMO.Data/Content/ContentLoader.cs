@@ -104,6 +104,8 @@ public sealed class ContentLoader(SpaceMmoDbContext database)
                 file.ResourceNodes ?? [])
             {
                 FactionSpace = file.FactionSpace,
+                Creatures = file.Creatures ?? [],
+                CreatureZones = file.CreatureZones ?? [],
             });
         }
 
@@ -136,6 +138,7 @@ public sealed class ContentLoader(SpaceMmoDbContext database)
 
         await UpsertStationsAsync(pack, systemIds, bodyIds, cancellationToken);
         await UpsertResourceNodesAsync(pack, systemIds, bodyIds, itemIds, skillIds, cancellationToken);
+        await UpsertCreaturesAsync(pack, bodyIds, cancellationToken);
         await UpsertRecipesAsync(pack, skillIds, itemIds, cancellationToken);
         await UpsertQuestsAsync(pack, skillIds, cancellationToken);
 
@@ -687,6 +690,84 @@ public sealed class ContentLoader(SpaceMmoDbContext database)
         station.PadElevationKm = content.Pad?.ElevationKm;
     }
 
+    /// <summary>
+    /// Creature kinds and zones (task 216), and the removal of any content no longer authors.
+    /// </summary>
+    /// <remarks>
+    /// Removed outright, as a retired deposit is, because nothing refers to either but each other: a creature's life
+    /// is the game server's and never stored. Zones go before kinds, which they point at. Only when the pack authors
+    /// creatures at all: a pack that says nothing about them is not a pack that says there are none.
+    /// </remarks>
+    private async Task UpsertCreaturesAsync(
+        ContentPack pack, Dictionary<string, int> bodyIds, CancellationToken cancellationToken)
+    {
+        if (pack.Creatures.Count == 0)
+        {
+            return;
+        }
+
+        Dictionary<string, CreatureKind> kinds = await _database.CreatureKinds
+            .ToDictionaryAsync(k => k.Key, StringComparer.Ordinal, cancellationToken);
+
+        foreach (CreatureContent content in pack.Creatures)
+        {
+            if (!kinds.TryGetValue(content.Key, out CreatureKind? kind))
+            {
+                kind = new CreatureKind { Key = content.Key, Name = content.Name, Asset = content.Asset };
+                _database.CreatureKinds.Add(kind);
+                kinds[content.Key] = kind;
+            }
+
+            kind.Name = content.Name;
+            kind.Asset = content.Asset;
+            kind.Temper = content.Temper;
+            kind.Health = content.Health;
+            kind.WalkMetresPerSecond = content.WalkMetresPerSecond;
+            kind.RunMetresPerSecond = content.RunMetresPerSecond;
+            kind.NoticeMetres = content.NoticeMetres;
+            kind.ChaseMetres = content.ChaseMetres;
+            kind.RespawnSeconds = content.RespawnSeconds;
+        }
+
+        await _database.SaveChangesAsync(cancellationToken);
+
+        Dictionary<string, CreatureZone> zones = await _database.CreatureZones
+            .ToDictionaryAsync(z => z.Key, StringComparer.Ordinal, cancellationToken);
+
+        foreach (CreatureZoneContent content in pack.CreatureZones)
+        {
+            double x = content.Direction[0];
+            double y = content.Direction[1];
+            double z = content.Direction[2];
+            double length = Math.Sqrt((x * x) + (y * y) + (z * z));
+
+            if (!zones.TryGetValue(content.Key, out CreatureZone? zone))
+            {
+                zone = new CreatureZone { Key = content.Key };
+                _database.CreatureZones.Add(zone);
+                zones[content.Key] = zone;
+            }
+
+            zone.BodyId = bodyIds[content.Body];
+            zone.CreatureKindId = kinds[content.Creature].Id;
+            zone.Count = content.Count;
+            zone.RadiusMetres = content.RadiusMetres;
+            zone.DirectionX = x / length;
+            zone.DirectionY = y / length;
+            zone.DirectionZ = z / length;
+        }
+
+        await _database.SaveChangesAsync(cancellationToken);
+
+        HashSet<string> authoredZones = pack.CreatureZones.Select(z => z.Key).ToHashSet(StringComparer.Ordinal);
+        _database.CreatureZones.RemoveRange(zones.Values.Where(z => !authoredZones.Contains(z.Key)));
+        await _database.SaveChangesAsync(cancellationToken);
+
+        HashSet<string> authoredKinds = pack.Creatures.Select(c => c.Key).ToHashSet(StringComparer.Ordinal);
+        _database.CreatureKinds.RemoveRange(kinds.Values.Where(k => !authoredKinds.Contains(k.Key)));
+        await _database.SaveChangesAsync(cancellationToken);
+    }
+
     private async Task UpsertResourceNodesAsync(
         ContentPack pack,
         Dictionary<string, int> systemIds,
@@ -801,5 +882,7 @@ public sealed class ContentLoader(SpaceMmoDbContext database)
         IReadOnlyList<BodyContent>? Bodies,
         IReadOnlyList<StationContent>? Stations,
         IReadOnlyList<ResourceNodeContent>? ResourceNodes,
-        FactionSpaceContent? FactionSpace = null);
+        FactionSpaceContent? FactionSpace = null,
+        IReadOnlyList<CreatureContent>? Creatures = null,
+        IReadOnlyList<CreatureZoneContent>? CreatureZones = null);
 }

@@ -2,23 +2,34 @@
 
 #include "CoreMinimal.h"
 #include "GameFramework/Actor.h"
+#include "Math/RandomStream.h"
+#include "SpaceMMOBackendTypes.h"
 #include "SpaceMMOCoordinates.h"
-#include "SpaceMMOPlanet.h"
-#include "SpaceMMOPlanetTerrain.h"
+#include "SpaceMMOCreatureBrain.h"
 #include "SpaceMMOCreatureActor.generated.h"
 
+class ASpaceMMOPlanetActor;
 class UAnimSequence;
 class USkeletalMeshComponent;
 
 /**
- * A creature standing on a planet's surface, playing one of its clips (task 217).
+ * A creature on a planet's surface (tasks 216, 217).
  *
- * <strong>Only for looking at, for now.</strong> It is placed by each client, the way deposits are, from a direction
- * on a body: not replicated, nothing to fight, nothing to collide with. Task 216 makes creatures the server's, with
- * zones and roaming, and 218 makes them fight; both replace how this one is placed, not how it is drawn.
- *
- * Its assets are found by name: /Game/Creatures/&lt;Kind&gt;/SK_&lt;Kind&gt; and anim_&lt;Kind&gt;_&lt;Clip&gt;, as
- * tools/creatures/ue_import_predator.py makes them.
+ * <para>
+ * <strong>The game server's, and replicated.</strong> The server spawns it in its zone (USpaceMMOCreatureSubsystem) and
+ * steps its brain (FCreatureBrain) from where the players are. What crosses the wire is which body it is on, where on
+ * that body as a direction from the centre, which way it faces and its gait; every machine puts it on its own ground
+ * from its own terrain and render origin, as a loot crate is placed, so the actor's own movement never replicates.
+ * Nothing about it is stored: a creature's place and temper are never in the database (capital.md, ADR-0018).
+ * </para>
+ * <para>
+ * Its assets are found by name: /Game/Creatures/&lt;Asset&gt;/SK_&lt;Asset&gt; and anim_&lt;Asset&gt;_&lt;Clip&gt;, as
+ * tools/creatures/ue_import_predator.py makes them. A dedicated server loads none of them.
+ * </para>
+ * <para>
+ * Not yet: anything to fight (218), anything to collide with, and relevancy by distance -- every client is sent every
+ * creature, which is right for a handful and wrong for hundreds.
+ * </para>
  */
 UCLASS()
 class SPACEMMOBACKEND_API ASpaceMMOCreatureActor : public AActor
@@ -28,42 +39,68 @@ class SPACEMMOBACKEND_API ASpaceMMOCreatureActor : public AActor
 public:
 	ASpaceMMOCreatureActor();
 
-	/**
-	 * Everything the actor needs to place itself. Call before FinishSpawning, for the reason the deposit gives: a
-	 * plain SpawnActor runs BeginPlay at the origin first.
-	 *
-	 * @param Direction Where on the body it stands, from the body's centre.
-	 * @param LookAt    Another direction on the same body, which it turns its head towards.
-	 */
-	void Configure(
-		const FString& InKind,
-		const FPlanetConfig& InPlanet,
-		const FPlanetTerrainConfig& InTerrain,
-		const FVector& Direction,
-		const FVector& LookAt);
+	virtual void GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const override;
 
 	/**
-	 * Plays a clip by name. Idle, Walk and Run loop; the attacks and Hurt play once and go back to Idle; Die plays
-	 * once and holds its last frame. False, and nothing changes, when there is no such clip.
+	 * Server: what it is, where it lives and where it starts. Call before FinishSpawning.
+	 *
+	 * @param Index Which of its zone's creatures it is, for the log.
+	 * @param Seed  Its own random stream, so two in one zone do not stroll in step.
+	 */
+	void StartOnServer(const FBackendCreatureKind& Kind, const FBackendCreatureZone& Zone, int32 Index,
+		const FVector& Start, int32 Seed);
+
+	/**
+	 * Loads the mesh for an asset folder and turns it so its head lies along the actor's +X. Measured off its own
+	 * skeleton, from the tail's tip to the head, rather than assumed from how Blender's exporter and Unreal's importer
+	 * happened to agree on axes. Nothing on a dedicated server, which draws nothing.
+	 */
+	void UseMesh(const FString& InAsset);
+
+	/**
+	 * Plays a clip by name. Idle, Walk and Run loop; the attacks and Hurt play once and go back to Idle; Die plays once
+	 * and holds its last frame. False, and nothing changes, when there is no such clip.
+	 *
+	 * Its gait chooses Idle, Walk or Run by itself; this is for looking at the others (SpaceMMO.Creature.Play), until
+	 * 218 has it attack.
 	 */
 	bool Play(const FString& Clip);
 
-	const FString& GetKind() const { return Kind; }
+	/** The asset folder, e.g. RooftopPredator: what the playtest driver calls it. */
+	const FString& GetKind() const { return Asset; }
 
 	const FString& GetClip() const { return Clip; }
 
+	const FString& GetBodyKey() const { return BodyKey; }
+
+	/** Where it stands, as the server last said: a unit direction from the body's centre. */
+	const FVector& GetDirection() const { return Direction; }
+
+	ECreatureGait GetGait() const { return static_cast<ECreatureGait>(Gait); }
+
 	/** The drawn body, turned within the actor so that the mesh's head lies along the actor's +X. */
 	USkeletalMeshComponent* GetBody() const { return Body; }
-
-	FSystemCoordinate GetSurfacePosition() const { return SurfacePosition; }
 
 	virtual void BeginPlay() override;
 
 	virtual void Tick(float DeltaSeconds) override;
 
+protected:
+	UFUNCTION()
+	void OnRep_Asset();
+
 private:
-	/** Recomputes the Unreal transform from the system position and the current render origin. */
-	void ApplyRenderTransform();
+	/** Server: one step of its brain, from the players on its body. */
+	void ThinkOnServer(double DeltaSeconds);
+
+	/** Every machine that draws: eases what is drawn toward what the server said, and puts it on the ground. */
+	void Draw(double DeltaSeconds);
+
+	/** The planet it stands on here, by body key; null until this machine has made it. */
+	const ASpaceMMOPlanetActor* FindPlanet();
+
+	/** Its gait's clip, when that has changed. */
+	void PlayGait();
 
 	UPROPERTY()
 	TObjectPtr<USceneComponent> Root;
@@ -71,26 +108,42 @@ private:
 	UPROPERTY()
 	TObjectPtr<USkeletalMeshComponent> Body;
 
-	FString Kind;
+	UPROPERTY(ReplicatedUsing = OnRep_Asset)
+	FString Asset;
+
+	UPROPERTY(Replicated)
+	FString BodyKey;
+
+	/** Where it stands and which way it faces: unit vectors, exact on the wire (FVector replicates as doubles). */
+	UPROPERTY(Replicated)
+	FVector Direction = FVector::UpVector;
+
+	UPROPERTY(Replicated)
+	FVector Heading = FVector::ForwardVector;
+
+	/** ECreatureGait. */
+	UPROPERTY(Replicated)
+	uint8 Gait = 0;
 
 	FString Clip;
 
-	FPlanetConfig Planet;
+	/** The gait whose clip is playing, so a change of gait is what changes the clip. */
+	uint8 PlayedGait = 0xFF;
 
-	FPlanetTerrainConfig Terrain;
+	/** Seconds until a clip that plays once hands back to its gait's; zero when nothing is pending. */
+	float SecondsToGait = 0.0f;
 
-	FVector Direction = FVector::UpVector;
+	/** What is drawn, eased toward Direction and Heading. */
+	FVector DrawnDirection = FVector::ZeroVector;
+	FVector DrawnHeading = FVector::ForwardVector;
 
-	FSystemCoordinate SurfacePosition;
+	TWeakObjectPtr<const ASpaceMMOPlanetActor> Planet;
 
-	/** Where the thing it looks at stands, so its facing is a direction along the ground. */
-	FSystemCoordinate LookAtPosition;
-
-	/** Seconds until a clip that plays once hands back to Idle; zero when nothing is pending. */
-	float SecondsToIdle = 0.0f;
-
-	/** For the position report while a one-shot plays. */
-	float SecondsSinceReport = 0.0f;
-
-	int32 BuiltAtRevision = -1;
+	/** Server only: who it is and how it thinks. */
+	FBackendCreatureKind Kind;
+	FCreatureZoneShape Zone;
+	FString ZoneKey;
+	int32 Index = 0;
+	FCreatureMind Mind;
+	FRandomStream Random;
 };

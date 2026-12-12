@@ -141,6 +141,42 @@ public sealed record RaceResponse(
 /// the server serves them, and the client places what it is told.
 /// </para>
 /// </remarks>
+/// <summary>A kind of creature, as content authors it (task 216).</summary>
+/// <param name="Temper">Hostile, Neutral or Skittish, by name.</param>
+public sealed record CreatureKindResponse(
+    string Key,
+    string Name,
+    string Asset,
+    string Temper,
+    int Health,
+    double WalkMetresPerSecond,
+    double RunMetresPerSecond,
+    double NoticeMetres,
+    double ChaseMetres,
+    int RespawnSeconds);
+
+/// <summary>Where creatures of one kind live (task 216).</summary>
+/// <param name="BodyKey">The body, by key: what a planet actor knows itself by.</param>
+/// <param name="DirectionX">The zone's centre, a unit direction from the body's centre.</param>
+public sealed record CreatureZoneResponse(
+    string Key,
+    string BodyKey,
+    string CreatureKey,
+    int Count,
+    double RadiusMetres,
+    double DirectionX,
+    double DirectionY,
+    double DirectionZ);
+
+/// <summary>Every kind of creature and every zone, in one answer, for the game server to spawn from.</summary>
+/// <remarks>
+/// No database ids: everything is referred to by key, so the same content gives the same answer on every database,
+/// which is what lets the client's protocol test read one captured answer and keep it.
+/// </remarks>
+public sealed record CreaturesResponse(
+    IReadOnlyList<CreatureKindResponse> Creatures,
+    IReadOnlyList<CreatureZoneResponse> Zones);
+
 public static class WorldEndpoints
 {
     public static void MapWorldEndpoints(this IEndpointRouteBuilder routes)
@@ -151,6 +187,7 @@ public static class WorldEndpoints
         group.MapGet("/nodes", NodesAsync);
         group.MapGet("/stations", StationsAsync);
         group.MapGet("/races", RacesAsync);
+        group.MapGet("/creatures", CreaturesAsync);
     }
 
     /// <summary>
@@ -162,6 +199,45 @@ public static class WorldEndpoints
     /// change. A client with its own copy would show the old faction names after a rename and say
     /// nothing about it.
     /// </remarks>
+    /// <summary>
+    /// What lives where (task 216). Read without signing in, like the bodies and deposits: the game server spawns
+    /// from it holding nobody's session, and where the wildlife is is no secret.
+    /// </summary>
+    private static async Task<IResult> CreaturesAsync(
+        SpaceMmoDbContext database, CancellationToken cancellation)
+    {
+        List<CreatureKindResponse> creatures = (await database.CreatureKinds
+            .OrderBy(k => k.Key)
+            .ToListAsync(cancellation))
+            .Select(k => new CreatureKindResponse(
+                k.Key,
+                k.Name,
+                k.Asset,
+                k.Temper.ToString(),
+                k.Health,
+                k.WalkMetresPerSecond,
+                k.RunMetresPerSecond,
+                k.NoticeMetres,
+                k.ChaseMetres,
+                k.RespawnSeconds))
+            .ToList();
+
+        List<CreatureZoneResponse> zones = await database.CreatureZones
+            .OrderBy(z => z.Key)
+            .Select(z => new CreatureZoneResponse(
+                z.Key,
+                z.Body!.Key,
+                z.CreatureKind!.Key,
+                z.Count,
+                z.RadiusMetres,
+                z.DirectionX,
+                z.DirectionY,
+                z.DirectionZ))
+            .ToListAsync(cancellation);
+
+        return Results.Ok(new CreaturesResponse(creatures, zones));
+    }
+
     private static async Task<IResult> RacesAsync(
         SpaceMmoDbContext database, CancellationToken cancellation)
     {

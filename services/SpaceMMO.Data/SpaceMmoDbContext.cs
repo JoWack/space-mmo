@@ -64,6 +64,10 @@ public class SpaceMmoDbContext(DbContextOptions<SpaceMmoDbContext> options) : Db
 
     public DbSet<Station> Stations => Set<Station>();
 
+    public DbSet<CreatureKind> CreatureKinds => Set<CreatureKind>();
+
+    public DbSet<CreatureZone> CreatureZones => Set<CreatureZone>();
+
     public DbSet<ResourceNode> ResourceNodes => Set<ResourceNode>();
 
     public DbSet<ResourceNodeState> ResourceNodeStates => Set<ResourceNodeState>();
@@ -255,6 +259,39 @@ public class SpaceMmoDbContext(DbContextOptions<SpaceMmoDbContext> options) : Db
                 // a zero vector downstream would put it at no position at all.
                 t.HasCheckConstraint(
                     "ck_resource_nodes_direction_nonzero",
+                    "direction_x <> 0 OR direction_y <> 0 OR direction_z <> 0");
+            });
+        });
+
+        modelBuilder.Entity<CreatureKind>(entity =>
+        {
+            entity.HasIndex(e => e.Key).IsUnique();
+
+            // What the validator refuses, held by the table as well, as a deposit's are.
+            entity.ToTable(t =>
+            {
+                t.HasCheckConstraint("ck_creature_kinds_health_positive", "health > 0");
+                t.HasCheckConstraint(
+                    "ck_creature_kinds_speeds",
+                    "walk_metres_per_second > 0 AND run_metres_per_second >= walk_metres_per_second");
+                t.HasCheckConstraint("ck_creature_kinds_notice_positive", "notice_metres > 0");
+                t.HasCheckConstraint("ck_creature_kinds_chase_not_negative", "chase_metres >= 0");
+                t.HasCheckConstraint("ck_creature_kinds_respawn_positive", "respawn_seconds > 0");
+            });
+        });
+
+        modelBuilder.Entity<CreatureZone>(entity =>
+        {
+            entity.HasIndex(e => e.Key).IsUnique();
+
+            entity.HasOne(e => e.CreatureKind).WithMany().HasForeignKey(e => e.CreatureKindId);
+
+            entity.ToTable(t =>
+            {
+                t.HasCheckConstraint("ck_creature_zones_count_in_range", "count BETWEEN 1 AND 20");
+                t.HasCheckConstraint("ck_creature_zones_radius_positive", "radius_metres > 0");
+                t.HasCheckConstraint(
+                    "ck_creature_zones_direction_nonzero",
                     "direction_x <> 0 OR direction_y <> 0 OR direction_z <> 0");
             });
         });

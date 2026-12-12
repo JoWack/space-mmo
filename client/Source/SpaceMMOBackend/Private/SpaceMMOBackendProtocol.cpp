@@ -2148,6 +2148,105 @@ bool FSpaceMMOBackendProtocol::ParseStations(
 	return true;
 }
 
+bool FSpaceMMOBackendProtocol::ParseCreatures(
+	const FString& Json, TArray<FBackendCreatureKind>& OutKinds, TArray<FBackendCreatureZone>& OutZones)
+{
+	OutKinds.Reset();
+	OutZones.Reset();
+
+	TSharedPtr<FJsonObject> Root;
+
+	if (!FJsonSerializer::Deserialize(TJsonReaderFactory<>::Create(Json), Root) || !Root.IsValid())
+	{
+		return false;
+	}
+
+	const TArray<TSharedPtr<FJsonValue>>* Kinds = nullptr;
+	const TArray<TSharedPtr<FJsonValue>>* Zones = nullptr;
+
+	if (!Root->TryGetArrayField(TEXT("creatures"), Kinds) || !Root->TryGetArrayField(TEXT("zones"), Zones))
+	{
+		return false;
+	}
+
+	for (const TSharedPtr<FJsonValue>& Value : *Kinds)
+	{
+		const TSharedPtr<FJsonObject> Object = Value.IsValid() ? Value->AsObject() : nullptr;
+		FBackendCreatureKind Kind;
+		FString Temper;
+
+		if (!Object.IsValid()
+			|| !Object->TryGetStringField(TEXT("key"), Kind.Key)
+			|| !Object->TryGetStringField(TEXT("asset"), Kind.Asset) || Kind.Asset.IsEmpty()
+			|| !Object->TryGetStringField(TEXT("temper"), Temper))
+		{
+			continue;
+		}
+
+		if (Temper == TEXT("Hostile"))
+		{
+			Kind.Temper = EBackendCreatureTemper::Hostile;
+		}
+		else if (Temper == TEXT("Neutral"))
+		{
+			Kind.Temper = EBackendCreatureTemper::Neutral;
+		}
+		else if (Temper == TEXT("Skittish"))
+		{
+			Kind.Temper = EBackendCreatureTemper::Skittish;
+		}
+		else
+		{
+			// A newer API's temper this client has no behaviour for: not guessed at as one it has.
+			continue;
+		}
+
+		Object->TryGetStringField(TEXT("name"), Kind.Name);
+		Object->TryGetNumberField(TEXT("health"), Kind.Health);
+		Object->TryGetNumberField(TEXT("walkMetresPerSecond"), Kind.WalkMetresPerSecond);
+		Object->TryGetNumberField(TEXT("runMetresPerSecond"), Kind.RunMetresPerSecond);
+		Object->TryGetNumberField(TEXT("noticeMetres"), Kind.NoticeMetres);
+		Object->TryGetNumberField(TEXT("chaseMetres"), Kind.ChaseMetres);
+		Object->TryGetNumberField(TEXT("respawnSeconds"), Kind.RespawnSeconds);
+
+		OutKinds.Add(MoveTemp(Kind));
+	}
+
+	for (const TSharedPtr<FJsonValue>& Value : *Zones)
+	{
+		const TSharedPtr<FJsonObject> Object = Value.IsValid() ? Value->AsObject() : nullptr;
+		FBackendCreatureZone Zone;
+		double X = 0.0;
+		double Y = 0.0;
+		double Z = 0.0;
+
+		if (!Object.IsValid()
+			|| !Object->TryGetStringField(TEXT("key"), Zone.Key)
+			|| !Object->TryGetStringField(TEXT("bodyKey"), Zone.BodyKey)
+			|| !Object->TryGetStringField(TEXT("creatureKey"), Zone.CreatureKey)
+			|| !Object->TryGetNumberField(TEXT("count"), Zone.Count)
+			|| !Object->TryGetNumberField(TEXT("radiusMetres"), Zone.RadiusMetres)
+			|| !Object->TryGetNumberField(TEXT("directionX"), X)
+			|| !Object->TryGetNumberField(TEXT("directionY"), Y)
+			|| !Object->TryGetNumberField(TEXT("directionZ"), Z))
+		{
+			continue;
+		}
+
+		Zone.Direction = FVector(X, Y, Z);
+
+		if (Zone.Direction.IsNearlyZero() || Zone.Count <= 0 || Zone.RadiusMetres <= 0.0)
+		{
+			continue;
+		}
+
+		Zone.Direction.Normalize();
+		OutZones.Add(MoveTemp(Zone));
+	}
+
+	return true;
+}
+
 bool FSpaceMMOBackendProtocol::ParseResourceNodes(
 	const FString& Json, TArray<FBackendResourceNode>& OutNodes)
 {

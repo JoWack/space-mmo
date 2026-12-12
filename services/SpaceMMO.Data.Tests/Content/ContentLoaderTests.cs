@@ -277,6 +277,85 @@ public sealed class ContentLoaderTests(DatabaseFixture fixture) : IAsyncLifetime
     }
 
     [Fact]
+    public async Task TheShippedCreatures_ReachTheDatabaseAsAuthored()
+    {
+        // Task 216: the game server spawns from what /world/creatures serves, which is these rows. Compared field by
+        // field against the files, so a column the loader forgets to copy shows here rather than as a creature that
+        // never notices anybody.
+        await using SpaceMmoDbContext context = _fixture.CreateContext();
+        await new ContentLoader(context).LoadAsync(ContentRoot());
+
+        ContentPack pack = await ContentLoader.ReadAsync(ContentRoot());
+
+        Assert.NotEmpty(pack.Creatures);
+        Assert.NotEmpty(pack.CreatureZones);
+
+        await using SpaceMmoDbContext verify = _fixture.CreateContext();
+
+        foreach (CreatureContent authored in pack.Creatures)
+        {
+            CreatureKind stored = await verify.CreatureKinds.SingleAsync(k => k.Key == authored.Key);
+
+            Assert.Equal(
+                authored,
+                new CreatureContent(
+                    stored.Key, stored.Name, stored.Asset, stored.Temper, stored.Health, stored.WalkMetresPerSecond,
+                    stored.RunMetresPerSecond, stored.NoticeMetres, stored.ChaseMetres, stored.RespawnSeconds));
+        }
+
+        foreach (CreatureZoneContent authored in pack.CreatureZones)
+        {
+            CreatureZone stored = await verify.CreatureZones
+                .Include(z => z.Body)
+                .Include(z => z.CreatureKind)
+                .SingleAsync(z => z.Key == authored.Key);
+
+            Assert.Equal(authored.Body, stored.Body!.Key);
+            Assert.Equal(authored.Creature, stored.CreatureKind!.Key);
+            Assert.Equal(authored.Count, stored.Count);
+            Assert.Equal(authored.RadiusMetres, stored.RadiusMetres);
+
+            // Normalised on the way in, pointing the same way.
+            double length = Math.Sqrt(authored.Direction.Sum(c => c * c));
+            Assert.Equal(1.0, Math.Sqrt((stored.DirectionX * stored.DirectionX) + (stored.DirectionY * stored.DirectionY)
+                + (stored.DirectionZ * stored.DirectionZ)), 12);
+            Assert.Equal(authored.Direction[0] / length, stored.DirectionX, 12);
+            Assert.Equal(authored.Direction[1] / length, stored.DirectionY, 12);
+            Assert.Equal(authored.Direction[2] / length, stored.DirectionZ, 12);
+        }
+
+        Assert.Equal(pack.Creatures.Count, await verify.CreatureKinds.CountAsync());
+        Assert.Equal(pack.CreatureZones.Count, await verify.CreatureZones.CountAsync());
+    }
+
+    [Fact]
+    public async Task ACreatureZoneNoLongerAuthored_IsRemoved()
+    {
+        // As a deposit is (task 184): a zone deleted or renamed in the file would otherwise go on being served,
+        // and spawning, for as long as the database lived.
+        ContentPack shipped = await ContentLoader.ReadAsync(ContentRoot());
+
+        await using (SpaceMmoDbContext context = _fixture.CreateContext())
+        {
+            await new ContentLoader(context).ApplyAsync(shipped with
+            {
+                CreatureZones = [.. shipped.CreatureZones, shipped.CreatureZones[0] with { Key = "zone_test_retired" }],
+            });
+        }
+
+        await using (SpaceMmoDbContext context = _fixture.CreateContext())
+        {
+            Assert.True(await context.CreatureZones.AnyAsync(z => z.Key == "zone_test_retired"));
+            await new ContentLoader(context).ApplyAsync(shipped);
+        }
+
+        await using SpaceMmoDbContext verify = _fixture.CreateContext();
+
+        Assert.False(await verify.CreatureZones.AnyAsync(z => z.Key == "zone_test_retired"));
+        Assert.Equal(shipped.CreatureZones.Count, await verify.CreatureZones.CountAsync());
+    }
+
+    [Fact]
     public async Task TheShippedFactionSpace_ReachesTheDatabaseAsAuthored()
     {
         // Task 194: the API judges attacks from the database, never from data/. If what it builds differs from

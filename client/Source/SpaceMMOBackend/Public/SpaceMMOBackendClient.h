@@ -14,6 +14,7 @@ DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnBackendCharacterCreated, int32, C
 DECLARE_DYNAMIC_MULTICAST_DELEGATE_OneParam(FOnBackendCharacterRefused, const FString&, Message);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnBackendCharacterStateLoaded);
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FOnBackendDepositsLoaded);
+DECLARE_MULTICAST_DELEGATE(FOnBackendCreaturesLoaded);
 
 /**
  * A summon the server accepted, and the name of the ship that arrived.
@@ -376,6 +377,16 @@ public:
 
 	UFUNCTION(BlueprintPure, Category = "SpaceMMO|Backend")
 	const TArray<FBackendResourceNode>& GetDeposits() const { return Deposits; }
+
+	/** Fetches /world/creatures (task 216): what lives where, for the game server to spawn. Public, like deposits. */
+	void FetchCreatures();
+
+	const TArray<FBackendCreatureKind>& GetCreatureKinds() const { return CreatureKinds; }
+
+	const TArray<FBackendCreatureZone>& GetCreatureZones() const { return CreatureZones; }
+
+	/** After FetchCreatures's answer is read, whatever it held. */
+	FOnBackendCreaturesLoaded OnCreaturesLoaded;
 
 	/**
 	 * Loads every station in the system, wherever it is.
@@ -818,6 +829,10 @@ private:
 
 	UPROPERTY()
 	TArray<FBackendResourceNode> Deposits;
+
+	TArray<FBackendCreatureKind> CreatureKinds;
+
+	TArray<FBackendCreatureZone> CreatureZones;
 
 	UPROPERTY()
 	TArray<FBackendBody> Bodies;

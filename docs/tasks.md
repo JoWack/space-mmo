@@ -11896,10 +11896,71 @@ shore that stops you, wading, or swimming.
 
 ## 216 — Creatures: zones, roaming, chasing
 
-**Pending, unblocked: Joe agreed [worlds/capital.md](worlds/capital.md)'s creature rules on 12 December** ("the
-creature rules are good"). Belongs to **M6** (PvE). Zones in `data/`, and creatures
+**Done 12 December: two Rooftop Predators roam a zone west of Borlash's landing spot, chase whoever walks up and give
+up at their leash, on the game server.** Joe agreed [worlds/capital.md](worlds/capital.md)'s creature rules that day
+("the creature rules are good"). Belongs to **M6** (PvE). Zones in `data/`, and creatures
 the game server spawns in them that wander, notice, chase, give up and go home. Plain shapes will do until 217.
 Fighting is 218.
+
+**Plan, 12 December, in two stages, the way resource nodes already travel:**
+
+- **216a, content to the wire.** Kinds in `data/creatures/creatures.json` (name, the asset folder, temper, health,
+  walk and run speeds matching the clips, how near it notices, how far past its zone it chases, how long it takes to
+  come back); zones in `data/creatures/capital.json`, one file per world (body, direction, radius, which creature, how
+  many). The
+  validator refuses a hostile zone whose circle, chase included, reaches a station's pad: "nothing hostile inside
+  Borlash's walls" as a rule rather than a promise. Seeded into two tables, served at `/world/creatures`, parsed by
+  the client with a test fed what the API actually sends.
+- **216b, the game server's creatures.** The server spawns each zone's creatures, replicated; every machine draws
+  them on its own ground from a direction on the body, as a loot crate is placed. A pure brain, tested headless:
+  wander the zone at walking pace with pauses; a hostile one notices the nearest player within its radius and runs
+  at them, stopping at arm's length; past its zone and chase it gives up, runs home ignoring everyone and is whole
+  again; a skittish one runs from whoever comes near. Who hurt it most waits for 218, which has damage. No steering
+  round things: zones go on open ground (capital.md). The client-only Predator by the landing spot goes.
+
+**216a as built.** `CreatureKind` and `CreatureZone` in the domain's content pack, validated, upserted into
+`creature_kinds` and `creature_zones` (migration `CreatureZones`; **Joe's database needs a `--seed` to have them**), and
+served without ids at `/world/creatures`. The rule for the city: a hostile zone's radius plus its chase must stay clear of
+every station's pad and its blend (or its docking range, for a station with no pad). `CreatureContentTests` refuses one
+740 m from Borlash's centre and accepts 760 m; made to fail by dropping the chase from the reach. The shipped zone is
+`zone_capital_predators_west`: two Predators, 120 m radius, 600 m west of the landing spot and 1.1 km from Borlash.
+`CreatureEndpointTests` writes the API's real answer to `client/.../Tests/Cases/WorldCreatures.json`, and
+`SpaceMMO.Protocol.ParsesTheCreaturesTheApiSends` parses that file and compares it with `data/creatures` (made to fail by
+renaming `noticeMetres` in the parser: "notices expected 20 but was 0").
+
+**216b as built.**
+
+- **`FCreatureBrain`** (`SpaceMMOCreatureBrain.h`), a pure function on a sphere of the body's drawn radius: positions
+  are unit directions, distances are along the ground (atan2, not acos, which has no digits left a few centimetres
+  apart on 20 km). Modes Pause, Wander, Chase, Flee, Return; gaits Still, Walk, Run choose Idle, Walk, Run.
+- **Wandering** makes for a random point in the zone a stroll of at most 20 m at a time, pausing 3 to 8 s between.
+  The first version walked 96% of the time; the second picked a new point every stroll and never got more than 56 m
+  from the middle. Twenty simulated minutes now reach 60 m and more and never leave the zone.
+- **Separation, after the first playtest with both chasing**: they gave up, and got home, in the same millisecond,
+  one mesh inside the other. Creatures keep 3 m apart (the Predator is 2.7 m long), home is within 3 m of the zone's
+  centre rather than on it, and every stroll and every run home has a stuck timer. Without the home tolerance the second
+  ran in place against the first until its timer let it go, 8.6 s; `KeepsApartFromItsKin` failed on that and on
+  separation removed (0.08 m apart).
+- **Seven headless tests** (`SpaceMMO.Creature.*`): ground measured, wanders its zone, hostile chases (21 m unnoticed,
+  19 m noticed, there in 2.5 to 3 s, at arm's length, facing them), gives up at its leash (180 m, home in about 30 s
+  noticing nobody), goes home when its target is gone, tempers differ (neutral ignores a player a metre away, skittish
+  flees to 30 m), keeps apart. Also made to fail by a doubled leash and by a zero arm's length.
+- **`ASpaceMMOCreatureActor`** is the server's and replicated: asset, body key, direction, heading and gait, the
+  vectors as exact doubles. Each machine draws it on its own terrain through its own render origin, eased toward the
+  server's word (a jump of over 20 m is taken at once), standing along the ground's normal; a dedicated server loads no
+  mesh. It sees players on foot on its body, alive, within 0.5 km of the ground. `bAlwaysRelevant`: every client is sent
+  every creature, right for two and wrong for hundreds.
+- **`USpaceMMOCreatureSubsystem`** fetches `/world/creatures` on the server (and a standalone game, its own server),
+  waits for the planets to settle, and spawns each zone's count at points seeded by the zone's key, so a log reads the
+  same twice. It logs a zone it cannot fill. The client-only placement is gone.
+- **Seen in the running game** (`python tools/playtest/playtest.py run predator`, a dedicated server and one client):
+  the server spawned two, the client drew both and spawned none; one noticed the player at 19.8 m, stood 2.52 m off
+  facing them, every clip played there; the player sprinted for Borlash and it gave up 180.1 m from home with them
+  48.6 m ahead, and was home 30 s later, 3.0 m from the centre. Both chased in one run (before separation). The scenario
+  counts only server lines written during the run, since the server and its log outlive one.
+- **Not yet:** health, respawn and anger wait for 218, which has damage; no skittish or neutral creature is authored, so
+  those tempers are tested headless only; from the landing spot the Predators are over the horizon (283 m on the
+  Capital), so nobody sees them until they walk west.
 
 ## 217 — The Rooftop Predator, ready for the game
 
@@ -11955,9 +12016,9 @@ videos). The editable source is `client/RawContent/Creatures/RooftopPredator/ani
   importing the metres export and by flipping the turn's sign: "Its root bone is not scaled" and "Turned, its head lies
   along the actor's +X" both failed. **Pounce's 10 m alone does not catch the metres bug**: extracted root motion
   includes the root's scale and still read 10 m. The root-scale line is what does.
-- **In the world: `ASpaceMMOCreatureActor`, placed by `USpaceMMOCreatureSubsystem`.** It is placed on each client, as
-  deposits are, once the planets wear their final terrain: one Predator 25 m from the Capital's +Z pole, facing it.
-  Not replicated, no collision, not on a dedicated server; 216 and 218 replace how it is placed, not how it is drawn.
+- **In the world: `ASpaceMMOCreatureActor`, placed by `USpaceMMOCreatureSubsystem`.** It was placed on each client, as
+  deposits are, once the planets wore their final terrain: one Predator 25 m from the Capital's +Z pole, facing it.
+  216 replaced that the same day with the game server's, replicated, in a zone; how it is drawn stayed.
   The actor measures which way the mesh faces from its skeleton (tail tip to head: +Y in the mesh, so it turns it -90
   degrees) rather than assuming the axes. `SpaceMMO.Creature.Play <Clip>` plays any clip; Idle, Walk and Run loop,
   the others play once and go back to Idle, Die holds.
@@ -11966,17 +12027,17 @@ videos). The editable source is `client/RawContent/Creatures/RooftopPredator/ani
   flag), so the root is pinned and the leap handed over to be consumed. The first playtest's mid-leap picture had it
   crouched where it started, and `NoRootMotionExtraction` changed nothing (the log showed mode 0 and a root at 0).
   The actor now asks for root motion from everything, consumes it each tick and moves the body by it, as 216's
-  movement will; a new clip brings it home. It logs root and pelvis a few times a second during a one-shot clip:
-  at 1.20 s into Pounce the root is 526 cm forward and 109 cm up, the authored track.
+  movement will; a new clip brings it home. It logged root and pelvis a few times a second during a one-shot clip:
+  at 1.20 s into Pounce the root was 526 cm forward and 109 cm up, the authored track. That logging went with 216.
 - **Seen in the running game** (`python tools/playtest/playtest.py run predator`): placed, mesh loaded and turned to
   face the player walking up, idling, every clip taken. Pictures: it faces the camera, the cyan lights show, Rake's
   paw is up, Pounce is in the air at the camera, Die lies down.
-- **Next:** 216 and 218, which make it move and fight. The Run against reference, and a hand unwrap if seams show.
+- **Next:** 218, which makes it fight (216 made it move). The Run against reference, and a hand unwrap if seams show.
 
 ## 218 — Fighting creatures
 
-**Pending. Blocked on 204 and 205**, which give the game server the fight; today's `POST /combat/hits` is one character
-hitting another. And on 216. Belongs to **M6**. The Predator first: its three attacks, its weak point, the XP, and the
+**Pending. Blocked on 205**, which gives the game server the fight (204, its rules in C++, and 216, creatures that
+move, are done); today's `POST /combat/hits` is one character hitting another. Belongs to **M6**. The Predator first: its three attacks, its weak point, the XP, and the
 body to gather from. **Loot decided by Joe on 11 December: New World's way**, the kill pays weapon XP and the body is
 gathered from with the gathering skill, never credits or finished gear (`worlds/capital.md`). Still open: what each body
 gives, how long it stays, and whether only the killer may gather it.
