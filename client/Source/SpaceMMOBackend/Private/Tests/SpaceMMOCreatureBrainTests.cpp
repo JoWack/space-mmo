@@ -279,9 +279,13 @@ bool FSpaceMMOCreatureFollowsWithoutFlickeringTest::RunTest(const FString& Param
 	TestTrue(*FString::Printf(TEXT("at arm's length (%.3f m)"), Apart(Mind.Direction, Player.Direction)),
 		Apart(Mind.Direction, Player.Direction) < FCreatureBrain::ArmsLengthMetres + 0.25);
 
-	// They stop.
+	// They stop -- as a character does, creeping on at 2 cm/s once its keys are released (the playtester measured 0.3
+	// to 3). A Predator following the creep, with "moved at all" as the test, ran on the spot beside them.
 	for (int32 Frame = 0; Frame < 30 * 2; ++Frame)
 	{
+		PlayerEast += 0.02 * Tick;
+		Player.Direction = East(PlayerEast);
+
 		FCreatureBrain::Step(Mind, Zone(), Kind(), Radius, MakeArrayView(&Player, 1), {}, Random, Tick);
 
 		Changes += Mind.Gait != Was ? 1 : 0;
@@ -289,8 +293,8 @@ bool FSpaceMMOCreatureFollowsWithoutFlickeringTest::RunTest(const FString& Param
 	}
 
 	TestEqual(TEXT("When they stop, it stands, once"), Changes, 2);
-	TestTrue(*FString::Printf(TEXT("at arm's length (%.3f m)"), Apart(Mind.Direction, Player.Direction)),
-		FMath::IsNearlyEqual(Apart(Mind.Direction, Player.Direction), FCreatureBrain::ArmsLengthMetres, 0.02)
+	TestTrue(*FString::Printf(TEXT("about arm's length (%.3f m)"), Apart(Mind.Direction, Player.Direction)),
+		FMath::IsNearlyEqual(Apart(Mind.Direction, Player.Direction), FCreatureBrain::ArmsLengthMetres, 0.1)
 		&& Mind.Gait == ECreatureGait::Still);
 
 	return true;

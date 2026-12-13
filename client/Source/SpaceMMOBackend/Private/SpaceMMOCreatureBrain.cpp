@@ -252,7 +252,7 @@ ECreatureEvent FCreatureBrain::Decide(
 		double Moved = 0.0;
 		Go(Mind, Target->Direction, Kind.RunMetresPerSecond, ArmsLengthMetres, R, DeltaSeconds, &Moved);
 
-		Mind.SecondsUnmoved = Moved > 1e-4 ? 0.0 : Mind.SecondsUnmoved + DeltaSeconds;
+		Mind.SecondsUnmoved = Moved > SettleBelowMetresPerSecond * DeltaSeconds ? 0.0 : Mind.SecondsUnmoved + DeltaSeconds;
 		Mind.Gait = Mind.SecondsUnmoved >= SettleSeconds ? ECreatureGait::Still : ECreatureGait::Run;
 		return ECreatureEvent::None;
 	}

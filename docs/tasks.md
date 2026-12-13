@@ -11986,6 +11986,30 @@ renaming `noticeMetres` in the parser: "notices expected 20 but was 0").
   **Not seen standalone**, which is what Joe plays: the brain runs the same there, and the uneven-update case is the
   headless test's.
 
+**The playtester, 12 December (dedicated server and standalone, 23 manoeuvres).** The flicker was gone: no two clip
+changes under 0.25 s apart anywhere. But the fix brought a fault of its own: after the player stopped, the Predator
+often ran on the spot beside them, once for over 80 s, one `plays Run` and nothing after. A player's character creeps
+0.3 to 3 cm/s after its keys are released (task 222), and the settle counted any step over 0.1 mm a tick as moving: every
+case that kept running had the player creeping away faster than that, every case that stood was slower. Now following
+slower than 0.25 m/s (`SettleBelowMetresPerSecond`) counts as nothing to do. `FollowsWithoutFlickering`'s stop has the
+player creep away at 2 cm/s; with the old threshold it never stood. Also from that run: `Where` read "turn 10 degrees
+right" with a Predator under the crosshair at arm's length, measured from the pawn while the camera sits over the
+shoulder; it now measures from the camera to the drawn mesh.
+
+- **The playtester's tools, kept:** `playtest.py solo x y z` starts a standalone game as player S on the playtest's API
+  and accounts (it stops itself if its command line lost either, or if a playtest account would be remembered as
+  Joe's); `predator_follow` puts a Predator at arm's length through eight manoeuvres, counting clip changes and whether it
+  stands, and `creature_where_turns` checks `Where`'s turns against pictures. `predator_follow` now rejoins before each
+  manoeuvre on the dedicated server: eight in a row walked the Predator to its leash, where it gave up as it should.
+- **Seen after the fix:** `predator_follow` passed all eight manoeuvres on the dedicated server (walk away, backwards,
+  stop-go three times, circles, through it, a fourteen-tap shuffle, strafing round it, a 30 s stand): no clip changes
+  under 0.25 s apart, and it stood at 2.49 to 3.14 m every time the player stopped, with the player creeping 0.4 to 0.8
+  cm/s. Standalone (`solo`), the three that failed most there -- walk away, backwards, stop-go -- passed the same way.
+  `creature_where` and `predator` pass. Client suite 388.
+- **Not decided:** the Predator runs at 6 m/s and a player walks at 6, so a walking player can never be caught and a
+  Predator that falls behind -- after a slow frame standalone, the playtester saw it trail at 5.2 m -- never closes the
+  gap. Whether a hostile creature should outrun a walking player is Joe's call.
+
 ## 217 — The Rooftop Predator, ready for the game
 
 **In the game, 12 December, for looking at: one stands by Borlash's landing spot and plays any clip on a console
@@ -12116,3 +12140,16 @@ took a 13-minute build the day this was decided.
   editor had. The first cook failed only because the test suite, run beside it, held port 8000 for a plugin's
   listener; run alone it succeeded. Started once on a spare port with no backend: game mode, listening, world up.
 - **Left:** delete `D:\Programming\*.on-D-old` after a week, on Joe's word.
+
+## 222 — A character creeps after its keys are released
+
+**Open, found 12 December by the playtester** (task 216). After a walk, with no key held, the player's character keeps
+moving at 0.3 to 3 cm/s, steadily, not slowing: 0.79 cm/s for 31 s, 620 m from anything, on the dedicated server; 0.88
+standalone. A freshly spawned character moves 0.00. The state's `speed_mps` reads about 1e-7 meanwhile, while the HUD's
+debug line shows 0.1 to 0.3 m/s -- the two disagree, which is itself worth explaining. It kept a following Predator
+running on the spot until 216's settle learned to ignore it.
+
+- **Not ruled out:** that it is the playtest driver's key injection rather than the game. The driver releases keys
+  through Slate as a keyboard does, but nobody has measured it with a real keyboard. Joe can: walk, let go, run
+  `SpaceMMO.Creature.Where` near a standing Predator twice a minute apart, or watch the HUD's speed.
+- **Not started.** Nothing depends on it now.

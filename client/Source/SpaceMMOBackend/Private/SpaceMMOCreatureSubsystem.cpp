@@ -109,15 +109,20 @@ namespace SpaceMMOCreatures
 
 				// Which way to turn: the angle from where the camera looks to the creature, about the ground's up. System
 				// axes are the world's, the render origin only shifting them, and a positive angle is a turn right.
+				// Measured from the camera to the drawn mesh where there is one: the camera sits over the shoulder, and
+				// from the pawn a Predator under the crosshair at arm's length read "turn 10 degrees right".
+				const USkeletalMeshComponent* const Body = It->GetBody();
+				const bool bDrawn = Body != nullptr && !It->IsHidden() && Body->GetSkeletalMeshAsset() != nullptr;
 				const FVector Looking = FVector::VectorPlaneProject(ViewRotation.Vector(), Up).GetSafeNormal();
-				const FVector Toward = FCreatureBrain::TangentToward(Up, It->GetDirection());
+				const FVector Toward = bDrawn
+					? FVector::VectorPlaneProject(Body->GetComponentLocation() - ViewLocation, Up).GetSafeNormal()
+					: FCreatureBrain::TangentToward(Up, It->GetDirection());
 				const double Turn = FMath::RadiansToDegrees(FMath::Atan2((Looking ^ Toward) | Up, Looking | Toward));
 				const FString Way = FMath::Abs(Turn) < 10.0 ? FString(TEXT("ahead"))
 					: FMath::Abs(Turn) > 170.0 ? FString(TEXT("behind you"))
 					: FString::Printf(TEXT("turn %.0f degrees %s"), FMath::Abs(Turn), Turn > 0.0 ? TEXT("right") : TEXT("left"));
 
 				// What is drawn, measured against where the pawn is drawn: far from the ground distance means drawn wrong.
-				const USkeletalMeshComponent* const Body = It->GetBody();
 				const APawn* const Pawn = Controller->GetPawn();
 				const double Drawn = Body != nullptr && Pawn != nullptr
 					? FVector::Dist(Body->GetComponentLocation(), Pawn->GetActorLocation()) / 100.0

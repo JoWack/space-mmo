@@ -11,6 +11,7 @@ drives the clients through USpaceMMOPlaytestDriver, which presses the keys a per
     python tools/playtest/playtest.py do A shot name=overlay
     python tools/playtest/playtest.py rejoin A 60 0 20.2
     python tools/playtest/playtest.py run smoke
+    python tools/playtest/playtest.py solo 59.4 0 20.2      a standalone game too, as player S (once, after `up`)
     python tools/playtest/playtest.py sql "select name from characters"
     python tools/playtest/playtest.py down
 
@@ -239,6 +240,57 @@ def up(players, keep, races):
 
     join(state, list(state["players"]))
     print("up:", ", ".join(f"{n} is {p['name']}" for n, p in state["players"].items()))
+
+
+def solo(place):
+    """Starts a standalone game -- no server; it is its own, as scripts/play.bat is -- as a new playtest player, S.
+
+    It spawns and thinks for the creatures itself, which a client never does. Same API, accounts and secret as `up`, so
+    it needs a playtest to be up, and `down` stops it with the rest. Started standing at place (system km)."""
+    state = session()
+    name = "S"
+    if f"client {name}" in state["processes"]:
+        pid, image = state["processes"][f"client {name}"]
+        if running(pid, image):
+            raise PlaytestError("a standalone game is already running; `down` stops it")
+
+    folder = RUN / f"client-{name}"
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir(parents=True)
+    email = f"playtest-{name.lower()}-{secrets.token_hex(4)}@local.test"
+    password = secrets.token_urlsafe(18)
+    token = post("/accounts/register", {"email": email, "password": password})["token"]
+    made = post("/characters", {"name": f"Tester {name}{secrets.token_hex(2)}", "race": 0}, token)
+    (folder / "login.txt").write_text(f"{email}\n{password}\n", encoding="ascii")
+    state["players"][name] = {"character": made["id"], "name": made["name"], "folder": str(folder)}
+    save(state)
+
+    x, y, z = place
+    sql(f"update characters set last_system_x={x}, last_system_y={y}, last_system_z={z}, last_seen_flying=false, "
+        f"docked_station_id=null where id={made['id']}")
+
+    remembered = REMEMBERED.read_bytes() if REMEMBERED.exists() else None
+    log = LOGS / f"Playtest{name}.log"
+    log.unlink(missing_ok=True)
+    secret = RUN / "service-secret.txt"
+    process = launched(state, f"client {name}", start([
+        EDITOR, PROJECT, "-game", "-RenderOffscreen", "-windowed", "-ResX=1280", "-ResY=720", "-nosound", *COMMON,
+        f"-BackendLoginFile={folder}/login.txt", f"-PlaytestDir={folder}", f"-log=Playtest{name}.log"],
+        env={"SPACEMMO_SERVICE_SECRET_FILE": str(secret)}), EDITOR.name)
+
+    # Before anything else: that it is talking to the playtest's API as the playtest's player, and nobody else.
+    line = wait_for("the command line", lambda: re.search(r"LogInit: Command Line:.*", read_log(log)), process, 300)
+    if f"-BackendUrl={API}" not in line.group(0) or "-BackendLoginFile=" not in line.group(0):
+        down()
+        raise PlaytestError("the standalone game's command line lost the playtest's API or login; stopped it")
+
+    client = Client(name)
+    wait_for(f"{name} standing in the world",
+             lambda: (lambda got: got["me"].get("name") == made["name"])(client.state(seconds=START_SECONDS)), process)
+    client.console("t.MaxFPS 60")
+    if remembered != (REMEMBERED.read_bytes() if REMEMBERED.exists() else None):
+        raise PlaytestError(f"a playtest account has been remembered in {REMEMBERED}: Joe's game would start as it")
+    print(f"standalone: {name} is {made['name']}")
 
 
 def launched(state, what, process, image):
@@ -490,6 +542,8 @@ def main():
     again = verbs.add_parser("rejoin", help="quit and start again, at x y z in system km if given")
     again.add_argument("player")
     again.add_argument("place", type=float, nargs="*")
+    alone = verbs.add_parser("solo", help="a standalone game as player S, standing at x y z in system km")
+    alone.add_argument("place", type=float, nargs=3)
     verbs.add_parser("run").add_argument("names", nargs="*")
     verbs.add_parser("sql").add_argument("query")
     args = parser.parse_args()
@@ -501,6 +555,8 @@ def main():
             down()
         elif args.verb == "rejoin":
             rejoin(args.player, args.place or None)
+        elif args.verb == "solo":
+            solo(args.place)
         elif args.verb == "run":
             return 1 if run(args.names) else 0
         elif args.verb == "sql":

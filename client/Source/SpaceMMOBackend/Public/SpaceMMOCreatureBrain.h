@@ -84,7 +84,10 @@ struct FCreatureMind
 	/** Chasing or fleeing: whom. */
 	uint32 TargetId = 0;
 
-	/** Chasing: how long it has not needed to move, so a frame without a step does not stand it still. */
+	/**
+	 * Chasing: how long it has had next to nothing to do (SettleBelowMetresPerSecond), so a frame without a step does
+	 * not stand it still, and a player's creep does not keep it running.
+	 */
 	double SecondsUnmoved = 0.0;
 };
 
@@ -123,6 +126,14 @@ struct SPACEMMOBACKEND_API FCreatureBrain
 	 */
 	static constexpr double RejoinMetres = 1.0;
 	static constexpr double SettleSeconds = 0.3;
+
+	/**
+	 * Slower than this, following counts as having nothing to do. A player's character creeps a centimetre or three a
+	 * second after its keys are released, and with "moved at all" as the test -- 0.1 mm a tick -- a Predator following
+	 * that creep never settled and ran on the spot beside a standing player for over a minute (the playtester, 12
+	 * December).
+	 */
+	static constexpr double SettleBelowMetresPerSecond = 0.25;
 
 	/** How long it stands about between strolls. */
 	static constexpr double PauseMinSeconds = 3.0;
