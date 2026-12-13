@@ -83,6 +83,9 @@ struct FCreatureMind
 
 	/** Chasing or fleeing: whom. */
 	uint32 TargetId = 0;
+
+	/** Chasing: how long it has not needed to move, so a frame without a step does not stand it still. */
+	double SecondsUnmoved = 0.0;
 };
 
 /** What changed in a step, for the log: the transitions are what a playtest checks and what a puzzle is read from. */
@@ -111,6 +114,15 @@ struct SPACEMMOBACKEND_API FCreatureBrain
 {
 	/** How close a chasing creature comes: arm's length, where 218's attacks will reach. */
 	static constexpr double ArmsLengthMetres = 2.5;
+
+	/**
+	 * A creature standing at arm's length runs again only once its quarry is this much further away, and stands only
+	 * once it has not needed to move for SettleSeconds: the start and stop thresholds of an acceptance radius, kept
+	 * apart. With one threshold, a player walking away from a Predator -- 6 m/s each, so it trails at exactly arm's
+	 * length -- had it arriving and not arriving on alternate frames, swapping Run and Idle up to sixty times a second.
+	 */
+	static constexpr double RejoinMetres = 1.0;
+	static constexpr double SettleSeconds = 0.3;
 
 	/** How long it stands about between strolls. */
 	static constexpr double PauseMinSeconds = 3.0;

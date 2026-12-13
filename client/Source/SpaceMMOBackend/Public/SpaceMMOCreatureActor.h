@@ -85,6 +85,9 @@ public:
 
 	virtual void Tick(float DeltaSeconds) override;
 
+	/** The planet it stands on here, by body key; null until this machine has made it. */
+	const ASpaceMMOPlanetActor* FindPlanet();
+
 protected:
 	UFUNCTION()
 	void OnRep_Asset();
@@ -95,9 +98,6 @@ private:
 
 	/** Every machine that draws: eases what is drawn toward what the server said, and puts it on the ground. */
 	void Draw(double DeltaSeconds);
-
-	/** The planet it stands on here, by body key; null until this machine has made it. */
-	const ASpaceMMOPlanetActor* FindPlanet();
 
 	/** Its gait's clip, when that has changed. */
 	void PlayGait();

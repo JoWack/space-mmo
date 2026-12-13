@@ -11962,6 +11962,30 @@ renaming `noticeMetres` in the parser: "notices expected 20 but was 0").
   those tempers are tested headless only; from the landing spot the Predators are over the horizon (283 m on the
   Capital), so nobody sees them until they walk west.
 
+**Joe's first playtest, 12 December (standalone, `play.bat`).** "Looks great", with two findings:
+
+- **It could not be found.** Joe landed 250 m from the zone's centre, then walked 340 m from it to one side, never in
+  sight over the 283 m horizon. The log showed both spawned and strolling. Nothing in the game said where they were, so
+  **`SpaceMMO.Creature.Where`** now prints, for each creature this machine has, how far it is along the ground, which
+  way to turn from where the camera looks, its gait, and whether it is drawn, with a mesh, and how far the drawn mesh
+  is from the player's pawn. A drawn distance far from the ground distance means drawn in the wrong place. The lines go
+  to the console, which also writes them to the log (`FConsoleOutputDevice` forwards to `GLog`; a `UE_LOG` as well
+  wrote every line twice).
+- **It stuttered when walked away from.** The log had Run and Idle swapping every frame, sixty times a second. The
+  player walks at 6 m/s and the Predator runs at 6, so it trailed at exactly arm's length and arrived, and did not, on
+  alternate frames, the gait following one threshold. Now the two thresholds are kept apart: standing at arm's length,
+  it runs again only once the player is 1 m beyond (`RejoinMetres`); running, it stands only after 0.3 s with nothing
+  to do (`SettleSeconds`), so a tick on which the player's new position has not arrived does not stop it.
+  `SpaceMMO.Creature.FollowsWithoutFlickering` walks a player away with the position arriving every other tick, at 6
+  m/s and then at 3 (caught up with). It failed with 16 gait changes against the one-frame rule, and on a shuffle
+  setting it running with the margin removed; `HostileChases` checks it stands after the settle.
+- **Seen in the running game** (`playtest.py run creature_where`, dedicated server and one client): `Where` drew both,
+  each within 5 m of the ground distance; facing the scrap deposit on +Y they were "turn 106 degrees right", on -Y
+  "left", facing one "ahead". Walked away from for 8 s, the client played one clip change (Run) and the Predator
+  stayed 3 m behind. The `predator` scenario still passes (noticed at 19.9 m, stood 2.53 m off, gave up at 180.2 m).
+  **Not seen standalone**, which is what Joe plays: the brain runs the same there, and the uneven-update case is the
+  headless test's.
+
 ## 217 — The Rooftop Predator, ready for the game
 
 **In the game, 12 December, for looking at: one stands by Borlash's landing spot and plays any clip on a console

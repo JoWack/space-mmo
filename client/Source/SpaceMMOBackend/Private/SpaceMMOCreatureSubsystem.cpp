@@ -1,9 +1,14 @@
 #include "SpaceMMOCreatureSubsystem.h"
 
+#include "Components/SkeletalMeshComponent.h"
 #include "Engine/GameInstance.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "GameFramework/PlayerController.h"
 #include "HAL/IConsoleManager.h"
+#include "SpaceMMOCharacterPawn.h"
+#include "SpaceMMORenderOrigin.h"
+#include "SpaceMMOShipPawn.h"
 #include "SpaceMMOBackendClient.h"
 #include "SpaceMMOBackendLog.h"
 #include "SpaceMMOCreatureActor.h"
@@ -36,6 +41,105 @@ namespace SpaceMMOCreatures
 			}
 
 			UE_LOG(LogSpaceMMOBackend, Log, TEXT("Creature: %d took %s."), Creatures->PlayOnAll(Args[0]), *Args[0]);
+		}));
+
+	/** Where the local player is in system space: on foot or at a helm. False with neither. */
+	bool PlayerPosition(const APlayerController* Controller, FSystemCoordinate& Out)
+	{
+		if (const ASpaceMMOCharacterPawn* const Character = Cast<ASpaceMMOCharacterPawn>(Controller->GetPawn()))
+		{
+			Out = Character->GetSystemPosition();
+			return true;
+		}
+
+		if (const ASpaceMMOShipPawn* const Ship = Cast<ASpaceMMOShipPawn>(Controller->GetPawn()))
+		{
+			Out = Ship->GetSystemPosition();
+			return true;
+		}
+
+		return false;
+	}
+
+	FAutoConsoleCommandWithWorldArgsAndOutputDevice WhereCommand(
+		TEXT("SpaceMMO.Creature.Where"),
+		TEXT("Says how far each creature is from you along the ground, which way to turn to face it, and whether this ")
+		TEXT("machine is drawing it where it should be."),
+		FConsoleCommandWithWorldArgsAndOutputDeviceDelegate::CreateLambda(
+			[](const TArray<FString>& Args, UWorld* World, FOutputDevice& Ar)
+		{
+			// To the console, for whoever typed it. A console's output device writes the log as well (FConsoleOutputDevice
+			// forwards to GLog), so a UE_LOG here as well wrote every line twice.
+			auto Say = [&Ar](const FString& Line)
+			{
+				Ar.Log(LogSpaceMMOBackend.GetCategoryName(), ELogVerbosity::Log, Line);
+			};
+
+			APlayerController* const Controller = World != nullptr ? World->GetFirstPlayerController() : nullptr;
+			FSystemCoordinate Here;
+
+			if (Controller == nullptr || !PlayerPosition(Controller, Here))
+			{
+				Say(TEXT("Creature: Where: there is no player here to measure from."));
+				return;
+			}
+
+			FVector ViewLocation;
+			FRotator ViewRotation;
+			Controller->GetPlayerViewPoint(ViewLocation, ViewRotation);
+
+			int32 Count = 0;
+
+			for (TActorIterator<ASpaceMMOCreatureActor> It(World); It; ++It)
+			{
+				const ASpaceMMOPlanetActor* const Planet = It->FindPlanet();
+				++Count;
+
+				if (Planet == nullptr)
+				{
+					Say(FString::Printf(TEXT("Creature: Where: %s %d on %s: this machine has no such planet, so it is not drawn."),
+						*It->GetKind(), Count, *It->GetBodyKey()));
+					continue;
+				}
+
+				const FPlanetConfig Config = Planet->GetPlanetConfig();
+				const double RadiusMetres = Config.RadiusKilometres * 1000.0;
+				const FVector Up = (Here.Kilometres - Config.Centre.Kilometres).GetSafeNormal();
+				const double Ground = FCreatureBrain::GroundMetres(Up, It->GetDirection(), RadiusMetres);
+
+				// Which way to turn: the angle from where the camera looks to the creature, about the ground's up. System
+				// axes are the world's, the render origin only shifting them, and a positive angle is a turn right.
+				const FVector Looking = FVector::VectorPlaneProject(ViewRotation.Vector(), Up).GetSafeNormal();
+				const FVector Toward = FCreatureBrain::TangentToward(Up, It->GetDirection());
+				const double Turn = FMath::RadiansToDegrees(FMath::Atan2((Looking ^ Toward) | Up, Looking | Toward));
+				const FString Way = FMath::Abs(Turn) < 10.0 ? FString(TEXT("ahead"))
+					: FMath::Abs(Turn) > 170.0 ? FString(TEXT("behind you"))
+					: FString::Printf(TEXT("turn %.0f degrees %s"), FMath::Abs(Turn), Turn > 0.0 ? TEXT("right") : TEXT("left"));
+
+				// What is drawn, measured against where the pawn is drawn: far from the ground distance means drawn wrong.
+				const USkeletalMeshComponent* const Body = It->GetBody();
+				const APawn* const Pawn = Controller->GetPawn();
+				const double Drawn = Body != nullptr && Pawn != nullptr
+					? FVector::Dist(Body->GetComponentLocation(), Pawn->GetActorLocation()) / 100.0
+					: -1.0;
+
+				static const TCHAR* const Gaits[] = {TEXT("standing"), TEXT("walking"), TEXT("running")};
+				const int32 GaitIndex = static_cast<int32>(It->GetGait());
+
+				Say(FString::Printf(
+					TEXT("Creature: Where: %s %d is %.0f m away along the ground, %s; %s. Drawn: %s, mesh %s, %.0f m from you."),
+					*It->GetKind(), Count, Ground, *Way,
+					GaitIndex >= 0 && GaitIndex < UE_ARRAY_COUNT(Gaits) ? Gaits[GaitIndex] : TEXT("?"),
+					It->IsHidden() ? TEXT("HIDDEN") : TEXT("shown"),
+					Body != nullptr && Body->GetSkeletalMeshAsset() != nullptr ? TEXT("set") : TEXT("MISSING"),
+					Drawn));
+			}
+
+			if (Count == 0)
+			{
+				Say(TEXT("Creature: Where: this machine has no creatures. On a client, none have replicated; standalone, ")
+					TEXT("none spawned -- look for 'Creature: spawned' in the log."));
+			}
 		}));
 }
 

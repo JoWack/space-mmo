@@ -54,9 +54,12 @@ namespace SpaceMMOCreatureBrain
 		Mind.TargetId = 0;
 	}
 
-	/** Moves toward To at Speed, no further than To (less Short metres), facing the way it goes. True on arriving. */
+	/**
+	 * Moves toward To at Speed, no further than To (less Short metres), facing the way it goes. True on arriving.
+	 * Moved, if given, is how far it went.
+	 */
 	bool Go(FCreatureMind& Mind, const FVector& To, const double Speed, const double Short, const double Radius,
-		const double DeltaSeconds)
+		const double DeltaSeconds, double* const Moved = nullptr)
 	{
 		const double Apart = FCreatureBrain::GroundMetres(Mind.Direction, To, Radius);
 		const FVector Along = FCreatureBrain::TangentToward(Mind.Direction, To);
@@ -71,6 +74,11 @@ namespace SpaceMMOCreatureBrain
 		if (Step > 0.0 && !Along.IsZero())
 		{
 			Mind.Direction = FCreatureBrain::MoveAlong(Mind.Direction, Along, Step, Radius);
+		}
+
+		if (Moved != nullptr)
+		{
+			*Moved = Along.IsZero() ? 0.0 : Step;
 		}
 
 		return Apart - Step <= Short + 0.01;
@@ -225,9 +233,27 @@ ECreatureEvent FCreatureBrain::Decide(
 			return ECreatureEvent::LostThem;
 		}
 
-		const bool bThere = Go(Mind, Target->Direction, Kind.RunMetresPerSecond, ArmsLengthMetres, R, DeltaSeconds);
+		// Standing beside them: it turns to face them, and stays put until they are a margin beyond its reach.
+		if (Mind.Gait == ECreatureGait::Still
+			&& GroundMetres(Mind.Direction, Target->Direction, R) <= ArmsLengthMetres + RejoinMetres)
+		{
+			const FVector Toward = TangentToward(Mind.Direction, Target->Direction);
 
-		Mind.Gait = bThere ? ECreatureGait::Still : ECreatureGait::Run;
+			if (!Toward.IsZero())
+			{
+				Mind.Heading = Toward;
+			}
+
+			return ECreatureEvent::None;
+		}
+
+		// Running at them, or after them: it keeps running until it has had nothing to do for a moment, so a frame in
+		// which they had not moved yet does not stand it still for one frame.
+		double Moved = 0.0;
+		Go(Mind, Target->Direction, Kind.RunMetresPerSecond, ArmsLengthMetres, R, DeltaSeconds, &Moved);
+
+		Mind.SecondsUnmoved = Moved > 1e-4 ? 0.0 : Mind.SecondsUnmoved + DeltaSeconds;
+		Mind.Gait = Mind.SecondsUnmoved >= SettleSeconds ? ECreatureGait::Still : ECreatureGait::Run;
 		return ECreatureEvent::None;
 	}
 
@@ -265,6 +291,7 @@ ECreatureEvent FCreatureBrain::Decide(
 			{
 				Mind.Mode = ECreatureMode::Chase;
 				Mind.Gait = ECreatureGait::Run;
+				Mind.SecondsUnmoved = 0.0;
 				return ECreatureEvent::Noticed;
 			}
 

@@ -160,7 +160,7 @@ bool FSpaceMMOCreatureHostileChasesTest::RunTest(const FString& Parameters)
 
 	double Elapsed = 0.0;
 
-	while (Mind.Gait == ECreatureGait::Run && Elapsed < 10.0)
+	while (Apart(Mind.Direction, Near.Direction) > FCreatureBrain::ArmsLengthMetres + 0.01 && Elapsed < 10.0)
 	{
 		FCreatureBrain::Step(Mind, Zone(), Kind(), Radius, MakeArrayView(&Near, 1), {}, Random, Tick);
 		Elapsed += Tick;
@@ -168,6 +168,18 @@ bool FSpaceMMOCreatureHostileChasesTest::RunTest(const FString& Parameters)
 
 	// 16.5 m at 6 m/s.
 	TestTrue(*FString::Printf(TEXT("It gets there in under 3 s (%.2f s)"), Elapsed), Elapsed > 2.5 && Elapsed < 3.0);
+
+	double Settling = 0.0;
+
+	while (Mind.Gait == ECreatureGait::Run && Settling < 10.0)
+	{
+		FCreatureBrain::Step(Mind, Zone(), Kind(), Radius, MakeArrayView(&Near, 1), {}, Random, Tick);
+		Settling += Tick;
+	}
+
+	TestTrue(*FString::Printf(TEXT("and stands once it has had nothing to do for %.1f s (%.2f s)"),
+		FCreatureBrain::SettleSeconds, Settling),
+		Settling >= FCreatureBrain::SettleSeconds - Tick && Settling <= FCreatureBrain::SettleSeconds + 2.0 * Tick);
 	TestTrue(*FString::Printf(TEXT("and stands at arm's length (%.3f m)"), Apart(Mind.Direction, Near.Direction)),
 		FMath::IsNearlyEqual(Apart(Mind.Direction, Near.Direction), FCreatureBrain::ArmsLengthMetres, 0.02));
 	TestTrue(TEXT("facing them"),
@@ -179,6 +191,107 @@ bool FSpaceMMOCreatureHostileChasesTest::RunTest(const FString& Parameters)
 	}
 
 	TestTrue(TEXT("It stays over them, still"), Mind.Mode == ECreatureMode::Chase && Mind.Gait == ECreatureGait::Still);
+
+	return true;
+}
+
+/**
+ * Followed, it runs and stands once each, not sixty times a second. A player walks at 6 m/s and a Predator runs at 6, so
+ * one walking away is trailed at exactly arm's length; with arriving as the only test, it arrived and did not on
+ * alternate frames and swapped Run and Idle every frame (Joe's playtest, 12 December). The player's position also
+ * reaches the brain unevenly -- on one tick not moved yet, on the next twice as far -- which this walk reproduces.
+ */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FSpaceMMOCreatureFollowsWithoutFlickeringTest, "SpaceMMO.Creature.FollowsWithoutFlickering",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSpaceMMOCreatureFollowsWithoutFlickeringTest::RunTest(const FString& Parameters)
+{
+	using namespace SpaceMMOCreatureBrainTests;
+
+	FRandomStream Random(216);
+	FCreatureMind Mind = StandingAt(Zone().Centre);
+	double PlayerEast = 19.0;
+	FCreatureSighting Player{7, East(PlayerEast)};
+
+	for (int32 Frame = 0; Frame < 30 * 5; ++Frame)
+	{
+		FCreatureBrain::Step(Mind, Zone(), Kind(), Radius, MakeArrayView(&Player, 1), {}, Random, Tick);
+	}
+
+	TestTrue(TEXT("It ran up and stands beside them"),
+		Mind.Mode == ECreatureMode::Chase && Mind.Gait == ECreatureGait::Still);
+
+	// A shuffle: a little beyond its reach, but not enough to set it running again.
+	const FVector Stood = Mind.Direction;
+	PlayerEast += FCreatureBrain::RejoinMetres * 0.8;
+	Player.Direction = East(PlayerEast);
+
+	for (int32 Frame = 0; Frame < 30 * 2; ++Frame)
+	{
+		FCreatureBrain::Step(Mind, Zone(), Kind(), Radius, MakeArrayView(&Player, 1), {}, Random, Tick);
+
+		if (Mind.Gait != ECreatureGait::Still)
+		{
+			AddError(TEXT("A shuffle within its rejoin margin set it running."));
+			break;
+		}
+	}
+
+	TestTrue(*FString::Printf(TEXT("and it stays put (%.3f m)"), Apart(Stood, Mind.Direction)), Apart(Stood, Mind.Direction) < 0.01);
+
+	// They walk away at 6 m/s for 5 s, the position arriving every other tick.
+	int32 Changes = 0;
+	ECreatureGait Was = Mind.Gait;
+	double Widest = 0.0;
+
+	for (int32 Frame = 0; Frame < 30 * 5; ++Frame)
+	{
+		PlayerEast += Frame % 2 == 0 ? 0.0 : 2.0 * 6.0 * Tick;
+		Player.Direction = East(PlayerEast);
+
+		FCreatureBrain::Step(Mind, Zone(), Kind(), Radius, MakeArrayView(&Player, 1), {}, Random, Tick);
+
+		Changes += Mind.Gait != Was ? 1 : 0;
+		Was = Mind.Gait;
+		Widest = FMath::Max(Widest, Apart(Mind.Direction, Player.Direction));
+	}
+
+	TestEqual(TEXT("Walked away from, it starts running once"), Changes, 1);
+	TestTrue(TEXT("and is running"), Mind.Gait == ECreatureGait::Run && Mind.Mode == ECreatureMode::Chase);
+	TestTrue(*FString::Printf(TEXT("and keeps up (%.2f m at most)"), Widest),
+		Widest < FCreatureBrain::ArmsLengthMetres + FCreatureBrain::RejoinMetres + 0.5);
+
+	// Slower, at 3 m/s: it catches up and follows at arm's length, where every tick with no new position leaves it
+	// nothing to do -- the tick on which a one-frame rule would stand it still.
+	for (int32 Frame = 0; Frame < 30 * 5; ++Frame)
+	{
+		PlayerEast += Frame % 2 == 0 ? 0.0 : 2.0 * 3.0 * Tick;
+		Player.Direction = East(PlayerEast);
+
+		FCreatureBrain::Step(Mind, Zone(), Kind(), Radius, MakeArrayView(&Player, 1), {}, Random, Tick);
+
+		Changes += Mind.Gait != Was ? 1 : 0;
+		Was = Mind.Gait;
+	}
+
+	TestEqual(TEXT("Caught up with, it keeps running beside them"), Changes, 1);
+	TestTrue(*FString::Printf(TEXT("at arm's length (%.3f m)"), Apart(Mind.Direction, Player.Direction)),
+		Apart(Mind.Direction, Player.Direction) < FCreatureBrain::ArmsLengthMetres + 0.25);
+
+	// They stop.
+	for (int32 Frame = 0; Frame < 30 * 2; ++Frame)
+	{
+		FCreatureBrain::Step(Mind, Zone(), Kind(), Radius, MakeArrayView(&Player, 1), {}, Random, Tick);
+
+		Changes += Mind.Gait != Was ? 1 : 0;
+		Was = Mind.Gait;
+	}
+
+	TestEqual(TEXT("When they stop, it stands, once"), Changes, 2);
+	TestTrue(*FString::Printf(TEXT("at arm's length (%.3f m)"), Apart(Mind.Direction, Player.Direction)),
+		FMath::IsNearlyEqual(Apart(Mind.Direction, Player.Direction), FCreatureBrain::ArmsLengthMetres, 0.02)
+		&& Mind.Gait == ECreatureGait::Still);
 
 	return true;
 }
