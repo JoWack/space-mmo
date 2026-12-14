@@ -300,6 +300,18 @@ public:
 	USkeletalMeshComponent* GetBodyMesh() const { return BodyMesh; }
 
 	/**
+	 * While set, the body turns to face where the character is looking rather than where it is going: a rifle in
+	 * the hands is pointed at what it shoots (task 224). The pawn itself already faces the aim, since the mouse
+	 * turns it, so this brings the body's own yaw back to the pawn's. Presentation only, like all of the facing.
+	 */
+	void SetFacesAim(const bool bInFacesAim) { bFacesAim = bInFacesAim; }
+
+	bool FacesAim() const { return bFacesAim; }
+
+	/** Where the view is tilted, up positive. Local to the controlling machine: on anyone else's copy, zero. */
+	double GetViewPitchDegrees() const { return ViewPitchDegrees; }
+
+	/**
 	 * Which race's body to draw (task 182): EBackendRace's value.
 	 *
 	 * Called on the owning client, because only it knows: the character list, with each character's
@@ -1002,6 +1014,9 @@ protected:
 	/** How fast the body swings round to face travel, in degrees per second. */
 	UPROPERTY(EditAnywhere, Config, Category = "SpaceMMO|Character")
 	double CharacterTurnRateDegreesPerSecond = 720.0;
+
+	/** See SetFacesAim. */
+	bool bFacesAim = false;
 
 	/** Below this, there is no travel to face and the body holds the way it was last going. */
 	UPROPERTY(EditAnywhere, Config, Category = "SpaceMMO|Character")

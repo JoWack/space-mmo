@@ -78,6 +78,8 @@ public class SpaceMMOAuthoring : ModuleRules
 			// animation blueprint's sequence players, which are editor graph nodes, and since 191 adds
 			// the sprint to the blend space embedded in it, and footfall sync markers to the clips.
 			"AnimGraph",
+			// The runtime half of the nodes AnimGraph edits: 224 sets a two-bone IK node's whole configuration.
+			"AnimGraphRuntime",
 			"AnimationBlueprintLibrary",
 			"BlueprintGraph",
 		});

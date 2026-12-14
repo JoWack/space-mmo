@@ -12320,3 +12320,78 @@ logs on arrival. So the click did not reach `USpaceMMOCombatHud::HandleRespawnCl
 harness. **Not ruled out:** whether other UMG buttons the harness clicks (the station tabs) work and this one differs
 -- the death panel may be drawn without the cursor, or over a widget that takes the click. Joe's own clicks on it
 work. **Not started.** Nothing depends on it.
+
+## 224 — The Laser Rifle: a model, held and fired
+
+**Asked by Joe on 14 December:** "a model and animations for the gun that the characters are using, as well as
+improved animations for the shots", with Higgsfield where useful. Belongs to the **combat milestone**. **Measured the
+same day:** there is no gun. Hands are empty, nothing changes pose on a shot, and the bolt starts from a point 75% of
+the way up the body's centre line (`SpaceMMO::Shot::MuzzleHeightFraction`), not from anything held. Which weapon a
+character holds is known only to its own client (`WeaponName`); others would need it replicated to draw one.
+
+- **Its look is Terran**: the rifle is made from ferrite plate (`craft_laser_rifle`'s main input), and a crafted good
+  takes its main input's world's style (task 187). One model for now; the other styles are later.
+- **Concepts, 14 December:** four directions from `docs/wip/224-laser-rifle/generate.py` (Nano Banana Pro, 8 credits;
+  262 left), job ids in its `log.jsonl`. Only A came back as the exact side profile asked for; B to D are
+  three-quarter views, and C and D borrow a real rifle's lower receiver, C with a magazine well a laser that never
+  reloads should not have.
+- **Joe's pick, 14 December: A**, the converted dockyard cutter, and the plan below. *"the rifle should sit on the
+  character's back and come to the hands on the first shot, then go back after about 20 seconds without firing"*.
+- **The plan, as proposed:** clean views of the chosen rifle, then image-to-3D, then the Predator's route in
+  Blender (a light mesh with the detail baked, a grip pivot, `Muzzle` and `LeftHand` sockets). Held on `hand_r`, the
+  other hand placed on the fore-grip by IK, as UE5's own samples do. Clips on the shared mannequin skeleton: a low
+  ready over the legs' own locomotion, raised to the shoulder to fire with an aim offset for looking up and down, and
+  an additive recoil. The bolt to leave the muzzle (drawn only; the server's shot is unchanged), a flash there, and
+  an impact on what it hits.
+- **The model, 14 December.** `generate.py clean` removed the sling from A's side view (2 credits); `generate.py
+  mesh` made it 3D with Tripo H3.1 (18 credits; 242 left), two million triangles and 4K maps. `tools/weapons/` takes
+  it from there: `rifle_bake.py` decimates to 16,000 triangles and bakes colour, normal, ORM and a glow mask (the
+  vents' warm red, 2.2% of the texture) at 2048; `rifle_export.py` puts the grip at the origin with the barrel along
+  +X, 0.90 m long, and adds `Muzzle` and `LeftHand` sockets; `ue_import_rifle.py` makes `SM_LaserRifle` and
+  `MI_LaserRifle` (a child of the creatures' material, glow orange) in `/Game/Weapons/LaserRifle`. Sources in
+  `client/RawContent/Weapons/LaserRifle`. The bake's UV islands are many and small, which costs texture detail; a
+  hand unwrap would be the fix if it shows.
+- **Piece 1, held and fired, 14 December.** `SpaceMMOBuildRifle` (commandlet) copies Epic's own rifle clips from the
+  third person template onto the bodies' skeleton with Unreal's Duplicate and Retarget (`/Game/Characters/Shared/Rifle`:
+  the aiming idle, the recoil, the aim offset and its three poses), registers a `Rifle` slot, reparents `ABP_Human` to
+  `USpaceMMOBodyAnimInstance`, and puts between the locomotion and the dodge slot: the aiming idle tilted by the aim
+  offset, through the `Rifle` slot, blended over the legs above `spine_01` (mesh-space rotation) by `RifleAlpha`, then
+  the left hand on the fore-grip by two-bone IK. `USpaceMMOHeldWeapon` draws it on every machine but the dedicated
+  server, from the item key the server now replicates to everyone with the time of the last shot it took and that
+  shot's pitch: on `spine_05` until a shot, on `hand_r` until 20 s after the last (`SpaceMMO::Rifle`), the body
+  turned to the aim while it is up, Epic's recoil in the slot and the shroud's glow flaring on each shot. Once the
+  rifle is all the way up, a bolt is drawn from its `Muzzle` socket; the server's shot is unchanged.
+  **Measured, not assumed** (`SpaceMMO.Rifle.HeldOnEveryBody` runs each race's blueprint with the rifle in it):
+  - The grip was first solved on the aiming idle alone and held the rifle **14 degrees to the left** in the game:
+    the aim offset's centre pose holds the hand differently from the idle. Re-solved on the hand as drawn; now level
+    and straight ahead on every body (1.000 along the facing, within 1.5 degrees).
+  - The aim offset's pitch is not in degrees: an unnamed axis with its up pose at 0.9888 and down at -0.9799, which
+    tilt this rifle 77.5 degrees up and 70.8 down. `AimOffsetInput` maps the view's pitch onto that; the commandlet
+    fails if the poses move.
+  - **The human body's arm is 51 cm**, the others' 67 and more. Its left hand is 1.6 cm short of the fore-grip even
+    with the IK allowed 8% stretch, at the very start of the grip; the other races reach it exactly. Further back is
+    the receiver, more stretch distorts the arm. To look at in the pictures.
+  - Grip to muzzle is not the barrel: the grip hangs under it and the muzzle is 14.6 cm higher, which a first
+    measurement read as the rifle 13 degrees nose-up.
+  - Against the graph with no rifle chain in it, the same test fails on every body: barrel 88 degrees down, the left
+    hand 70 cm off, no weight in the `Rifle` slot. (`IsSlotActive` passed there, as it only asks whether a montage
+  names the slot; the test reads the slot node's own weight.)
+- **Playtested 14 December** (`tools/playtest/scenarios/rifle.py`, human and orc, 15 checks, PASS): each screen
+  draws both rifles from the item key; A's shot brings A's rifle up at once on A's screen and on B's; later bolts
+  leave the muzzle on both, about 1 m from where the server's shot starts; still up at 15 s; on the back 20.5 s
+  after the last shot on both screens. Both screens draw A's aim at the same angle (8.4 degrees on A's own view,
+  8.6 from the server's shot). Side-on pictures: holstered upright on the back, shouldered and level when drawn, both
+  hands on it. From behind and above, a shouldered rifle runs up the screen toward the horizon and reads as held
+  upright; it is not. Three scenario faults were found on the way, none in the game: placing a rifle on its back as
+  a pawn first appears also says "goes on the back", rejoining restarts each client's log, and one look turns at most
+  about 6 degrees. **The model has a cord from the back of the rifle to the neck**, part of concept A as made, not
+  the sling the clean view removed.
+- **Known gap: sideways movement while drawn slides.** The legs still play the speed-only locomotion, which faces
+  where it walks; with the body turned to the aim, a sidestep is a forward walk cycle moving sideways. **Piece 1b**:
+  strafe legs from Epic's rifle Walk and Jog clips (eight directions each, also in the template), by direction
+  against the aim.
+- **Piece 2**: a draw from the back and a holster to it, authored in Blender. Epic's `MM_Rifle_Equip` raises the
+  rifle from the chest, not the back, so it is not used; today the rifle moves between back and hands in one frame.
+- **Piece 3**: the shot itself: a flash and a light at the muzzle, a white-hot core in the orange bolt, sparks and a
+  flash where it lands, a scorch on the ground fading over a few seconds. Niagara is the standard; the bolt today is
+  two meshes and a glow material.

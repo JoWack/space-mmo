@@ -14,11 +14,13 @@
 #include "SpaceMMOCombatRules.h"
 #include "SpaceMMOCreatureActor.h"
 #include "SpaceMMOFightSubsystem.h"
+#include "SpaceMMOHeldWeapon.h"
 #include "SpaceMMOLootSubsystem.h"
 #include "SpaceMMOPlanetActor.h"
 #include "SpaceMMOPlanetTerrain.h"
 #include "SpaceMMOPlayerController.h"
 #include "SpaceMMORenderOrigin.h"
+#include "SpaceMMORifle.h"
 #include "SpaceMMOShot.h"
 #include "SpaceMMOStationActor.h"
 
@@ -142,6 +144,9 @@ void USpaceMMOCombatComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProper
 	DOREPLIFETIME_CONDITION(USpaceMMOCombatComponent, WeaponName, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(USpaceMMOCombatComponent, WeaponCooldownMs, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(USpaceMMOCombatComponent, WeaponRangeMetres, COND_OwnerOnly);
+	DOREPLIFETIME(USpaceMMOCombatComponent, HeldWeaponKey);
+	DOREPLIFETIME(USpaceMMOCombatComponent, LastShotServerSeconds);
+	DOREPLIFETIME(USpaceMMOCombatComponent, ShotAimPitchDegrees);
 }
 
 int32 USpaceMMOCombatComponent::HealthAt(
@@ -216,6 +221,46 @@ void USpaceMMOCombatComponent::BeginPlay()
 		BindInput(Pawn->InputComponent);
 		Pawn->ReceiveRestartedDelegate.AddDynamic(this, &USpaceMMOCombatComponent::HandlePawnRestarted);
 	}
+
+	// The weapon as this machine draws it (task 224). Not on a dedicated server, which draws nothing and whose shots
+	// start where they always have.
+	const UWorld* const World = GetWorld();
+
+	if (World != nullptr && World->GetNetMode() != NM_DedicatedServer && HeldWeapon == nullptr && GetOwner() != nullptr)
+	{
+		HeldWeapon = NewObject<USpaceMMOHeldWeapon>(GetOwner(), TEXT("HeldWeapon"));
+		HeldWeapon->RegisterComponent();
+	}
+}
+
+double USpaceMMOCombatComponent::SecondsSinceShot() const
+{
+	return LastShotServerSeconds < 0.0 ? -1.0 : FMath::Max(0.0, ServerNowSeconds() - LastShotServerSeconds);
+}
+
+FVector USpaceMMOCombatComponent::BoltStartKilometres(const FVector& ServerStartKilometres) const
+{
+	const UWorld* const World = GetWorld();
+	const USpaceMMORenderOriginSubsystem* const Origin =
+		World != nullptr ? World->GetSubsystem<USpaceMMORenderOriginSubsystem>() : nullptr;
+
+	FVector Muzzle;
+
+	// Only once the rifle is all the way up: on the first shot it is still coming off the back, and a bolt from
+	// wherever the muzzle is mid-swing looks like a misfire. That shot starts where the server's does.
+	if (HeldWeapon == nullptr || Origin == nullptr || HeldWeapon->GetRaise() < 1.0f || !HeldWeapon->MuzzleLocation(Muzzle))
+	{
+		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: %s's bolt drawn from the body: the rifle is not up yet."), *GetNameSafe(GetOwner()));
+
+		return ServerStartKilometres;
+	}
+
+	const FVector FromMuzzle = FSystemCoordinate::FromLocalCentimetres(Muzzle, Origin->GetRenderOrigin()).Kilometres;
+
+	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: %s's bolt drawn from the rifle's muzzle, %.0f cm from where the server's starts."),
+		*GetNameSafe(GetOwner()), (FromMuzzle - ServerStartKilometres).Size() * 100000.0);
+
+	return FromMuzzle;
 }
 
 void USpaceMMOCombatComponent::HandlePawnRestarted(APawn* Pawn)
@@ -562,6 +607,7 @@ void USpaceMMOCombatComponent::FetchStatus()
 		Self->WeaponRangeMetres = Status.bHasWeapon ? Status.Weapon.RangeMetres : 0;
 		Self->WeaponDamage = Status.bHasWeapon ? Status.Weapon.Damage : 0;
 		Self->WeaponSkillKey = Status.bHasWeapon ? Status.Weapon.SkillKey : FString();
+		Self->HeldWeaponKey = Status.bHasWeapon ? Status.Weapon.ItemKey : FString();
 		Self->Faction = Status.Faction;
 		Self->bProtected = Status.bProtected;
 
@@ -667,6 +713,11 @@ void USpaceMMOCombatComponent::RequestFire()
 		return;
 	}
 
+	if (HeldWeapon != nullptr)
+	{
+		HeldWeapon->Fired();
+	}
+
 	const int32 Shot = ++ShotsSent;
 
 	ShotSentSeconds.Add(Shot, FPlatformTime::Seconds());
@@ -703,8 +754,8 @@ void USpaceMMOCombatComponent::DrawOwnBolt(const FVector& AimPointKilometres)
 
 	if (ASpaceMMOBoltActor* Bolt = World->SpawnActor<ASpaceMMOBoltActor>(Spawn))
 	{
-		Bolt->Launch(
-			FSystemCoordinate(Traced.MuzzleKilometres), FSystemCoordinate(Traced.EndKilometres), Traced.bLanded);
+		Bolt->Launch(FSystemCoordinate(BoltStartKilometres(Traced.MuzzleKilometres)),
+			FSystemCoordinate(Traced.EndKilometres), Traced.bLanded);
 	}
 }
 
@@ -1041,6 +1092,13 @@ void USpaceMMOCombatComponent::Fire(const FVector& AimPointKilometres, const int
 	if (!TraceShot(AimPointKilometres, true, Traced))
 	{
 		return;
+	}
+
+	// At what angle everyone else draws the rifle up (task 224); when is LastShotServerSeconds, set with the cooldown.
+	if (const ASpaceMMOCharacterPawn* const Shooter = Cast<ASpaceMMOCharacterPawn>(GetOwner()))
+	{
+		ShotAimPitchDegrees = static_cast<float>(SpaceMMO::Rifle::PitchDegrees(
+			Traced.EndKilometres - Traced.MuzzleKilometres, Shooter->GetSurfaceNormal()));
 	}
 
 	MulticastBolt(Traced.MuzzleKilometres, Traced.EndKilometres, Traced.bLanded, Shot);
@@ -1418,12 +1476,18 @@ void USpaceMMOCombatComponent::MulticastBolt_Implementation(
 		return;
 	}
 
+	// Up, recoiling and flaring here as on the shooter's own machine, before the replicated time says so.
+	if (HeldWeapon != nullptr)
+	{
+		HeldWeapon->Fired();
+	}
+
 	FActorSpawnParameters Spawn;
 	Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 
 	if (ASpaceMMOBoltActor* Bolt = World->SpawnActor<ASpaceMMOBoltActor>(Spawn))
 	{
-		Bolt->Launch(FSystemCoordinate(StartKilometres), FSystemCoordinate(EndKilometres), bHitSomebody);
+		Bolt->Launch(FSystemCoordinate(BoltStartKilometres(StartKilometres)), FSystemCoordinate(EndKilometres), bHitSomebody);
 	}
 }
 

@@ -92,6 +92,15 @@ public:
 	/** Their side: the API's, on the server; replicated to every client (task 218). */
 	EBackendFaction GetFaction() const { return Faction; }
 
+	/** The held weapon's item key, e.g. laser_rifle, on every machine: which model to draw (task 224). */
+	const FString& GetHeldWeaponKey() const { return HeldWeaponKey; }
+
+	/** Seconds since the server took this character's last shot, on every machine; negative for never. */
+	double SecondsSinceShot() const;
+
+	/** How far above level the last shot went, in degrees: how others draw the rifle raised. */
+	float GetShotAimPitch() const { return ShotAimPitchDegrees; }
+
 	/** The held weapon's skill, e.g. laser_rifle: what its hits, and a creature's kill, pay XP in. Server. */
 	const FString& GetWeaponSkillKey() const { return WeaponSkillKey; }
 
@@ -268,6 +277,28 @@ protected:
 	UPROPERTY(Replicated)
 	int32 WeaponRangeMetres = 0;
 
+	/** Weapon 1's item key, to everyone: what each machine draws in the hands or on the back (task 224). */
+	UPROPERTY(Replicated)
+	FString HeldWeaponKey;
+
+	/**
+	 * Server time of the last shot the server took; negative for never. The server's cooldown is measured from it, and
+	 * since task 224 it goes to everyone: the rifle is in the hands while it is recent.
+	 */
+	UPROPERTY(Replicated)
+	double LastShotServerSeconds = -1.0;
+
+	/** The last shot's pitch above level, in degrees. */
+	UPROPERTY(Replicated)
+	float ShotAimPitchDegrees = 0.0f;
+
+	/** The weapon as drawn on this machine; none on a dedicated server, which draws nothing. */
+	UPROPERTY(Transient)
+	TObjectPtr<class USpaceMMOHeldWeapon> HeldWeapon;
+
+	/** Where a bolt drawn here starts: the rifle's muzzle while it is up, else the server's start, unchanged. */
+	FVector BoltStartKilometres(const FVector& ServerStartKilometres) const;
+
 private:
 	/** Server: reads health and Weapon 1 from the API and replicates them. */
 	void FetchStatus();
@@ -378,8 +409,6 @@ private:
 	class USpaceMMOBackendClient* Backend() const;
 
 	int32 CharacterId = 0;
-
-	double LastShotServerSeconds = -1.0;
 
 	double LastRequestSeconds = -1.0;
 

@@ -1995,6 +1995,13 @@ void ASpaceMMOCharacterPawn::UpdateMeshFacing(const double DeltaSeconds)
 	{
 		MeshFacingDegrees = GetMoveDirectionDegrees();
 	}
+	// A rifle in the hands (task 224) faces the aim, moving or not: the pawn faces it already, so the body's own
+	// yaw goes back to nothing. Twice the usual rate, because the first shot from a standing turn should not leave
+	// the rifle pointing at the old heading for half a second.
+	else if (bFacesAim)
+	{
+		MeshFacingDegrees = TurnTowards(MeshFacingDegrees, 0.0, 2.0 * CharacterTurnRateDegreesPerSecond * DeltaSeconds);
+	}
 	// Only while actually going somewhere. Below the threshold there is no direction of travel to
 	// face, and reading one out of a velocity that is basically noise would have the body twitching
 	// round while the character stands still.

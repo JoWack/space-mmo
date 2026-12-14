@@ -1,0 +1,65 @@
+#pragma once
+
+#include "Components/StaticMeshComponent.h"
+#include "CoreMinimal.h"
+
+#include "SpaceMMOHeldWeapon.generated.h"
+
+class USpaceMMOCombatComponent;
+class UMaterialInstanceDynamic;
+
+/**
+ * The weapon a character carries, drawn (task 224): on the back until it shoots, in the hands while it is fighting,
+ * back again 20 s after its last shot (SpaceMMO::Rifle). Made by the combat component on every machine that draws
+ * anything, never replicated: each machine reads the combat component's replicated weapon and last shot and draws
+ * its own. Pushes the body's animation values (USpaceMMOBodyAnimInstance) and turns the body to the aim while up.
+ */
+UCLASS(ClassGroup = (SpaceMMO))
+class SPACEMMOBACKEND_API USpaceMMOHeldWeapon : public UStaticMeshComponent
+{
+	GENERATED_BODY()
+
+public:
+	USpaceMMOHeldWeapon();
+
+	virtual void TickComponent(
+		float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
+
+	/** A shot, on this machine: up at once whatever the replicated state says yet, the recoil, and the heat flare. */
+	void Fired();
+
+	/** Where a bolt leaves, in world space; false with no weapon drawn. */
+	bool MuzzleLocation(FVector& OutWorld) const;
+
+	/** Whether it is in the hands now, as drawn on this machine. */
+	bool IsInHands() const { return bInHands; }
+
+	/** How far the upper body is into the aim, 0 to 1. */
+	float GetRaise() const { return Raise; }
+
+protected:
+	virtual void BeginPlay() override;
+
+private:
+	USpaceMMOCombatComponent* Combat() const;
+
+	/** Shows the model for an item key, or nothing; loads it the first time. */
+	void ShowWeapon(const FString& ItemKey);
+
+	/** On the back or in the hand, whichever it should be, if it is not there already. */
+	void Hang(bool bHands);
+
+	FString ShownKey;
+
+	bool bInHands = false;
+
+	bool bHung = false;
+
+	float Raise = 0.0f;
+
+	/** Real seconds of this machine's last Fired, for the flare and for being up before the server says so. */
+	double FiredRealSeconds = -1.0;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UMaterialInstanceDynamic> Heat;
+};
