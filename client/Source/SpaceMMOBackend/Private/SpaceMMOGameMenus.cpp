@@ -282,6 +282,11 @@ void USpaceMMOSettingsScreen::Open()
 		InvertLookCheck->SetIsChecked(Settings->bInvertLook);
 	}
 
+	if (EnemyBarsCheck != nullptr)
+	{
+		EnemyBarsCheck->SetIsChecked(Settings->bAlwaysShowEnemyBars);
+	}
+
 	SpaceMMOGameMenus::Fill(WindowModeCombo, WindowModeNames(), WindowModeName(Settings->GetFullscreenMode()));
 
 	TArray<FIntPoint> Supported;
@@ -319,6 +324,11 @@ void USpaceMMOSettingsScreen::Apply()
 		Settings->bInvertLook = InvertLookCheck->IsChecked();
 	}
 
+	if (EnemyBarsCheck != nullptr)
+	{
+		Settings->bAlwaysShowEnemyBars = EnemyBarsCheck->IsChecked();
+	}
+
 	if (WindowModeCombo != nullptr)
 	{
 		Settings->SetFullscreenMode(WindowModeFromName(WindowModeCombo->GetSelectedOption()));
@@ -345,9 +355,10 @@ void USpaceMMOSettingsScreen::Apply()
 	// Logged with what was applied, so a playtest report of "the setting did nothing" can be checked
 	// against what was actually set rather than what the screen showed.
 	UE_LOG(LogSpaceMMOBackend, Log,
-		TEXT("Settings applied: sensitivity %.2f, invert %s, %s, %s, quality %s."),
+		TEXT("Settings applied: sensitivity %.2f, invert %s, enemy bars %s, %s, %s, quality %s."),
 		Settings->MouseSensitivity,
 		Settings->bInvertLook ? TEXT("on") : TEXT("off"),
+		Settings->bAlwaysShowEnemyBars ? TEXT("always") : TEXT("when fighting"),
 		*WindowModeName(Settings->GetFullscreenMode()),
 		*DescribeResolution(Settings->GetScreenResolution()),
 		*QualityName(Settings->GetOverallScalabilityLevel()));

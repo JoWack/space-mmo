@@ -89,6 +89,9 @@ public:
 	UFUNCTION(BlueprintPure, Category = "SpaceMMO|Combat")
 	const FString& GetDisplayName() const { return DisplayName; }
 
+	/** Their side: the API's, on the server; replicated to every client (task 218). */
+	EBackendFaction GetFaction() const { return Faction; }
+
 	/** The held weapon's skill, e.g. laser_rifle: what its hits, and a creature's kill, pay XP in. Server. */
 	const FString& GetWeaponSkillKey() const { return WeaponSkillKey; }
 

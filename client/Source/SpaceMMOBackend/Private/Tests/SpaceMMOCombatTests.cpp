@@ -238,6 +238,53 @@ bool FSpaceMMOCombatAShotNamesOnlyTheDodgerItWentThroughTest::RunTest(const FStr
 	return true;
 }
 
+/**
+ * Who has a bar over them (task 218, as Joe approved on 13 December): whoever you hit lately and a creature hunting
+ * you, never the dead; and with the setting, every enemy within 60 m, but never an ally.
+ */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FSpaceMMOCombatBarsShowOverWhomTheyShouldTest,
+	"SpaceMMO.Combat.BarsShowOverWhomTheyShould",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSpaceMMOCombatBarsShowOverWhomTheyShouldTest::RunTest(const FString& Parameters)
+{
+	const auto Facts = [](const bool bHitLately, const bool bHuntsYou, const bool bEnemy, const double Metres,
+		const bool bDead = false)
+	{
+		FSpaceMMOBarFacts Out;
+		Out.bHitLately = bHitLately;
+		Out.bHuntsYou = bHuntsYou;
+		Out.bEnemy = bEnemy;
+		Out.Metres = Metres;
+		Out.bDead = bDead;
+
+		return Out;
+	};
+
+	const auto Shows = [](const FSpaceMMOBarFacts& Of, const bool bAlways)
+	{
+		return USpaceMMOCombatHud::ShowsBar(Of, bAlways);
+	};
+
+	// The setting off: as before for people, and a creature hunting you.
+	TestTrue(TEXT("Someone you hit lately"), Shows(Facts(true, false, true, 30.0), false));
+	TestTrue(TEXT("Even far off"), Shows(Facts(true, false, true, 140.0), false));
+	TestTrue(TEXT("A creature hunting you, before you have hit it"), Shows(Facts(false, true, true, 15.0), false));
+	TestFalse(TEXT("A creature roaming near you"), Shows(Facts(false, false, true, 10.0), false));
+	TestFalse(TEXT("An enemy player you have not hit"), Shows(Facts(false, false, true, 10.0), false));
+	TestFalse(TEXT("The dead, however lately hit"), Shows(Facts(true, true, true, 5.0, true), false));
+
+	// The setting on: every enemy within 60 m too.
+	TestTrue(TEXT("Set: a roaming creature near you"), Shows(Facts(false, false, true, 10.0), true));
+	TestTrue(TEXT("Set: at 60 m"), Shows(Facts(false, false, true, USpaceMMOCombatHud::EnemyBarMetres), true));
+	TestFalse(TEXT("Set: past 60 m"), Shows(Facts(false, false, true, USpaceMMOCombatHud::EnemyBarMetres + 0.5), true));
+	TestFalse(TEXT("Set: never an ally"), Shows(Facts(false, false, false, 5.0), true));
+	TestFalse(TEXT("Set: never the dead"), Shows(Facts(false, false, true, 5.0, true), true));
+
+	return true;
+}
+
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FSpaceMMOCombatHealthBarsGlowAsHealthFallsTest,
 	"SpaceMMO.Combat.HealthBarsGlowAsHealthFalls",

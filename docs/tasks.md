@@ -12215,9 +12215,23 @@ Two players with rifles killed one in about 8 s, the one it clawed left on 400.
 - **Not seen in the game:** a shot that passed through an ally and then hit the creature (A's crosshair was on B, and
   the 22 went on past it). The code is the same path: with the ally left out, the creature is simply first on the line.
 
+### The health bar, and "Always show enemy health bars", 14 December
+
+**Approved by Joe on 13 December**, both from sketches. The person's bar, reused: over a creature while it hunts you
+and for 5 s after you hit it, never over the dead (which now includes people: an empty bar no longer lingers over a
+body). A creature's sits 0.45 m over the top of its hit shape, not its drawn box, which a long body across a curved
+world makes far too tall. The setting, a checkbox under Invert look, puts one over every creature and every player
+of the other faction within 60 m (`USpaceMMOCombatHud::ShowsBar`, `EnemyBarMetres`); off by default, saved on Apply.
+
+- **Verified:** `SpaceMMO.Combat.BarsShowOverWhomTheyShould` (fails if the dead or the 60 m are dropped); playtest
+  `creature_bar`: no bar over a roaming Predator at 37 m; the box ticked and Apply pressed on the real screen, the
+  setting logged and saved, and a bar over the same Predator at 38 m; unticked, gone; a hunting Predator barred with
+  it off. Pictures looked at.
+- **The playtest restores `GameUserSettings.ini`**, which Joe's own game shares, and a client saves its settings
+  as it quits: stop the clients before restoring it, or a running client's choice lands in Joe's file.
+
 ### Not yet
 
-- **The health bar over a creature**: sketched 13 December, waiting for Joe's yes.
 - It plays no Hurt clip when shot; its kin do not join in; it does not steer round anything.
 - The shooter's own bolt still stops at a protected player or one at the anchorage whom the server lets the shot
   through; only faction is known on a client.
@@ -12288,6 +12302,16 @@ running on the spot until 216's settle learned to ignore it.
 - **Not started.** Nothing depends on it now.
 
 ## 223 — The playtest's click does not reach the death panel's Respawn button
+
+**Cause found and fixed 14 December (task 218's settings row).** No harness click reached any button: the settings
+screen's checkbox ticked, and its Apply never logged. `SButton::OnMouseButtonUp` counts a click only if the button is
+*hovered* at the release, where a checkbox asks only whether the release is over it; and Slate synthesises a mouse
+move from the real cursor every tick, which sits elsewhere on the desktop and un-hovers the button between the
+driver's move and its press. The driver now moves over the point again in the same frame as the press and as the
+release, without touching the real cursor. Apply then ran every time in `creature_bar`. **Not yet tried on Respawn
+itself**; the scenarios still use `SpaceMMO.Respawn`.
+
+The original note:
 
 **Found 13 December, writing 205's fight playtest; not investigated.** The harness's `click("Respawn")` reported done,
 B's client knew B was dead, and nothing reached the server: no "asks to respawn" line, which `ServerRespawn` now

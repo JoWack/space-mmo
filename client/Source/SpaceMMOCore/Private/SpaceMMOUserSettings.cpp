@@ -8,6 +8,7 @@ void USpaceMMOUserSettings::SetToDefaults()
 
 	MouseSensitivity = 1.0f;
 	bInvertLook = false;
+	bAlwaysShowEnemyBars = false;
 }
 
 USpaceMMOUserSettings* USpaceMMOUserSettings::Get()

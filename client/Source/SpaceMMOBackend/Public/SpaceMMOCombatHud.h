@@ -38,6 +38,24 @@ struct SPACEMMOBACKEND_API FSpaceMMODeathLine
 	}
 };
 
+/** What the rule for a health bar over somebody, or some creature, needs to know of them (task 218). */
+struct SPACEMMOBACKEND_API FSpaceMMOBarFacts
+{
+	bool bDead = false;
+
+	/** You hit them within TargetBarSeconds. */
+	bool bHitLately = false;
+
+	/** A creature chasing or clawing you. */
+	bool bHuntsYou = false;
+
+	/** A creature, or a player of the other faction. */
+	bool bEnemy = false;
+
+	/** How far from you, in metres. */
+	double Metres = 0.0;
+};
+
 /**
  * What fighting puts on screen (task 194), as Joe approved the mock on 16 October: your health at bottom centre,
  * the name and a thin bar over whoever you are hitting, each hit's damage where it landed (gold for the head), and
@@ -98,6 +116,19 @@ public:
 	/** How long a damage number floats before it is gone, and how long a target's bar stays after the last hit. */
 	static constexpr double NumberSeconds = 0.9;
 	static constexpr double TargetBarSeconds = 5.0;
+
+	/**
+	 * Whether a bar is over them, as Joe approved on 13 December (task 218): never over the dead; over whoever you
+	 * hit lately and a creature hunting you; and with "Always show enemy health bars" set, over every creature and
+	 * every player of the other faction within EnemyBarMetres. Pure, for the tests.
+	 */
+	static bool ShowsBar(const FSpaceMMOBarFacts& Facts, bool bAlwaysShowEnemies);
+
+	/** How near an enemy must be for the setting to bar them: a Predator's chase range. WoW's default is about 40 m. */
+	static constexpr double EnemyBarMetres = 60.0;
+
+	/** How far over the top of a creature's body its bar's name sits, in metres. */
+	static constexpr double CreatureBarClearanceMetres = 0.45;
 
 protected:
 	virtual void NativeConstruct() override;

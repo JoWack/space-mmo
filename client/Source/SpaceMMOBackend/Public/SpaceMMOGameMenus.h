@@ -57,9 +57,10 @@ private:
 };
 
 /**
- * Settings: mouse sensitivity, invert look, window mode, resolution and graphics quality.
+ * Settings: mouse sensitivity, invert look, always showing enemy health bars, window mode, resolution and graphics
+ * quality.
  *
- * Parts: <c>SensitivitySlider</c> and <c>SensitivityText</c>; <c>InvertLookCheck</c>;
+ * Parts: <c>SensitivitySlider</c> and <c>SensitivityText</c>; <c>InvertLookCheck</c>; <c>EnemyBarsCheck</c>;
  * <c>WindowModeCombo</c>, <c>ResolutionCombo</c> and <c>QualityCombo</c> (string combo boxes, filled
  * here); <c>BackButton</c>, <c>ApplyButton</c>.
  *
@@ -114,6 +115,9 @@ protected:
 
 	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Menus", meta = (BindWidgetOptional))
 	TObjectPtr<class UCheckBox> InvertLookCheck;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Menus", meta = (BindWidgetOptional))
+	TObjectPtr<class UCheckBox> EnemyBarsCheck;
 
 	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Menus", meta = (BindWidgetOptional))
 	TObjectPtr<class UComboBoxString> WindowModeCombo;

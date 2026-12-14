@@ -14,7 +14,10 @@
 #include "Components/VerticalBox.h"
 #include "Components/VerticalBoxSlot.h"
 #include "Engine/World.h"
+#include "EngineUtils.h"
+#include "GameFramework/Pawn.h"
 #include "SpaceMMOCombatComponent.h"
+#include "SpaceMMOCreatureActor.h"
 #include "SpaceMMODeathWire.h"
 #include "SpaceMMOHudPlacement.h"
 #include "SpaceMMOLootComponent.h"
@@ -22,6 +25,7 @@
 #include "SpaceMMOPlayerController.h"
 #include "SpaceMMORenderOrigin.h"
 #include "SpaceMMOStyle.h"
+#include "SpaceMMOUserSettings.h"
 
 namespace
 {
@@ -361,6 +365,16 @@ void USpaceMMOCombatHud::StyleBar(UProgressBar* Bar, UImage* Glow, const float F
 	}
 }
 
+bool USpaceMMOCombatHud::ShowsBar(const FSpaceMMOBarFacts& Facts, const bool bAlwaysShowEnemies)
+{
+	if (Facts.bDead)
+	{
+		return false;
+	}
+
+	return Facts.bHitLately || Facts.bHuntsYou || (bAlwaysShowEnemies && Facts.bEnemy && Facts.Metres <= EnemyBarMetres);
+}
+
 USpaceMMOCombatHud::FTargetMark& USpaceMMOCombatHud::MarkFor(AActor* Target)
 {
 	for (FTargetMark& Mark : Marks)
@@ -546,12 +560,108 @@ void USpaceMMOCombatHud::NativeTick(const FGeometry& Geometry, const float Delta
 		return;
 	}
 
-	// Bars over the heads of whoever you have hit lately, and the numbers where each hit landed.
+	// Bars over whoever you hit lately, a creature hunting you, and with the setting every enemy near (task 218);
+	// then the numbers where each hit landed.
 	TArray<const AActor*> Shown;
 	int32 NumbersUsed = 0;
 
 	const USpaceMMORenderOriginSubsystem* Origin =
 		World != nullptr ? World->GetSubsystem<USpaceMMORenderOriginSubsystem>() : nullptr;
+
+	TMap<const AActor*, double> HitAges;
+
+	if (Combat != nullptr)
+	{
+		for (const FSpaceMMODealtHit& Hit : Combat->GetRecentHits())
+		{
+			if (const AActor* Target = Hit.Target.Get())
+			{
+				double& Age = HitAges.FindOrAdd(Target, TNumericLimits<double>::Max());
+				Age = FMath::Min(Age, Now - Hit.ArrivedSeconds);
+			}
+		}
+	}
+
+	const USpaceMMOUserSettings* Settings = USpaceMMOUserSettings::Get();
+	const bool bAlwaysShowEnemies = Settings != nullptr && Settings->bAlwaysShowEnemyBars;
+
+	const auto Bar = [&](AActor* Target, FSpaceMMOBarFacts Facts, const FString& Name, const int32 Health,
+		const int32 MaxHealth, const double AboveMetres)
+	{
+		const double* Age = HitAges.Find(Target);
+		Facts.bHitLately = Age != nullptr && *Age <= TargetBarSeconds;
+		Facts.Metres = Pawn != nullptr ? FVector::Distance(Pawn->GetActorLocation(), Target->GetActorLocation()) / 100.0 : 0.0;
+
+		if (Shown.Contains(Target) || !ShowsBar(Facts, bAlwaysShowEnemies))
+		{
+			return;
+		}
+
+		// A person's from what is drawn of them, as before; a creature's from its feet, over the top of its body:
+		// a long body lying across a curved world has a far taller box than it is.
+		FVector2D Above;
+		const bool bPlaced = AboveMetres > 0.0
+			? UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(Controller,
+				Target->GetActorLocation() + Target->GetActorUpVector() * AboveMetres * 100.0, Above, false)
+			: SpaceMMO::Hud::ProjectAbove(Controller, Target, 0.95f, Above);
+
+		if (!bPlaced)
+		{
+			return;
+		}
+
+		FTargetMark& Mark = MarkFor(Target);
+
+		Mark.Name->SetText(FText::FromString(Name));
+		StyleBar(Mark.Bar, Mark.Glow, MaxHealth > 0 ? static_cast<float>(Health) / MaxHealth : 0.0f, Now);
+
+		SpaceMMO::Hud::PlaceAt(Mark.Box, Above);
+		Mark.Box->SetVisibility(ESlateVisibility::HitTestInvisible);
+
+		Shown.Add(Target);
+	};
+
+	if (World != nullptr)
+	{
+		for (TActorIterator<APawn> It(World); It; ++It)
+		{
+			APawn* Other = *It;
+			const USpaceMMOCombatComponent* Theirs =
+				Other != Pawn && !Other->IsHidden() ? Other->FindComponentByClass<USpaceMMOCombatComponent>() : nullptr;
+
+			if (Theirs != nullptr)
+			{
+				FSpaceMMOBarFacts Facts;
+				Facts.bDead = Theirs->IsDead();
+				Facts.bEnemy = Combat != nullptr && Theirs->GetFaction() != Combat->GetFaction();
+
+				Bar(Other, Facts, Theirs->GetDisplayName(), Theirs->GetHealth(), Theirs->GetMaxHealth(), 0.0);
+			}
+		}
+
+		for (TActorIterator<ASpaceMMOCreatureActor> It(World); It; ++It)
+		{
+			ASpaceMMOCreatureActor* Creature = *It;
+
+			if (Creature->IsHidden())
+			{
+				continue;
+			}
+
+			FSpaceMMOBarFacts Facts;
+			Facts.bDead = Creature->IsDead();
+			Facts.bEnemy = true;
+			Facts.bHuntsYou = Pawn != nullptr && Creature->GetQuarry() == Pawn;
+
+			FCreatureShotShape Shape;
+			const double Top = ASpaceMMOCreatureActor::ShotShapeOf(Creature->GetKind(), Shape)
+				? Shape.HeightMetres + Shape.RadiusMetres
+				: 1.2;
+
+			Bar(Creature, Facts, Creature->GetDisplayName(), Creature->GetHealth(), Creature->GetMaxHealth(),
+				Top + CreatureBarClearanceMetres);
+		}
+	}
 
 	if (Combat != nullptr)
 	{
@@ -561,30 +671,6 @@ void USpaceMMOCombatHud::NativeTick(const FGeometry& Geometry, const float Delta
 		{
 			const FSpaceMMODealtHit& Hit = Hits[Index];
 			const double Age = Now - Hit.ArrivedSeconds;
-
-			AActor* Target = Hit.Target.Get();
-
-			if (Target != nullptr && Age <= TargetBarSeconds && !Shown.Contains(Target))
-			{
-				const USpaceMMOCombatComponent* Theirs = Target->FindComponentByClass<USpaceMMOCombatComponent>();
-				FVector2D Above;
-
-				if (Theirs != nullptr && SpaceMMO::Hud::ProjectAbove(Controller, Target, 0.95f, Above))
-				{
-					FTargetMark& Mark = MarkFor(Target);
-
-					Mark.Name->SetText(FText::FromString(Theirs->GetDisplayName()));
-					StyleBar(Mark.Bar, Mark.Glow,
-						Theirs->GetMaxHealth() > 0 ? static_cast<float>(Theirs->GetHealth()) / Theirs->GetMaxHealth() : 0.0f,
-						Now);
-
-					SpaceMMO::Hud::PlaceAt(Mark.Box, Above);
-					Mark.Box->SetVisibility(ESlateVisibility::HitTestInvisible);
-
-					Shown.Add(Target);
-				}
-			}
-
 
 			if (Age > NumberSeconds || Origin == nullptr)
 			{

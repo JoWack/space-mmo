@@ -558,6 +558,21 @@ namespace SpaceMMOBuildMenus
 			}
 		}
 
+		{
+			// Task 218, as Joe approved on 13 December: under Invert look, with the other rows about how it plays.
+			USizeBox* Control = SettingsRow(B, Rows, TEXT("EnemyBars"), TEXT("Always show enemy health bars"));
+
+			UCheckBox* Check = B.Make<UCheckBox>(TEXT("EnemyBarsCheck"), true);
+			Check->SetWidgetStyle(CheckStyle());
+			Control->AddChild(Check);
+
+			if (USizeBoxSlot* CheckSlot = Cast<USizeBoxSlot>(Check->Slot))
+			{
+				CheckSlot->SetHorizontalAlignment(HAlign_Right);
+				CheckSlot->SetVerticalAlignment(VAlign_Center);
+			}
+		}
+
 		SettingsRow(B, Rows, TEXT("WindowMode"), TEXT("Window mode"))->AddChild(Combo(B, TEXT("WindowModeCombo")));
 		SettingsRow(B, Rows, TEXT("Resolution"), TEXT("Resolution"))->AddChild(Combo(B, TEXT("ResolutionCombo")));
 		SettingsRow(B, Rows, TEXT("Quality"), TEXT("Graphics quality"))->AddChild(Combo(B, TEXT("QualityCombo")));

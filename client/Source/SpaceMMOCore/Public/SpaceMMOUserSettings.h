@@ -30,6 +30,13 @@ public:
 	UPROPERTY(Config)
 	bool bInvertLook = false;
 
+	/**
+	 * A health bar over every creature and every player of the other faction nearby, not only those you are
+	 * fighting (Joe, 13 December, task 218). Off by default.
+	 */
+	UPROPERTY(Config)
+	bool bAlwaysShowEnemyBars = false;
+
 	/** The slider's ends. A tenth of the tuned speed is unusable and ten times it is a spin. */
 	static constexpr float MinSensitivity = 0.25f;
 	static constexpr float MaxSensitivity = 4.0f;

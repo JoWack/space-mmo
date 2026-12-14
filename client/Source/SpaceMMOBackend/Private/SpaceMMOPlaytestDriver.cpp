@@ -992,6 +992,11 @@ bool USpaceMMOPlaytestDriver::StepPointer()
 
 	if (Frames == PressFrame)
 	{
+		// Over it again, in the same frame as the press: Slate synthesises a move from the real cursor every
+		// tick, which is somewhere else on the desktop, and a button counts a click only if it is hovered when the
+		// mouse comes up (SButton::OnMouseButtonUp). A checkbox asks only where the release is, which is why the
+		// settings screen's box ticked while Apply and the death panel's Respawn never heard a click (task 223).
+		Slate.ProcessMouseMoveEvent(PointerAt(PointFrom, false, Button));
 		Slate.ProcessMouseButtonDownEvent(nullptr, PointerAt(PointFrom, true, Button));
 
 		StartedSeconds = FPlatformTime::Seconds();
@@ -1011,6 +1016,8 @@ bool USpaceMMOPlaytestDriver::StepPointer()
 		return false;
 	}
 
+	// Hovered at the release, for the same reason.
+	Slate.ProcessMouseMoveEvent(PointerAt(Verb == TEXT("drag") ? PointTo : PointFrom, true, Button));
 	Slate.ProcessMouseButtonUpEvent(PointerAt(Verb == TEXT("drag") ? PointTo : PointFrom, false, Button));
 
 	const FVector2D Corner = PictureCorner(GetGameInstance());
