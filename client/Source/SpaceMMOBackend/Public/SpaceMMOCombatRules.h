@@ -103,3 +103,63 @@ struct SPACEMMOBACKEND_API FSpaceMMOHits
 	 */
 	static int32 Damage(int32 WeaponDamage, EBackendHitZone Zone, EBackendHitFacing Facing);
 };
+
+/** One side of a hit, as the game server holds it while the character is in its world (ADR-0018, task 205). */
+struct FSpaceMMOFighter
+{
+	int32 CharacterId = 0;
+	EBackendFaction Faction = EBackendFaction::A;
+	bool bProtected = false;
+
+	/** Health now, regeneration included. */
+	int32 Health = 0;
+
+	/** Whether Weapon 1 holds something that fires, and what it does. */
+	bool bHasWeapon = false;
+	int32 WeaponDamage = 0;
+};
+
+/** What the game server decided a hit did. */
+struct FSpaceMMOJudgedHit
+{
+	/**
+	 * Empty for a hit that landed; otherwise the API's own word for why not, so the shooter's screen says the same
+	 * whichever decided: self, attacker_dead, target_dead, no_weapon, no_rules or not_allowed.
+	 */
+	FString Refusal;
+
+	/** What it took off: never more than the target had, which is what its XP is paid on. */
+	int32 Damage = 0;
+
+	int32 TargetHealthAfter = 0;
+
+	bool bKilled = false;
+
+	bool Landed() const { return Refusal.IsEmpty(); }
+};
+
+/**
+ * A hit, judged where the fight is (ADR-0018 point 1, task 205): what `CombatService.HitAsync` decides in its
+ * transaction, from what the game server holds instead of what it reads. The refusals are asked in the API's order,
+ * so the same hit is refused for the same reason on either path.
+ */
+struct SPACEMMOBACKEND_API FSpaceMMOFight
+{
+	/**
+	 * @param Space    Null before the rules have arrived: every hit is then refused as no_rules, as the API refuses one.
+	 * @param Position Where the shot was fired from, which decides which region's rules apply.
+	 * @param TargetAttackedAttackerAt When the target last attacked the attacker, for an answer (ADR-0009).
+	 */
+	static FSpaceMMOJudgedHit Judge(
+		const FSpaceMMOFighter& Attacker,
+		const FSpaceMMOFighter& Target,
+		const FSpaceMMOFactionSpace* Space,
+		const FSystemCoordinate& Position,
+		EBackendHitZone Zone,
+		EBackendHitFacing Facing,
+		const TOptional<FDateTime>& TargetAttackedAttackerAt,
+		const FDateTime& Now);
+
+	/** The faction space as /combat/rules serves it: C#'s FactionSpace.FromContent, field for field. */
+	static FSpaceMMOFactionSpace SpaceFromRules(const FBackendCombatRules& Rules);
+};

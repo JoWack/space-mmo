@@ -102,6 +102,8 @@ public class SpaceMmoDbContext(DbContextOptions<SpaceMmoDbContext> options) : Db
 
     public DbSet<AttackRecord> AttackRecords => Set<AttackRecord>();
 
+    public DbSet<AppliedReport> AppliedReports => Set<AppliedReport>();
+
     /// <summary>
     /// Every context counts its round trips (task 198), so a tally works the same in the API, the tests and the
     /// seed, whichever of them built the options.
@@ -751,6 +753,13 @@ public class SpaceMmoDbContext(DbContextOptions<SpaceMmoDbContext> options) : Db
 
             entity.HasOne<Character>().WithMany().HasForeignKey(e => e.AttackerCharacterId);
             entity.HasOne<Character>().WithMany().HasForeignKey(e => e.TargetCharacterId);
+        });
+
+        modelBuilder.Entity<AppliedReport>(entity =>
+        {
+            // The game server's id is the key: a second insert of one id fails, whatever raced to it (ADR-0018).
+            entity.Property(e => e.Id).ValueGeneratedNever();
+            entity.Property(e => e.Kind).HasMaxLength(16);
         });
 
         modelBuilder.Entity<DeathRecord>(entity =>

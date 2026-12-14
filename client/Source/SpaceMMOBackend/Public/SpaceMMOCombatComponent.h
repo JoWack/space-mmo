@@ -95,6 +95,23 @@ public:
 	/** Server only: who this pawn is, which the controller learns from the API, and what to call them. */
 	void SetCharacter(int32 InCharacterId, const FString& InDisplayName);
 
+	/**
+	 * Whether this game server decides hits itself and reports them behind (ADR-0018, task 205), or asks the API to
+	 * decide each one as before. SpaceMMO.Combat.ServerDecides; on unless set to 0, so either path can be fought until
+	 * task 207 retires the old one.
+	 */
+	static bool ServerDecidesHits();
+
+	/**
+	 * Server: reads the weapon, faction, protection and recent attacks from the API again -- after equipping, and on
+	 * leaving a station, where quests that end protection are turned in. Never health once it is held here: the API's
+	 * is up to a report behind while the character is in this world.
+	 */
+	void RefreshFromBackend();
+
+	/** Server: the maximum a fight report says constitution now gives (task 205). */
+	void SetMaxHealthFromReport(int32 InMaxHealth);
+
 	int32 GetCharacterId() const { return CharacterId; }
 
 	/** Fires, if the owning player may. Bound to the Fire action; also SpaceMMO.Fire in the console. */
@@ -157,7 +174,7 @@ public:
 protected:
 	virtual void BeginPlay() override;
 
-	/** Server: reports the stamina spent since the last report, so leaving does not lose it (task 101). */
+	/** Server: reports the stamina spent since the last report, and the fight, so leaving does not lose them. */
 	virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 	virtual void TickComponent(
@@ -294,6 +311,18 @@ private:
 	/** Server: health now becomes stored, and the clock restarts: dealing or taking damage. */
 	void MarkInCombat(double ServerNow, int32 HealthNow);
 
+	/**
+	 * Server: decides and applies a traced hit here, by the rules ported from the API, and puts it in the next report
+	 * (ADR-0018, task 205). The shooter sees it in this server's next update rather than after a transaction.
+	 */
+	void DecideHit(const FTracedShot& Traced, int32 Shot, ESpaceMMOFall Fall);
+
+	/** Server: this character as the rules see them now. */
+	struct FSpaceMMOFighter AsFighter() const;
+
+	/** Server: what dying costs, once the API has the death on record; and the panel, the fall, the locked feet. */
+	void Die(USpaceMMOCombatComponent* Killer, ESpaceMMOFall Fall);
+
 	/** Client: where the crosshair points, in system kilometres, out to the weapon's range past the muzzle. */
 	bool AimPoint(FVector& OutKilometres) const;
 
@@ -342,6 +371,28 @@ private:
 
 	/** Server: the pawn's spent total that has been reported, or is being. */
 	double StaminaReported = 0.0;
+
+	/**
+	 * Server: a stamina report that failed, kept whole -- amount and id -- to be sent again as it was (task 203). Taking
+	 * it back and claiming it in the next report, as before, awarded it twice whenever the API had applied it and only
+	 * the answer was lost.
+	 */
+	FGuid StaminaReportId;
+	int32 StaminaReportWhole = 0;
+
+	/** Server: what Weapon 1 does and trains, for judging hits here (task 205). Not replicated: no client needs it. */
+	int32 WeaponDamage = 0;
+	FString WeaponSkillKey;
+
+	/** Server: their side and whether protection covers them, from the API. */
+	EBackendFaction Faction = EBackendFaction::A;
+	bool bProtected = false;
+
+	/**
+	 * Server: health is held here, read from the API once when the character arrives. Read again later it would undo
+	 * up to a report's worth of the fight.
+	 */
+	bool bHealthHeld = false;
 
 	/** Server: when the last report was sent; negative before the first. */
 	double LastStaminaReportSeconds = -1.0;

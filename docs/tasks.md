@@ -11638,7 +11638,14 @@ to (a)". ADR-0003 is marked amended and M6 names it. The stages are 204 to 207.
 
 ## 203 — A stamina report whose answer is lost is awarded twice
 
-**Found 26 October, drafting ADR-0018; not fixed.** Belongs to **M6**, with 101. `USpaceMMOCombatComponent::
+**Done 13 December, with 205.** Belongs to **M6**, with 101. A failed stamina report is now kept whole, amount and id,
+and sent again unchanged until the API answers (`USpaceMMOCombatComponent::ReportStamina`); `POST /combat/stamina`
+takes a `reportId` and applies an id once, answering a repeat with the first answer, in the `applied_reports` table
+205's fight reports use. Leaving with a report out sends the rest under an id of its own. Tested: the API's
+`A_stamina_report_with_an_id_is_awarded_once` and the Data suite's once-only tests (a mutation removing the id check
+failed exactly those). **Not exercised in a playtest:** the client's resend, which needs the API to fail mid-report.
+
+**As found, 26 October:** `USpaceMMOCombatComponent::
 ReportStamina` counts a report as sent, and takes it back when the request fails so the next report carries it again.
 A request the API applied and whose answer never arrived (a timeout, a dropped connection) fails on the game server
 all the same, so the same stamina is reported and awarded twice. Rare on one machine, where nothing has been seen to
@@ -11683,7 +11690,51 @@ must agree, so neither copy drifts without a test going red. The C# stays the re
 
 ## 205 — ADR-0018 stage 2: the game server decides and applies hits, and reports them in batches
 
-**Pending, unblocked: 204 is done.** Belongs to **M6**. ADR-0018 points 1, 2, 3 and 5. Judges with
+**Done 13 December, behind `SpaceMMO.Combat.ServerDecides` (on), so either path can still be fought until 207.**
+Belongs to **M6**.
+
+- **The API.** `POST /combat/reports` (service only): an id, the hits (attacker, target, weapon skill, damage, killed,
+  time) and the fighters (health, last moment of combat). `CombatService.ReportFightAsync` locks every character named,
+  in id order, and in one transaction pays each hit's XP as `HitAsync` did (hit by hit, half up), moves each attack
+  record forward only, records a killing hit's death (`DeathCostService.RecordDeath`), stores health, and records the
+  id in `applied_reports` (migration `AppliedReports`). A repeat id applies nothing and gets the first answer; an id
+  is not taken across kinds (stamina, fight). The answer gives each fighter's maximum health, the deaths, and any
+  character it did not know. Refused: no id, over 10,000 hits, damage outside 0-100,000, a hit on oneself, a
+  negative health, a fighter twice, **and any hit or fighter undated** -- a misnamed time binds to year 1 and would
+  pass otherwise. `GET /combat/rules` serves the faction space. `/combat/{id}` now also says faction, protection and
+  the attacks inside the retaliation window, by or on them.
+- **The game server.** `FSpaceMMOFight::Judge` (in `SpaceMMOCombatRules`) refuses in `HitAsync`'s order -- self,
+  attacker_dead, target_dead, no_weapon, no_rules, not_allowed -- and takes off no more than the target had. Health is
+  held on the server: read from the API once, when the character arrives, and never again while they are there.
+  Weapon, faction and protection are read again on every possession (stepping out of a ship) and on leaving a
+  station on foot (`SpaceMMODockingComponent`), where the quest that ends protection is handed in.
+  `USpaceMMOFightSubsystem` fetches the rules (retrying), keeps who attacked whom (learned from status too), and sends
+  one report every 2 s while anyone fights, one out at a time; a failed one goes again unchanged. A killing hit sends
+  at once, and so does a character leaving and the world ending. **What dying costs waits for the report carrying the
+  death to be answered**, and so does respawning (`IsDeathUnreported` / `WhenDeathReported`), because the API refuses
+  to bring back somebody it does not know is dead.
+- **The wire, both ways in files.** The API suite keeps its answers to rules, status and a report as
+  `Tests/Cases/CombatRulesAnswer.json`, `CombatStatusAnswer.json` and `FightReportAnswer.json`; the client's
+  `SpaceMMO.Combat.ReportBodyIsWhatTheApiReads` writes `FightReportBody.json` from the judge's own hits, and the API
+  suite posts it as it stands. Character ids are 101 and 102 in the files and mapped each way.
+- **Made to fail:** the judge with the factions swapped (`JudgesTheSharedCases`, `JudgesAsTheApiDoes`); the body's
+  `at` renamed `time` (the client test, then the API refused the body with a 400); the applied-id checks removed (the
+  four once-only Data tests). In the fight playtest, built and played: costing the death at once rather than after the
+  report (failed "costed after it, not before": costed at 87505, applied at 87640), and leaving a station reading
+  nothing (B stayed protected and A's shot was refused).
+- **`tools/playtest/scenarios/fight.py`** (`up --players 2 --races 0 3`): a human and an orc on Terra, rifles worn by
+  SQL. B starts protected and A's shot is refused, on the server; B's story is finished and B docks and leaves; A's
+  next hit shows on B's screen at once (1000 to 945), the API's health matches within a report, the attack is
+  recorded, B dies, the killing report goes in the same frame and is applied before the death is costed, the API has
+  one death with its killer, A is paid the XP the hits work out to, and B respawns. PASS, three runs in one session.
+- **Verified:** client suite PASS 395; Api 142, Data 359, Domain 625.
+- **Not exercised:** a report failing and going again (needs the API down mid-fight); a respawn that has to wait for
+  its death (the API answered in 35 ms); `ServerDecides 0` since the kill sequence was shared out into `Die`; a
+  character leaving mid-fight, and the world ending with a report waiting. Each logs what it does.
+- **Found on the way:** the playtest's click does not reach the death panel's Respawn button (223), so the scenario
+  respawns with the new `SpaceMMO.Respawn`, the button's own call.
+
+**As planned:** ADR-0018 points 1, 2, 3 and 5. Judges with
 `FSpaceMMOPvp` and `FSpaceMMOHits`; the game server still has to load the faction space from content. The server judges a hit, works out the
 damage and takes it off health it holds. Every 2 s while anyone fights, and when a character leaves, one report: each
 hit's attacker, target, weapon skill, damage and time, and each fighter's health and last moment of combat. The API
@@ -11694,13 +11745,20 @@ can be fought.
 
 ## 206 — ADR-0018 stage 3: a death is reported at once
 
-**Pending. Blocked on 205.** Belongs to **M6**. ADR-0018 point 4. On taking someone to 0, the game server reports the
+**Mostly done by 205, 13 December; what is left is small.** A killing hit now sends its report at once, with an id,
+and the API records the death in it; what dying costs is still a second call (the loot subsystem's, as before), made
+once that report is answered. Left: taking the cost in the report's own transaction. What the gap risks is a server
+that dies between the two, and then the API costs the death itself when the character respawns, at the last
+whereabouts and with no crate in the world -- 103's fallback. Belongs to **M6**. ADR-0018 point 4.
+
+**As planned:** On taking someone to 0, the game server reports the
 death, the killer and where, with an id, on its own and at once; the API records it and takes what it costs (103's
 `DeathCostService`) in one transaction, and respawning works as now.
 
 ## 207 — ADR-0018 stage 4: retire `POST /combat/hits`
 
-**Pending. Blocked on 205, 206 and a fight on the new path.** Belongs to **M6**. `POST /combat/hits` and
+**Pending. 205 is done and a fight on the new path has been played by the harness (205's `fight` scenario); blocked
+on Joe fighting on it, and on deciding whether 206's remainder matters first.** Belongs to **M6**. `POST /combat/hits` and
 `CombatService.HitAsync` go, and with them the hit's timing log. The C# rules stay, as the reference 204's cases come from
 and for the API's own uses.
 
@@ -12174,3 +12232,13 @@ running on the spot until 216's settle learned to ignore it.
   through Slate as a keyboard does, but nobody has measured it with a real keyboard. Joe can: walk, let go, run
   `SpaceMMO.Creature.Where` near a standing Predator twice a minute apart, or watch the HUD's speed.
 - **Not started.** Nothing depends on it now.
+
+## 223 — The playtest's click does not reach the death panel's Respawn button
+
+**Found 13 December, writing 205's fight playtest; not investigated.** The harness's `click("Respawn")` reported done,
+B's client knew B was dead, and nothing reached the server: no "asks to respawn" line, which `ServerRespawn` now
+logs on arrival. So the click did not reach `USpaceMMOCombatHud::HandleRespawnClicked`. The scenario respawns with
+`SpaceMMO.Respawn` instead, which calls `RequestRespawn` as the button does, so the button itself is untested by the
+harness. **Not ruled out:** whether other UMG buttons the harness clicks (the station tabs) work and this one differs
+-- the death panel may be drawn without the cursor, or over a widget that takes the click. Joe's own clicks on it
+work. **Not started.** Nothing depends on it.

@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
 using SpaceMMO.Data.Diagnostics;
 using SpaceMMO.Data.Entities;
@@ -84,8 +85,50 @@ public sealed record WeaponLoadout(
     long ItemInstanceId, string ItemKey, string Name, string SkillKey, int Damage, int CooldownMs, int RangeMetres);
 
 /// <summary>A character's health now, what they would fire, and how big their stamina pool is.</summary>
+/// <param name="Faction">Which side they are on, from their race: what the game server judges a hit by (task 205).</param>
+/// <param name="IsProtected">Whether new-player protection still covers them (ADR-0008).</param>
+/// <param name="RecentAttacks">
+/// Every attack by or on them still inside the retaliation window, so a game server they join knows who may answer
+/// whom (ADR-0018). Empty when there is no faction space.
+/// </param>
 public sealed record CombatStatus(
-    int Health, int MaxHealth, DateTimeOffset? LastCombatAt, WeaponLoadout? Weapon, int MaxStamina = StaminaPool.AtLevelOne);
+    int Health, int MaxHealth, DateTimeOffset? LastCombatAt, WeaponLoadout? Weapon, int MaxStamina = StaminaPool.AtLevelOne)
+{
+    public Faction Faction { get; init; }
+
+    public bool IsProtected { get; init; }
+
+    public IReadOnlyList<RecentAttack> RecentAttacks { get; init; } = [];
+}
+
+/// <summary>One attack on record: who, on whom, and when (ADR-0009).</summary>
+public sealed record RecentAttack(int AttackerCharacterId, int TargetCharacterId, DateTimeOffset AttackedAt);
+
+/// <summary>
+/// One hit the game server decided and applied (ADR-0018, task 205). <paramref name="Damage"/> is what it took off,
+/// never more than the target had: what the XP is paid on.
+/// </summary>
+public sealed record FightReportHit(
+    int AttackerCharacterId, int TargetCharacterId, string WeaponSkillKey, int Damage, bool Killed, DateTimeOffset At);
+
+/// <summary>A fighter's health as the game server holds it: as of <paramref name="LastCombatAt"/>.</summary>
+public sealed record FightReportFighter(int CharacterId, int Health, DateTimeOffset LastCombatAt);
+
+/// <summary>
+/// Everything a game server's fight did since its last report (ADR-0018 point 3), under the id it gave it.
+/// </summary>
+public sealed record FightReport(Guid Id, IReadOnlyList<FightReportHit> Hits, IReadOnlyList<FightReportFighter> Fighters);
+
+/// <summary>What a fighter's maximum health is after the report: constitution may have levelled.</summary>
+public sealed record FighterAfterReport(int CharacterId, int MaxHealth);
+
+/// <summary>
+/// What a report did. <paramref name="Repeat"/> is true for a report whose id had been applied already: nothing was
+/// applied again, and the rest is the first answer.
+/// </summary>
+/// <param name="Unknown">Characters the report named that do not exist, whose parts were left out.</param>
+public sealed record FightReportResult(
+    bool Repeat, IReadOnlyList<FighterAfterReport> Fighters, IReadOnlyList<int> Deaths, IReadOnlyList<int> Unknown);
 
 /// <summary>What spending stamina earned (task 101): the XP, and the stamina level and pool it left.</summary>
 public sealed record StaminaSpentResult(long XpAwarded, int Level, int MaxStamina);
@@ -136,12 +179,31 @@ public sealed class CombatService(SpaceMmoDbContext database)
         int max = await MaxHealthAsync(characterId, cancellationToken);
         int health = CombatHealth.Current(character.Health, max, character.LastCombatAt, now);
 
+        // What a game server judging this character's fights needs (task 205): attacks older than the window can no
+        // longer license an answer, so they are not sent.
+        Rules? rules = await RulesAsync(cancellationToken);
+        DateTimeOffset since = rules is null ? DateTimeOffset.MaxValue : now - rules.Space.RetaliationWindow;
+
+        List<RecentAttack> recent = rules is null
+            ? []
+            : await _database.AttackRecords
+                .Where(r => (r.AttackerCharacterId == characterId || r.TargetCharacterId == characterId)
+                    && r.AttackedAt >= since)
+                .OrderBy(r => r.Id)
+                .Select(r => new RecentAttack(r.AttackerCharacterId, r.TargetCharacterId, r.AttackedAt))
+                .ToListAsync(cancellationToken);
+
         return new CombatStatus(
             health,
             max,
             character.LastCombatAt,
             await LoadoutAsync(characterId, cancellationToken),
-            StaminaPool.Max(await StaminaLevelAsync(characterId, cancellationToken)));
+            StaminaPool.Max(await StaminaLevelAsync(characterId, cancellationToken)))
+        {
+            Faction = Races.FactionFor(character.Race),
+            IsProtected = await IsProtectedAsync(characterId, cancellationToken),
+            RecentAttacks = recent,
+        };
     }
 
     /// <summary>
@@ -162,9 +224,14 @@ public sealed class CombatService(SpaceMmoDbContext database)
     /// Without a stamina skill in content, or with no rate on it, nothing is earned, and the pool stays level 1's.
     /// </para>
     /// </remarks>
+    /// <param name="reportId">
+    /// The game server's id for the report (task 203). A report whose id was applied already applies nothing and is
+    /// given the first answer, so a report sent again after its answer was lost is awarded once. Null for a caller
+    /// that sends none, which is applied every time, as before.
+    /// </param>
     /// <exception cref="ArgumentOutOfRangeException">If <paramref name="spent"/> is negative.</exception>
     public async Task<StaminaSpentResult?> SpendStaminaAsync(
-        int characterId, int spent, CancellationToken cancellationToken = default)
+        int characterId, int spent, Guid? reportId = null, CancellationToken cancellationToken = default)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(spent);
 
@@ -182,6 +249,13 @@ public sealed class CombatService(SpaceMmoDbContext database)
             return null;
         }
 
+        // Read under the character's lock, which the first sending of this report held until it committed.
+        if (reportId is Guid id
+            && await AppliedAnswerAsync<StaminaSpentResult>(id, StaminaReportKind, cancellationToken) is { } first)
+        {
+            return first;
+        }
+
         long xp = stamina?.XpPerHundredStaminaSpent is int rate ? StaminaPool.XpForSpent(spent, rate) : 0;
         long total = 0;
 
@@ -192,13 +266,56 @@ public sealed class CombatService(SpaceMmoDbContext database)
             total = (await _database.CharacterSkills.FindAsync([characterId, stamina.Id], cancellationToken))?.Xp ?? 0;
         }
 
+        int level = SkillCurve.LevelForXp(total);
+        var result = new StaminaSpentResult(xp, level, StaminaPool.Max(level));
+
+        if (reportId is Guid applied)
+        {
+            RecordApplied(applied, StaminaReportKind, result, DateTimeOffset.UtcNow);
+        }
+
         await _database.SaveChangesAsync(cancellationToken);
         await transaction.CommitAsync(cancellationToken);
 
-        int level = SkillCurve.LevelForXp(total);
-
-        return new StaminaSpentResult(xp, level, StaminaPool.Max(level));
+        return result;
     }
+
+    private const string StaminaReportKind = "stamina";
+
+    private const string FightReportKind = "fight";
+
+    /// <summary>The answer a report with this id was given, if it was applied; null if it was not.</summary>
+    /// <exception cref="InvalidOperationException">If the id was applied as a report of another kind.</exception>
+    private async Task<T?> AppliedAnswerAsync<T>(Guid id, string kind, CancellationToken cancellationToken)
+        where T : class
+    {
+        AppliedReport? applied = await _database.AppliedReports
+            .AsNoTracking()
+            .SingleOrDefaultAsync(r => r.Id == id, cancellationToken);
+
+        if (applied is null)
+        {
+            return null;
+        }
+
+        if (applied.Kind != kind)
+        {
+            throw new InvalidOperationException($"Report {id} was applied as a {applied.Kind} report, not a {kind} one.");
+        }
+
+        return JsonSerializer.Deserialize<T>(applied.Answer)
+            ?? throw new InvalidOperationException($"Report {id}'s stored answer does not read.");
+    }
+
+    /// <summary>Records a report as applied, with its answer, in the save about to be made.</summary>
+    private void RecordApplied<T>(Guid id, string kind, T answer, DateTimeOffset at) =>
+        _database.AppliedReports.Add(new AppliedReport
+        {
+            Id = id,
+            Kind = kind,
+            AppliedAt = at,
+            Answer = JsonSerializer.Serialize(answer),
+        });
 
     /// <summary>A character's stamina level, which sizes their pool (ADR-0017).</summary>
     private async Task<int> StaminaLevelAsync(int characterId, CancellationToken cancellationToken)
@@ -354,6 +471,147 @@ public sealed class CombatService(SpaceMmoDbContext database)
         await transaction.CommitAsync(cancellationToken);
 
         return Timed(new HitResult(null, dealt, targetAfter, targetMax, killed, weapon.SkillKey, weaponXp));
+    }
+
+    /// <summary>
+    /// Applies what a game server's fight did since its last report (ADR-0018 point 3, task 205): the XP for every hit,
+    /// the attack records, each fighter's health as the server holds it, and any death, in one transaction. Applied once
+    /// by its id: a report sent again is given its first answer.
+    /// </summary>
+    /// <remarks>
+    /// <para>
+    /// <strong>The game server decided; this records.</strong> Whether each hit was allowed and what it did was judged
+    /// where the fight is, by the rules ported for it (task 204). What lives here is what outlasts the fight: XP is
+    /// progression, an attack record licenses an answer after the server is gone, and a death is wealth.
+    /// </para>
+    /// <para>
+    /// <strong>Every character named is locked, lowest id first</strong>, as a hit locks its pair, so a report and a
+    /// gathering award, or two reports, cannot interleave on one row or deadlock. The applied id is read under those
+    /// locks: a report sent twice at once queues behind the first, which has committed its row by the time the second
+    /// reads.
+    /// </para>
+    /// <para>
+    /// <strong>A character that does not exist is left out</strong>, with whatever names them, and said so in the
+    /// answer. A report that could never apply would otherwise be retried for ever, holding every later fight back.
+    /// </para>
+    /// </remarks>
+    public async Task<FightReportResult> ReportFightAsync(
+        FightReport report, TimeProvider clock, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+        ArgumentNullException.ThrowIfNull(clock);
+
+        int[] named =
+        [
+            .. report.Hits.SelectMany(h => new[] { h.AttackerCharacterId, h.TargetCharacterId })
+                .Concat(report.Fighters.Select(f => f.CharacterId))
+                .Distinct()
+                .Order(),
+        ];
+
+        IReadOnlyList<Skill> skills = await _database.Skills.AsNoTracking().OrderBy(s => s.Id).ToListAsync(cancellationToken);
+        Rules? rules = await RulesAsync(cancellationToken);
+
+        await using var transaction = await _database.Database.BeginTransactionAsync(cancellationToken);
+
+        List<Character> locked = await _database.Characters
+            .FromSqlInterpolated($"SELECT * FROM characters WHERE id = ANY({named}) ORDER BY id FOR UPDATE")
+            .ToListAsync(cancellationToken);
+
+        if (await AppliedAnswerAsync<FightReportResult>(report.Id, FightReportKind, cancellationToken) is { } first)
+        {
+            return first with { Repeat = true };
+        }
+
+        Dictionary<int, Character> characters = locked.ToDictionary(c => c.Id);
+        int[] present = [.. characters.Keys];
+
+        // Their skill rows, tracked, so XP is added to what is there rather than read again for every hit.
+        await _database.CharacterSkills
+            .Where(s => present.Contains(s.CharacterId))
+            .LoadAsync(cancellationToken);
+
+        int[] attackers = [.. report.Hits.Select(h => h.AttackerCharacterId).Distinct()];
+
+        List<AttackRecord> records = await _database.AttackRecords
+            .Where(r => attackers.Contains(r.AttackerCharacterId))
+            .ToListAsync(cancellationToken);
+
+        List<int> deaths = [];
+
+        foreach (FightReportHit hit in report.Hits.OrderBy(h => h.At))
+        {
+            if (!characters.ContainsKey(hit.AttackerCharacterId)
+                || !characters.TryGetValue(hit.TargetCharacterId, out Character? target))
+            {
+                continue;
+            }
+
+            AttackRecord? record = records.SingleOrDefault(r =>
+                r.AttackerCharacterId == hit.AttackerCharacterId && r.TargetCharacterId == hit.TargetCharacterId);
+
+            if (record is null)
+            {
+                record = new AttackRecord
+                {
+                    AttackerCharacterId = hit.AttackerCharacterId,
+                    TargetCharacterId = hit.TargetCharacterId,
+                    AttackedAt = hit.At,
+                };
+
+                records.Add(record);
+                _database.AttackRecords.Add(record);
+            }
+            else if (hit.At > record.AttackedAt)
+            {
+                record.AttackedAt = hit.At;
+            }
+
+            // An unknown weapon skill pays nothing rather than refusing the fight it was part of.
+            if (skills.Any(s => s.Key == hit.WeaponSkillKey))
+            {
+                AwardCombatXp(skills, hit.AttackerCharacterId, hit.WeaponSkillKey, hit.Damage);
+            }
+
+            if (hit.Killed)
+            {
+                // The system whose rules allowed it, as a hit through the API records it; there is one today.
+                int system = rules?.StarSystemId
+                    ?? await _database.StarSystems.OrderBy(s => s.Id).Select(s => s.Id).FirstAsync(cancellationToken);
+
+                DeathCostService.RecordDeath(_database, target, hit.AttackerCharacterId, system, hit.At);
+                deaths.Add(target.Id);
+            }
+        }
+
+        foreach (FightReportFighter fighter in report.Fighters)
+        {
+            if (characters.TryGetValue(fighter.CharacterId, out Character? character))
+            {
+                character.Health = fighter.Health;
+                character.LastCombatAt = fighter.LastCombatAt;
+            }
+        }
+
+        int? constitutionId = skills.SingleOrDefault(s => s.Key == CombatXp.ConstitutionSkillKey)?.Id;
+
+        var result = new FightReportResult(
+            false,
+            [
+                .. present.Select(id => new FighterAfterReport(
+                    id,
+                    CombatHealth.Max(SkillCurve.LevelForXp(_database.CharacterSkills.Local
+                        .SingleOrDefault(s => s.CharacterId == id && s.SkillId == constitutionId)?.Xp ?? 0)))),
+            ],
+            deaths,
+            [.. named.Except(present)]);
+
+        RecordApplied(report.Id, FightReportKind, result, clock.GetUtcNow());
+
+        await _database.SaveChangesAsync(cancellationToken);
+        await transaction.CommitAsync(cancellationToken);
+
+        return result;
     }
 
     /// <summary>

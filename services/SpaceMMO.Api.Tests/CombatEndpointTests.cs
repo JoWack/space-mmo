@@ -27,7 +27,7 @@ namespace SpaceMMO.Api.Tests;
 /// those, not as some other member.
 /// </remarks>
 [Collection(SharedApiDatabase.Name)]
-public sealed class CombatEndpointTests(ApiDatabaseFixture fixture, ITestOutputHelper output) : IAsyncLifetime, IDisposable
+public sealed partial class CombatEndpointTests(ApiDatabaseFixture fixture, ITestOutputHelper output) : IAsyncLifetime, IDisposable
 {
     private readonly ApiDatabaseFixture _fixture = fixture;
 

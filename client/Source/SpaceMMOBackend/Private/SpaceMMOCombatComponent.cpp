@@ -11,6 +11,8 @@
 #include "SpaceMMOBackendLog.h"
 #include "SpaceMMOBoltActor.h"
 #include "SpaceMMOCharacterPawn.h"
+#include "SpaceMMOCombatRules.h"
+#include "SpaceMMOFightSubsystem.h"
 #include "SpaceMMOLootSubsystem.h"
 #include "SpaceMMOPlanetActor.h"
 #include "SpaceMMOPlanetTerrain.h"
@@ -29,6 +31,16 @@ namespace
 
 	/** Steps along a shot when asking whether the ground is in the way. */
 	constexpr double TerrainStepMetres = 2.0;
+
+	/**
+	 * Which path decides a hit (ADR-0018, task 205). Read on the server only, where hits are traced. Kept until task 207
+	 * retires the API's hit, so the two can be fought side by side.
+	 */
+	TAutoConsoleVariable<bool> CVarServerDecides(
+		TEXT("SpaceMMO.Combat.ServerDecides"),
+		true,
+		TEXT("1: the game server decides each hit and reports the fight to the API every 2 s (ADR-0018). ")
+		TEXT("0: every hit is a request to the API, which decides it, as before task 205."));
 
 	/**
 	 * Fires from the console: SpaceMMO.Fire. The same path the key takes, so a binding that silently does
@@ -52,6 +64,31 @@ namespace
 				}
 
 				UE_LOG(LogSpaceMMOBackend, Warning, TEXT("SpaceMMO.Fire: the possessed pawn cannot fire. On foot?"));
+			}));
+
+	/**
+	 * Respawns from the console: SpaceMMO.Respawn. What the death panel's button calls, for a playtest whose synthetic
+	 * click does not reach a UMG button (task 205's fight playtest found that) -- so the server's side can be driven.
+	 */
+	FAutoConsoleCommandWithWorld GRespawnCommand(
+		TEXT("SpaceMMO.Respawn"),
+		TEXT("Asks to respawn, as the death panel's button does."),
+		FConsoleCommandWithWorldDelegate::CreateLambda(
+			[](UWorld* World)
+			{
+				const APlayerController* Controller = World != nullptr ? World->GetFirstPlayerController() : nullptr;
+				const APawn* Pawn = Controller != nullptr ? Controller->GetPawn() : nullptr;
+
+				if (USpaceMMOCombatComponent* Combat =
+					Pawn != nullptr ? Pawn->FindComponentByClass<USpaceMMOCombatComponent>() : nullptr)
+				{
+					UE_LOG(LogSpaceMMOBackend, Log, TEXT("SpaceMMO.Respawn: asking, %s."), Combat->IsDead() ? TEXT("dead") : TEXT("alive"));
+					Combat->RequestRespawn();
+
+					return;
+				}
+
+				UE_LOG(LogSpaceMMOBackend, Warning, TEXT("SpaceMMO.Respawn: the possessed pawn has no combat component."));
 			}));
 
 	FString RefusalMessage(const FString& Refusal)
@@ -185,6 +222,14 @@ void USpaceMMOCombatComponent::HandlePawnRestarted(APawn* Pawn)
 	{
 		BindInput(Pawn->InputComponent);
 	}
+
+	// On the server this is every possession (AController::OnPossess): stepping out of a ship, which is after any
+	// station visit -- where the quest that ends protection is handed in. Read again, so the fight is judged on the
+	// API's word rather than the one from signing in (task 205). Health is not re-read; it is held here.
+	if (Pawn != nullptr && Pawn->HasAuthority() && bHealthHeld)
+	{
+		FetchStatus();
+	}
 }
 
 void USpaceMMOCombatComponent::TickComponent(
@@ -262,6 +307,13 @@ void USpaceMMOCombatComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
 	if (GetOwner() != nullptr && GetOwner()->HasAuthority())
 	{
 		ReportStamina(true);
+
+		// Their fight goes now, so the API's health is their last when they sign in again (ADR-0018 point 3).
+		if (USpaceMMOFightSubsystem* Fight =
+			GetWorld() != nullptr && CharacterId != 0 ? GetWorld()->GetSubsystem<USpaceMMOFightSubsystem>() : nullptr)
+		{
+			Fight->CharacterLeaving(CharacterId);
+		}
 	}
 
 	Super::EndPlay(EndPlayReason);
@@ -299,25 +351,55 @@ void USpaceMMOCombatComponent::ReportStamina(const bool bNow)
 
 	LastStaminaReportSeconds = Now;
 
-	const int32 Whole = WholeStaminaToReport(Pawn->GetStaminaSpent(), StaminaReported);
 	USpaceMMOBackendClient* Client = Backend();
 
-	if (Whole <= 0 || Client == nullptr)
+	if (Client == nullptr)
 	{
 		return;
 	}
 
-	// Counted as reported once sent, so the next report cannot claim it too; taken back if this one fails.
-	StaminaReported += Whole;
+	// Leaving with a report out: the rest goes under an id of its own, and no answer is waited for.
+	if (bNow && bStaminaReportInFlight)
+	{
+		const int32 Rest = WholeStaminaToReport(Pawn->GetStaminaSpent(), StaminaReported);
+
+		if (Rest > 0)
+		{
+			StaminaReported += Rest;
+			Client->ReportStaminaSpentAsServer(CharacterId, Rest, nullptr, nullptr, FGuid::NewGuid());
+		}
+
+		return;
+	}
+
+	// A report that failed goes again as it was, amount and id (task 203): the API may have applied it and lost only
+	// the answer, and the id is what stops it paying twice. Only a new report takes a new id and a new amount.
+	if (!StaminaReportId.IsValid())
+	{
+		const int32 Whole = WholeStaminaToReport(Pawn->GetStaminaSpent(), StaminaReported);
+
+		if (Whole <= 0)
+		{
+			return;
+		}
+
+		// Counted as reported once given an id, so the next report cannot claim it too.
+		StaminaReported += Whole;
+		StaminaReportWhole = Whole;
+		StaminaReportId = FGuid::NewGuid();
+	}
+
 	bStaminaReportInFlight = true;
 
 	TWeakObjectPtr<USpaceMMOCombatComponent> WeakThis(this);
 	const int32 Character = CharacterId;
+	const int32 Whole = StaminaReportWhole;
+	const FGuid Id = StaminaReportId;
 
 	const bool bSent = Client->ReportStaminaSpentAsServer(
 		Character,
 		Whole,
-		[WeakThis, Character, Whole](const FBackendStaminaSpent& Spent)
+		[WeakThis, Character, Whole, Id](const FBackendStaminaSpent& Spent)
 		{
 			UE_LOG(LogSpaceMMOBackend, Log, TEXT("Stamina: character %d spent %d, earning %lld XP: level %d, a pool of %d."),
 				Character, Whole, Spent.XpAwarded, Spent.Level, Spent.MaxStamina);
@@ -326,27 +408,33 @@ void USpaceMMOCombatComponent::ReportStamina(const bool bNow)
 			{
 				Self->bStaminaReportInFlight = false;
 
+				if (Self->StaminaReportId == Id)
+				{
+					Self->StaminaReportId.Invalidate();
+					Self->StaminaReportWhole = 0;
+				}
+
 				if (ASpaceMMOCharacterPawn* Owner = Cast<ASpaceMMOCharacterPawn>(Self->GetOwner()))
 				{
 					Owner->SetStaminaMax(Spent.MaxStamina);
 				}
 			}
 		},
-		[WeakThis, Character, Whole](const FBackendFailure& Failure)
+		[WeakThis, Character, Whole, Id](const FBackendFailure& Failure)
 		{
-			UE_LOG(LogSpaceMMOBackend, Warning, TEXT("Stamina: reporting %d spent by character %d failed (%d %s); kept for the next."),
-				Whole, Character, Failure.HttpStatus, *Failure.Message);
+			UE_LOG(LogSpaceMMOBackend, Warning,
+				TEXT("Stamina: reporting %d spent by character %d failed (%d %s); report %s goes again as it is."),
+				Whole, Character, Failure.HttpStatus, *Failure.Message, *Id.ToString());
 
 			if (USpaceMMOCombatComponent* Self = WeakThis.Get())
 			{
-				Self->StaminaReported -= Whole;
 				Self->bStaminaReportInFlight = false;
 			}
-		});
+		},
+		Id);
 
 	if (!bSent)
 	{
-		StaminaReported -= Whole;
 		bStaminaReportInFlight = false;
 	}
 }
@@ -369,6 +457,11 @@ void USpaceMMOCombatComponent::BindInput(UInputComponent* InputComponent)
 // ------------------------------------------------------------------------------------------------
 // Identity and status (server)
 
+bool USpaceMMOCombatComponent::ServerDecidesHits()
+{
+	return CVarServerDecides.GetValueOnGameThread();
+}
+
 void USpaceMMOCombatComponent::SetCharacter(const int32 InCharacterId, const FString& InDisplayName)
 {
 	if (!GetOwner() || !GetOwner()->HasAuthority() || InCharacterId == 0)
@@ -383,8 +476,40 @@ void USpaceMMOCombatComponent::SetCharacter(const int32 InCharacterId, const FSt
 
 	if (bChanged)
 	{
+		bHealthHeld = false;
 		FetchStatus();
 	}
+}
+
+void USpaceMMOCombatComponent::RefreshFromBackend()
+{
+	if (GetOwner() != nullptr && GetOwner()->HasAuthority())
+	{
+		FetchStatus();
+	}
+}
+
+void USpaceMMOCombatComponent::SetMaxHealthFromReport(const int32 InMaxHealth)
+{
+	if (InMaxHealth > 0 && InMaxHealth != MaxHealth)
+	{
+		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: character %d's maximum health is now %d."), CharacterId, InMaxHealth);
+
+		MaxHealth = InMaxHealth;
+	}
+}
+
+FSpaceMMOFighter USpaceMMOCombatComponent::AsFighter() const
+{
+	FSpaceMMOFighter Fighter;
+	Fighter.CharacterId = CharacterId;
+	Fighter.Faction = Faction;
+	Fighter.bProtected = bProtected;
+	Fighter.Health = bDead ? 0 : GetHealth();
+	Fighter.bHasWeapon = !WeaponName.IsEmpty();
+	Fighter.WeaponDamage = WeaponDamage;
+
+	return Fighter;
 }
 
 void USpaceMMOCombatComponent::FetchStatus()
@@ -409,35 +534,66 @@ void USpaceMMOCombatComponent::FetchStatus()
 
 		const double Now = Self->ServerNowSeconds();
 
-		Self->MaxHealth = Status.MaxHealth;
-		Self->StoredHealth = Status.Health;
-		Self->bDead = Status.Health <= 0;
+		// Health once, when the character arrives (task 205): deciding hits here, this server holds it from then on,
+		// and the API's is up to a report behind. Asking the API to decide, its answer is always the newest.
+		const bool bReadHealth = !Self->bHealthHeld || !ServerDecidesHits();
 
-		// Where health stands in coming back, not only what it is: within the 10 s wait, the wait continues; past
-		// it, health now is the stored value and the clock sits exactly at the wait's end, so it keeps coming back
-		// at the same rate from here.
-		Self->LastCombatServerSeconds = Status.SecondsSinceCombat < 0.0
-			? -1.0
-			: Now - FMath::Min(Status.SecondsSinceCombat, RegenDelaySeconds);
+		Self->MaxHealth = Status.MaxHealth;
+
+		if (bReadHealth)
+		{
+			Self->StoredHealth = Status.Health;
+			Self->bDead = Status.Health <= 0;
+
+			// Where health stands in coming back, not only what it is: within the 10 s wait, the wait continues; past
+			// it, health now is the stored value and the clock sits exactly at the wait's end, so it keeps coming back
+			// at the same rate from here.
+			Self->LastCombatServerSeconds = Status.SecondsSinceCombat < 0.0
+				? -1.0
+				: Now - FMath::Min(Status.SecondsSinceCombat, RegenDelaySeconds);
+
+			Self->bHealthHeld = true;
+		}
 
 		Self->WeaponName = Status.bHasWeapon ? Status.Weapon.Name : FString();
 		Self->WeaponCooldownMs = Status.bHasWeapon ? Status.Weapon.CooldownMs : 0;
 		Self->WeaponRangeMetres = Status.bHasWeapon ? Status.Weapon.RangeMetres : 0;
+		Self->WeaponDamage = Status.bHasWeapon ? Status.Weapon.Damage : 0;
+		Self->WeaponSkillKey = Status.bHasWeapon ? Status.Weapon.SkillKey : FString();
+		Self->Faction = Status.Faction;
+		Self->bProtected = Status.bProtected;
+
+		// Who they have fought lately, so an answer they are owed is still owed here (ADR-0018).
+		if (USpaceMMOFightSubsystem* Fight =
+			Self->GetWorld() != nullptr ? Self->GetWorld()->GetSubsystem<USpaceMMOFightSubsystem>() : nullptr)
+		{
+			Fight->LearnAttacks(Status.RecentAttacks);
+		}
 
 		if (ASpaceMMOCharacterPawn* Pawn = Cast<ASpaceMMOCharacterPawn>(Self->GetOwner()))
 		{
-			Pawn->SetMovementLocked(Self->bDead);
+			if (bReadHealth)
+			{
+				Pawn->SetMovementLocked(Self->bDead);
+			}
 
 			// Their stamina level's pool (task 101). An API that did not say sends 0, which leaves it as it was.
 			Pawn->SetStaminaMax(Status.MaxStamina);
 		}
 
 		// Found dead at sign-in, on a machine that draws: lying down already (task 201).
-		Self->ShowDeathOnBody();
+		if (bReadHealth)
+		{
+			Self->ShowDeathOnBody();
+		}
 
-		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: character %d has %d/%d health%s, a stamina pool of %d, holding %s."),
-			Self->CharacterId, Status.Health, Status.MaxHealth, Self->bDead ? TEXT(" (dead)") : TEXT(""),
-			Status.MaxStamina, Status.bHasWeapon ? *Status.Weapon.Name : TEXT("nothing that fires"));
+		UE_LOG(LogSpaceMMOBackend, Log,
+			TEXT("Combat: character %d has %d/%d health%s%s, a stamina pool of %d, holding %s; faction %s%s, %d recent attacks."),
+			Self->CharacterId, Self->GetHealth(), Self->MaxHealth, Self->bDead ? TEXT(" (dead)") : TEXT(""),
+			bReadHealth ? TEXT("") : TEXT(" (held here; the API's not read)"),
+			Status.MaxStamina, Status.bHasWeapon ? *Status.Weapon.Name : TEXT("nothing that fires"),
+			Status.Faction == EBackendFaction::A ? TEXT("A") : TEXT("B"), Status.bProtected ? TEXT(", protected") : TEXT(""),
+			Status.RecentAttacks.Num());
 	});
 }
 
@@ -455,6 +611,15 @@ void USpaceMMOCombatComponent::MarkInCombat(const double ServerNow, const int32 
 {
 	StoredHealth = HealthNow;
 	LastCombatServerSeconds = ServerNow;
+
+	// Deciding here, the API hears it in the next report, as of now (ADR-0018 point 3).
+	if (ServerDecidesHits() && CharacterId != 0)
+	{
+		if (USpaceMMOFightSubsystem* Fight = GetWorld() != nullptr ? GetWorld()->GetSubsystem<USpaceMMOFightSubsystem>() : nullptr)
+		{
+			Fight->NoteFighter(CharacterId, HealthNow, FDateTime::UtcNow());
+		}
+	}
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -857,6 +1022,13 @@ void USpaceMMOCombatComponent::Fire(const FVector& AimPointKilometres, const int
 		(Traced.EndKilometres - Traced.MuzzleKilometres).GetSafeNormal(),
 		TargetCombat->GetOwner() != nullptr ? TargetCombat->GetOwner()->GetActorRightVector() : FVector::RightVector);
 
+	if (ServerDecidesHits())
+	{
+		DecideHit(Traced, Shot, Fall);
+
+		return;
+	}
+
 	Client->HitAsServer(
 		CharacterId,
 		TargetCombat->CharacterId,
@@ -901,26 +1073,7 @@ void USpaceMMOCombatComponent::Fire(const FVector& AimPointKilometres, const int
 
 				if (Result.bKilled)
 				{
-					Target->DeathFall = Fall;
-					Target->DeathVariant = static_cast<uint8>(FMath::RandRange(0, 255));
-					Target->bDead = true;
-					Target->ShowDeathOnBody();
-
-					if (ASpaceMMOCharacterPawn* Fallen = Cast<ASpaceMMOCharacterPawn>(Target->GetOwner()))
-					{
-						Fallen->SetMovementLocked(true);
-					}
-
-					Target->ClientKilled(Self->DisplayName);
-
-					UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: character %d killed character %d."),
-						Self->CharacterId, Target->CharacterId);
-
-					// What dying costs (task 103), taken now the hit's lock is let go, with the crate beside the body.
-					if (USpaceMMOLootSubsystem* Loot = Self->GetWorld()->GetSubsystem<USpaceMMOLootSubsystem>())
-					{
-						Loot->CostDeath(Target);
-					}
+					Target->Die(Self, Fall);
 				}
 			}
 
@@ -932,6 +1085,120 @@ void USpaceMMOCombatComponent::Fire(const FVector& AimPointKilometres, const int
 			UE_LOG(LogSpaceMMOBackend, Warning, TEXT("Combat: the hit could not be reported (%d): %s"),
 				Failure.HttpStatus, *Failure.Message);
 		});
+}
+
+void USpaceMMOCombatComponent::DecideHit(const FTracedShot& Traced, const int32 Shot, const ESpaceMMOFall Fall)
+{
+	USpaceMMOCombatComponent* Target = Traced.Target;
+	UWorld* World = GetWorld();
+	USpaceMMOFightSubsystem* Fight = World != nullptr ? World->GetSubsystem<USpaceMMOFightSubsystem>() : nullptr;
+
+	if (Target == nullptr || Fight == nullptr)
+	{
+		return;
+	}
+
+	const FDateTime UtcNow = FDateTime::UtcNow();
+	const FSystemCoordinate Position(Traced.MuzzleKilometres);
+
+	const FSpaceMMOJudgedHit Judged = FSpaceMMOFight::Judge(
+		AsFighter(),
+		Target->AsFighter(),
+		Fight->GetSpace(),
+		Position,
+		Traced.Hit.Zone,
+		Traced.Hit.Facing,
+		Fight->LastAttack(Target->CharacterId, CharacterId),
+		UtcNow);
+
+	if (!Judged.Landed())
+	{
+		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: refused here, %s."), *Judged.Refusal);
+
+		ClientShotRefused(Judged.Refusal, Shot);
+
+		return;
+	}
+
+	// Applied before anything is said, as the API's transaction did: the next hit is judged on this one's health.
+	const double Now = ServerNowSeconds();
+
+	MarkInCombat(Now, GetHealth());
+	Target->MarkInCombat(Now, Judged.TargetHealthAfter);
+
+	FBackendFightReportHit Reported;
+	Reported.AttackerCharacterId = CharacterId;
+	Reported.TargetCharacterId = Target->CharacterId;
+	Reported.WeaponSkillKey = WeaponSkillKey;
+	Reported.Damage = Judged.Damage;
+	Reported.bKilled = Judged.bKilled;
+	Reported.At = UtcNow;
+
+	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: decided here, %d damage, character %d left on %d/%d%s."),
+		Judged.Damage, Target->CharacterId, Judged.TargetHealthAfter, Target->MaxHealth,
+		Judged.bKilled ? TEXT(", killed") : TEXT(""));
+
+	// A kill sends the report at once; what dying costs waits for the API to have the death (Die).
+	Fight->NoteHit(Reported);
+
+	if (Judged.bKilled)
+	{
+		Target->Die(this, Fall);
+	}
+
+	ClientHitConfirmed(Judged.Damage, Traced.Hit.Zone, Traced.Hit.PointKilometres, Judged.bKilled, Target->GetOwner(), Shot);
+}
+
+void USpaceMMOCombatComponent::Die(USpaceMMOCombatComponent* Killer, const ESpaceMMOFall Fall)
+{
+	DeathFall = Fall;
+	DeathVariant = static_cast<uint8>(FMath::RandRange(0, 255));
+	bDead = true;
+	ShowDeathOnBody();
+
+	if (ASpaceMMOCharacterPawn* Fallen = Cast<ASpaceMMOCharacterPawn>(GetOwner()))
+	{
+		Fallen->SetMovementLocked(true);
+	}
+
+	ClientKilled(Killer != nullptr ? Killer->DisplayName : FString());
+
+	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: character %d killed character %d."),
+		Killer != nullptr ? Killer->CharacterId : 0, CharacterId);
+
+	UWorld* World = GetWorld();
+
+	if (World == nullptr)
+	{
+		return;
+	}
+
+	// What dying costs (task 103), with the crate beside the body -- once the API has the death on record. Decided
+	// here, that is when the report carrying the killing hit is answered (task 205); decided by the API, it is now.
+	TWeakObjectPtr<USpaceMMOCombatComponent> WeakThis(this);
+
+	const auto Cost = [WeakThis]()
+	{
+		USpaceMMOCombatComponent* Self = WeakThis.Get();
+		USpaceMMOLootSubsystem* Loot =
+			Self != nullptr && Self->GetWorld() != nullptr ? Self->GetWorld()->GetSubsystem<USpaceMMOLootSubsystem>() : nullptr;
+
+		if (Loot != nullptr)
+		{
+			Loot->CostDeath(Self);
+		}
+	};
+
+	USpaceMMOFightSubsystem* Fight = World->GetSubsystem<USpaceMMOFightSubsystem>();
+
+	if (Fight != nullptr && Fight->IsDeathUnreported(CharacterId))
+	{
+		Fight->WhenDeathReported(CharacterId, Cost);
+
+		return;
+	}
+
+	Cost();
 }
 
 void USpaceMMOCombatComponent::MulticastBolt_Implementation(
@@ -1128,8 +1395,36 @@ void USpaceMMOCombatComponent::ServerRespawn_Implementation()
 {
 	USpaceMMOBackendClient* Client = Backend();
 
+	// Said, so a respawn that waits reads as waiting and not as a button that does nothing.
+	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: character %d asks to respawn%s."), CharacterId,
+		!bDead ? TEXT(", alive; ignored") : bRespawnPending ? TEXT(", already waiting") : TEXT(""));
+
 	if (!bDead || bRespawnPending || Client == nullptr || CharacterId == 0)
 	{
+		return;
+	}
+
+	// Not before the API has the death (task 205): decided here, it is in a report that may not be answered yet, and
+	// the API refuses to bring back somebody it does not know is dead. Costing starts once it is.
+	USpaceMMOFightSubsystem* Fight = GetWorld() != nullptr ? GetWorld()->GetSubsystem<USpaceMMOFightSubsystem>() : nullptr;
+
+	if (Fight != nullptr && Fight->IsDeathUnreported(CharacterId))
+	{
+		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: character %d's respawn waits for the API to have their death."), CharacterId);
+
+		bRespawnPending = true;
+
+		TWeakObjectPtr<USpaceMMOCombatComponent> WeakSelf(this);
+
+		Fight->WhenDeathReported(CharacterId, [WeakSelf]()
+		{
+			if (USpaceMMOCombatComponent* Self = WeakSelf.Get())
+			{
+				Self->bRespawnPending = false;
+				Self->ServerRespawn_Implementation();
+			}
+		});
+
 		return;
 	}
 

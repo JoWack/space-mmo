@@ -33,7 +33,7 @@ namespace SpaceMMO.Data.Tests.Combat;
 /// </para>
 /// </remarks>
 [Collection(SharedDatabase.Name)]
-public sealed class CombatServiceTests(DatabaseFixture fixture) : IAsyncLifetime
+public sealed partial class CombatServiceTests(DatabaseFixture fixture) : IAsyncLifetime
 {
     private static readonly DateTimeOffset T0 = new(2026, 10, 16, 20, 0, 0, TimeSpan.Zero);
 

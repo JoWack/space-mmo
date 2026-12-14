@@ -1,6 +1,7 @@
 #include "SpaceMMOBackendProtocol.h"
 
 #include "Dom/JsonObject.h"
+#include "Policies/CondensedJsonPrintPolicy.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
@@ -1718,12 +1719,168 @@ bool FSpaceMMOBackendProtocol::ParseCombatStatus(const FString& Json, FBackendCo
 		OutStatus.MaxStamina = static_cast<int32>(Number);
 	}
 
+	// What judging their fights needs (task 205). Faction is the C# enum's number; an unknown one is A's, which only
+	// an API newer than this client could send.
+	if (ReadInt64(Object, TEXT("faction"), Number))
+	{
+		OutStatus.Faction = ToEnum(Number, EBackendFaction::A, static_cast<int64>(EBackendFaction::B));
+	}
+
+	Object->TryGetBoolField(TEXT("protected"), OutStatus.bProtected);
+
+	OutStatus.RecentAttacks.Reset();
+
+	const TArray<TSharedPtr<FJsonValue>>* Attacks = nullptr;
+
+	if (Object->TryGetArrayField(TEXT("recentAttacks"), Attacks) && Attacks != nullptr)
+	{
+		for (const TSharedPtr<FJsonValue>& Value : *Attacks)
+		{
+			const TSharedPtr<FJsonObject>* Attack = nullptr;
+			FBackendRecentAttack Read;
+			int64 Attacker = 0;
+			int64 Target = 0;
+
+			if (Value.IsValid() && Value->TryGetObject(Attack) && Attack != nullptr
+				&& ReadInt64(*Attack, TEXT("attackerCharacterId"), Attacker)
+				&& ReadInt64(*Attack, TEXT("targetCharacterId"), Target)
+				&& (*Attack)->TryGetNumberField(TEXT("secondsAgo"), Read.SecondsAgo))
+			{
+				Read.AttackerCharacterId = static_cast<int32>(Attacker);
+				Read.TargetCharacterId = static_cast<int32>(Target);
+				OutStatus.RecentAttacks.Add(Read);
+			}
+		}
+	}
+
 	return true;
 }
 
-FString FSpaceMMOBackendProtocol::MakeStaminaSpentBody(const int32 CharacterId, const int32 Spent)
+FString FSpaceMMOBackendProtocol::MakeStaminaSpentBody(const int32 CharacterId, const int32 Spent, const FGuid& ReportId)
 {
-	return FString::Printf(TEXT("{\"characterId\":%d,\"spent\":%d}"), CharacterId, Spent);
+	return ReportId.IsValid()
+		? FString::Printf(TEXT("{\"characterId\":%d,\"spent\":%d,\"reportId\":\"%s\"}"),
+			CharacterId, Spent, *ReportId.ToString(EGuidFormats::DigitsWithHyphensLower))
+		: FString::Printf(TEXT("{\"characterId\":%d,\"spent\":%d}"), CharacterId, Spent);
+}
+
+bool FSpaceMMOBackendProtocol::ParseCombatRules(const FString& Json, FBackendCombatRules& OutRules)
+{
+	const TSharedPtr<FJsonObject> Object = ParseObject(Json);
+
+	const TArray<TSharedPtr<FJsonValue>>* Capital = nullptr;
+	const TArray<TSharedPtr<FJsonValue>>* Direction = nullptr;
+
+	if (!Object.IsValid()
+		|| !Object->TryGetArrayField(TEXT("capital"), Capital) || Capital == nullptr || Capital->Num() != 3
+		|| !Object->TryGetArrayField(TEXT("factionADirection"), Direction) || Direction == nullptr || Direction->Num() != 3
+		|| !Object->TryGetNumberField(TEXT("safeRadiusKm"), OutRules.SafeRadiusKilometres)
+		|| !Object->TryGetNumberField(TEXT("contestedRadiusKm"), OutRules.ContestedRadiusKilometres)
+		|| !ReadInt64(Object, TEXT("retaliationTicks"), OutRules.RetaliationTicks))
+	{
+		return false;
+	}
+
+	OutRules.CapitalKilometres = FVector((*Capital)[0]->AsNumber(), (*Capital)[1]->AsNumber(), (*Capital)[2]->AsNumber());
+	OutRules.FactionADirection =
+		FVector((*Direction)[0]->AsNumber(), (*Direction)[1]->AsNumber(), (*Direction)[2]->AsNumber());
+
+	return true;
+}
+
+FString FSpaceMMOBackendProtocol::MakeFightReportBody(const FBackendFightReport& Report)
+{
+	FString Output;
+
+	const TSharedRef<TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>> Writer =
+		TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Output);
+
+	// Times to the millisecond in UTC with a Z, which DateTimeOffset reads as UTC whatever the API machine's zone.
+	Writer->WriteObjectStart();
+	Writer->WriteValue(TEXT("id"), Report.Id.ToString(EGuidFormats::DigitsWithHyphensLower));
+
+	Writer->WriteArrayStart(TEXT("hits"));
+
+	for (const FBackendFightReportHit& Hit : Report.Hits)
+	{
+		Writer->WriteObjectStart();
+		Writer->WriteValue(TEXT("attackerCharacterId"), Hit.AttackerCharacterId);
+		Writer->WriteValue(TEXT("targetCharacterId"), Hit.TargetCharacterId);
+		Writer->WriteValue(TEXT("weaponSkillKey"), Hit.WeaponSkillKey);
+		Writer->WriteValue(TEXT("damage"), Hit.Damage);
+		Writer->WriteValue(TEXT("killed"), Hit.bKilled);
+		Writer->WriteValue(TEXT("at"), Hit.At.ToIso8601());
+		Writer->WriteObjectEnd();
+	}
+
+	Writer->WriteArrayEnd();
+	Writer->WriteArrayStart(TEXT("fighters"));
+
+	for (const FBackendFightReportFighter& Fighter : Report.Fighters)
+	{
+		Writer->WriteObjectStart();
+		Writer->WriteValue(TEXT("characterId"), Fighter.CharacterId);
+		Writer->WriteValue(TEXT("health"), Fighter.Health);
+		Writer->WriteValue(TEXT("lastCombatAt"), Fighter.LastCombatAt.ToIso8601());
+		Writer->WriteObjectEnd();
+	}
+
+	Writer->WriteArrayEnd();
+	Writer->WriteObjectEnd();
+	Writer->Close();
+
+	return Output;
+}
+
+bool FSpaceMMOBackendProtocol::ParseFightReportAnswer(const FString& Json, FBackendFightReportAnswer& OutAnswer)
+{
+	const TSharedPtr<FJsonObject> Object = ParseObject(Json);
+
+	FString Id;
+	const TArray<TSharedPtr<FJsonValue>>* Fighters = nullptr;
+
+	if (!Object.IsValid() || !Object->TryGetStringField(TEXT("id"), Id) || !FGuid::Parse(Id, OutAnswer.Id)
+		|| !Object->TryGetArrayField(TEXT("fighters"), Fighters) || Fighters == nullptr)
+	{
+		return false;
+	}
+
+	Object->TryGetBoolField(TEXT("repeat"), OutAnswer.bRepeat);
+
+	OutAnswer.MaxHealthByCharacter.Reset();
+
+	for (const TSharedPtr<FJsonValue>& Value : *Fighters)
+	{
+		const TSharedPtr<FJsonObject>* Fighter = nullptr;
+		int64 Character = 0;
+		int64 Max = 0;
+
+		if (Value.IsValid() && Value->TryGetObject(Fighter) && Fighter != nullptr
+			&& ReadInt64(*Fighter, TEXT("characterId"), Character) && ReadInt64(*Fighter, TEXT("maxHealth"), Max))
+		{
+			OutAnswer.MaxHealthByCharacter.Add(static_cast<int32>(Character), static_cast<int32>(Max));
+		}
+	}
+
+	const auto ReadIds = [&Object](const TCHAR* Field, TArray<int32>& Out)
+	{
+		Out.Reset();
+
+		const TArray<TSharedPtr<FJsonValue>>* Values = nullptr;
+
+		if (Object->TryGetArrayField(Field, Values) && Values != nullptr)
+		{
+			for (const TSharedPtr<FJsonValue>& Value : *Values)
+			{
+				Out.Add(static_cast<int32>(Value->AsNumber()));
+			}
+		}
+	};
+
+	ReadIds(TEXT("deaths"), OutAnswer.Deaths);
+	ReadIds(TEXT("unknown"), OutAnswer.Unknown);
+
+	return true;
 }
 
 bool FSpaceMMOBackendProtocol::ParseStaminaSpent(const FString& Json, FBackendStaminaSpent& OutSpent)

@@ -94,8 +94,20 @@ public:
 	/** Parses a character's health and weapon. */
 	static bool ParseCombatStatus(const FString& Json, FBackendCombatStatus& OutStatus);
 
-	/** The body of <c>POST /combat/stamina</c>: whole points a character spent since the last report (task 101). */
-	static FString MakeStaminaSpentBody(int32 CharacterId, int32 Spent);
+	/**
+	 * The body of <c>POST /combat/stamina</c>: whole points a character spent since the last report (task 101), under
+	 * the report's id (task 203). An invalid id sends none.
+	 */
+	static FString MakeStaminaSpentBody(int32 CharacterId, int32 Spent, const FGuid& ReportId = FGuid());
+
+	/** Parses <c>/combat/rules</c>: the faction space hits are judged by (task 205). */
+	static bool ParseCombatRules(const FString& Json, FBackendCombatRules& OutRules);
+
+	/** The body of <c>POST /combat/reports</c>: a game server's fight since its last report (ADR-0018, task 205). */
+	static FString MakeFightReportBody(const FBackendFightReport& Report);
+
+	/** Parses what a fight report did. False for a body that is not one. */
+	static bool ParseFightReportAnswer(const FString& Json, FBackendFightReportAnswer& OutAnswer);
 
 	/** Parses what stamina spent earned, and the pool it left. False for a body that is not one. */
 	static bool ParseStaminaSpent(const FString& Json, FBackendStaminaSpent& OutSpent);

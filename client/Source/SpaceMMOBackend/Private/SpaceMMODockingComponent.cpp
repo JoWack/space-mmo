@@ -12,10 +12,27 @@
 #include "SpaceMMOBackendLog.h"
 #include "SpaceMMOBoarding.h"
 #include "SpaceMMOCharacterPawn.h"
+#include "SpaceMMOCombatComponent.h"
 #include "SpaceMMOPlayerController.h"
 #include "SpaceMMORenderOrigin.h"
 #include "SpaceMMOShipPawn.h"
 #include "SpaceMMOStationActor.h"
+
+namespace
+{
+	/**
+	 * Leaving a station, on foot, the game server reads the character's combat standing again (ADR-0018, task 205):
+	 * the quest that ends new-player protection is handed in at a station, and a fight is judged on what the server
+	 * holds. In a ship there is no combat component; stepping out of it reads again on possession.
+	 */
+	void ReadCombatAgain(AActor* Owner)
+	{
+		if (USpaceMMOCombatComponent* Combat = Owner != nullptr ? Owner->FindComponentByClass<USpaceMMOCombatComponent>() : nullptr)
+		{
+			Combat->RefreshFromBackend();
+		}
+	}
+}
 
 USpaceMMODockingComponent::USpaceMMODockingComponent()
 {
@@ -122,6 +139,7 @@ void USpaceMMODockingComponent::ServerToggleDock_Implementation()
 	{
 		Backend->UndockAsServer(CharacterId);
 		DockedStationId = 0;
+		ReadCombatAgain(GetOwner());
 
 		// So a pawn possessed after this one is not handed a station this player has just left.
 		if (const APawn* Pawn = Cast<APawn>(GetOwner()))
@@ -515,6 +533,7 @@ void USpaceMMODockingComponent::TickComponent(
 	}
 
 	DockedStationId = 0;
+	ReadCombatAgain(GetOwner());
 
 	// The same clearing the key performs, for the same reason: the held station is pushed onto the
 	// next pawn, and one this player has flown away from would undock them again on arrival.

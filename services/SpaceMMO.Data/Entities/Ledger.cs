@@ -82,3 +82,32 @@ public class AttackRecord
 
     public DateTimeOffset AttackedAt { get; set; }
 }
+
+/// <summary>
+/// A report from the game server that has been applied, by the id the game server gave it (ADR-0018 point 5, tasks
+/// 203 and 205): what makes a report sent twice count once.
+/// </summary>
+/// <remarks>
+/// <para>
+/// Written in the same transaction as what the report did, so the two cannot disagree: either the report's effects and
+/// this row are both there, or neither is. A report whose answer was lost is sent again with the same id, finds this
+/// row, and is answered with <see cref="Answer"/> without anything being applied a second time.
+/// </para>
+/// <para>
+/// Never deleted for now. A row is a few dozen bytes every 2 s of fighting; when that matters, rows older than any
+/// game server would retry can go.
+/// </para>
+/// </remarks>
+public class AppliedReport
+{
+    /// <summary>The game server's id for the report.</summary>
+    public Guid Id { get; set; }
+
+    /// <summary><c>fight</c> or <c>stamina</c>: so an id cannot be mistaken across kinds.</summary>
+    public required string Kind { get; set; }
+
+    public DateTimeOffset AppliedAt { get; set; }
+
+    /// <summary>The answer the report was given, as JSON: given again to a repeat.</summary>
+    public required string Answer { get; set; }
+}

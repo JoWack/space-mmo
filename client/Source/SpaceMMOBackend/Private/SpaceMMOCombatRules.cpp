@@ -128,3 +128,80 @@ int32 FSpaceMMOHits::Damage(const int32 WeaponDamage, const EBackendHitZone Zone
 
 	return static_cast<int32>((Scaled + 5'000) / 10'000);
 }
+
+FSpaceMMOJudgedHit FSpaceMMOFight::Judge(
+	const FSpaceMMOFighter& Attacker,
+	const FSpaceMMOFighter& Target,
+	const FSpaceMMOFactionSpace* const Space,
+	const FSystemCoordinate& Position,
+	const EBackendHitZone Zone,
+	const EBackendHitFacing Facing,
+	const TOptional<FDateTime>& TargetAttackedAttackerAt,
+	const FDateTime& Now)
+{
+	FSpaceMMOJudgedHit Out;
+
+	const auto Refused = [&Out](const TCHAR* Why)
+	{
+		Out.Refusal = Why;
+		return Out;
+	};
+
+	// The API's order (CombatService.HitAsync).
+	if (Attacker.CharacterId == Target.CharacterId)
+	{
+		return Refused(TEXT("self"));
+	}
+
+	if (Attacker.Health <= 0)
+	{
+		return Refused(TEXT("attacker_dead"));
+	}
+
+	if (Target.Health <= 0)
+	{
+		return Refused(TEXT("target_dead"));
+	}
+
+	if (!Attacker.bHasWeapon)
+	{
+		return Refused(TEXT("no_weapon"));
+	}
+
+	if (Space == nullptr)
+	{
+		return Refused(TEXT("no_rules"));
+	}
+
+	FSpaceMMOAttackAttempt Attempt;
+	Attempt.AttackerFaction = Attacker.Faction;
+	Attempt.TargetFaction = Target.Faction;
+	Attempt.Position = Position;
+	Attempt.bTargetIsProtected = Target.bProtected;
+	Attempt.TargetAttackedAttackerAt = TargetAttackedAttackerAt;
+	Attempt.Now = Now;
+
+	if (!FSpaceMMOPvp::CanAttack(*Space, Attempt))
+	{
+		return Refused(TEXT("not_allowed"));
+	}
+
+	// XP for the damage that landed, not for overkill, as the API pays it.
+	Out.Damage = FMath::Min(FSpaceMMOHits::Damage(Attacker.WeaponDamage, Zone, Facing), Target.Health);
+	Out.TargetHealthAfter = Target.Health - Out.Damage;
+	Out.bKilled = Out.TargetHealthAfter == 0;
+
+	return Out;
+}
+
+FSpaceMMOFactionSpace FSpaceMMOFight::SpaceFromRules(const FBackendCombatRules& Rules)
+{
+	FSpaceMMOFactionSpace Space;
+	Space.Capital = FSystemCoordinate(Rules.CapitalKilometres);
+	Space.SafeRadiusKilometres = Rules.SafeRadiusKilometres;
+	Space.ContestedRadiusKilometres = Rules.ContestedRadiusKilometres;
+	Space.FactionADirection = Rules.FactionADirection;
+	Space.RetaliationWindow = FTimespan(Rules.RetaliationTicks);
+
+	return Space;
+}

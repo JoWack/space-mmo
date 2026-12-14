@@ -1,6 +1,7 @@
 using System.Globalization;
 using SpaceMMO.Api.Auth;
 using SpaceMMO.Data.Combat;
+using SpaceMMO.Domain.Characters;
 using SpaceMMO.Domain.Combat;
 using SpaceMMO.Domain.Universe;
 
@@ -36,12 +37,50 @@ public sealed record RespawnResponse(int StationId, string StationKey, int Healt
 /// How long ago they last dealt or took damage, or null if never: so the game server can replicate where health
 /// stands in its regeneration, not only what it is this instant.
 /// </param>
+/// <param name="Faction">Their side, from their race, as the number <c>Faction</c> is (task 205).</param>
+/// <param name="Protected">Whether new-player protection covers them (ADR-0008).</param>
+/// <param name="RecentAttacks">Attacks by or on them still inside the retaliation window.</param>
 public sealed record CombatStatusResponse(
     int CharacterId, int Health, int MaxHealth, WeaponResponse? Weapon, double? SecondsSinceCombat = null,
-    int MaxStamina = StaminaPool.AtLevelOne);
+    int MaxStamina = StaminaPool.AtLevelOne, Faction Faction = Faction.A, bool Protected = false,
+    IReadOnlyList<RecentAttackResponse>? RecentAttacks = null);
 
-/// <summary>Stamina a character spent since the game server's last report, in whole points (task 101).</summary>
-public sealed record StaminaSpentRequest(int CharacterId, int Spent);
+/// <summary>An attack on record, and how long ago it was, by the API's clock when it answered.</summary>
+public sealed record RecentAttackResponse(int AttackerCharacterId, int TargetCharacterId, double SecondsAgo);
+
+/// <summary>
+/// Stamina a character spent since the game server's last report, in whole points (task 101), under the id the
+/// server gave the report (task 203): sent again with the same id, it is awarded once.
+/// </summary>
+public sealed record StaminaSpentRequest(int CharacterId, int Spent, Guid? ReportId = null);
+
+/// <summary>
+/// The system's faction space, for a game server to judge hits by (ADR-0018 point 6, task 205): the C#'s
+/// <c>FactionSpace</c>, field for field. The window is in .NET ticks, which are FTimespan's, so its edge compares
+/// exactly as here.
+/// </summary>
+public sealed record CombatRulesResponse(
+    double[] Capital,
+    double SafeRadiusKm,
+    double ContestedRadiusKm,
+    double[] FactionADirection,
+    long RetaliationTicks);
+
+/// <summary>A hit the game server decided and applied. <c>At</c> is UTC, ISO 8601.</summary>
+public sealed record FightReportHitBody(
+    int AttackerCharacterId, int TargetCharacterId, string WeaponSkillKey, int Damage, bool Killed, DateTimeOffset At);
+
+/// <summary>A fighter's health as the game server holds it, as of <c>LastCombatAt</c>.</summary>
+public sealed record FightReportFighterBody(int CharacterId, int Health, DateTimeOffset LastCombatAt);
+
+/// <summary>What a game server's fight did since its last report (ADR-0018 point 3), under its id.</summary>
+public sealed record FightReportBody(Guid Id, IReadOnlyList<FightReportHitBody>? Hits, IReadOnlyList<FightReportFighterBody>? Fighters);
+
+/// <summary>What a report did: each fighter's maximum health after it, the deaths it recorded.</summary>
+public sealed record FightReportResponse(
+    Guid Id, bool Repeat, IReadOnlyList<FighterAfterReportResponse> Fighters, IReadOnlyList<int> Deaths, IReadOnlyList<int> Unknown);
+
+public sealed record FighterAfterReportResponse(int CharacterId, int MaxHealth);
 
 /// <summary>What it earned, and the stamina level and pool it left, which the game server sizes the pool by.</summary>
 public sealed record StaminaSpentResponse(int CharacterId, long XpAwarded, int Level, int MaxStamina);
@@ -65,9 +104,102 @@ public static class CombatEndpoints
         RouteGroupBuilder group = routes.MapGroup("/combat").WithTags("Combat");
 
         group.MapPost("/hits", HitAsync);
+        group.MapPost("/reports", ReportAsync);
+        group.MapGet("/rules", RulesAsync);
         group.MapPost("/respawn", RespawnAsync);
         group.MapPost("/stamina", StaminaSpentAsync);
         group.MapGet("/{characterId:int}", StatusAsync);
+    }
+
+    /// <summary>
+    /// The most one hit in a report may claim. A character has 1,000 health at level 1 and the curve takes it nowhere
+    /// near this; like the stamina limit, it catches a counting bug rather than policing the server.
+    /// </summary>
+    private const int MostDamageInOneHit = 100_000;
+
+    /// <summary>The most hits one report carries: 2 s of a large fight, with room to spare.</summary>
+    private const int MostHitsInOneReport = 10_000;
+
+    /// <summary>
+    /// A game server's fight since its last report (ADR-0018, task 205): XP, attack records, health and deaths, applied
+    /// once by the report's id. Service only, as hits are.
+    /// </summary>
+    private static async Task<IResult> ReportAsync(
+        FightReportBody request,
+        HttpContext context,
+        ServiceCredential service,
+        CombatService combat,
+        CancellationToken cancellation)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        if (!service.IsServiceCaller(context))
+        {
+            return NotTheServer();
+        }
+
+        IReadOnlyList<FightReportHitBody> hits = request.Hits ?? [];
+        IReadOnlyList<FightReportFighterBody> fighters = request.Fighters ?? [];
+
+        if (request.Id == Guid.Empty)
+        {
+            return Results.BadRequest(new { error = "A report needs an id, so that sending it twice counts once." });
+        }
+
+        if (hits.Count > MostHitsInOneReport
+            || hits.Any(h => h.Damage is < 0 or > MostDamageInOneHit || string.IsNullOrWhiteSpace(h.WeaponSkillKey)
+                || h.AttackerCharacterId == h.TargetCharacterId || h.At == default)
+            || fighters.Any(f => f.Health < 0 || f.LastCombatAt == default)
+            || fighters.GroupBy(f => f.CharacterId).Any(g => g.Count() > 1))
+        {
+            return Results.BadRequest(new
+            {
+                error = $"A report carries up to {MostHitsInOneReport} hits of 0 to {MostDamageInOneHit} damage, each by "
+                    + "one character on another with a weapon skill, and each fighter once with health of 0 or more; "
+                    + "every hit and fighter dated. A time missing reads as year 1, which would put the fight out of "
+                    + "every window there is.",
+            });
+        }
+
+        FightReportResult result = await combat.ReportFightAsync(
+            new FightReport(
+                request.Id,
+                [.. hits.Select(h => new FightReportHit(
+                    h.AttackerCharacterId, h.TargetCharacterId, h.WeaponSkillKey, h.Damage, h.Killed, h.At))],
+                [.. fighters.Select(f => new FightReportFighter(f.CharacterId, f.Health, f.LastCombatAt))]),
+            TimeProvider.System,
+            cancellation);
+
+        return Results.Ok(new FightReportResponse(
+            request.Id,
+            result.Repeat,
+            [.. result.Fighters.Select(f => new FighterAfterReportResponse(f.CharacterId, f.MaxHealth))],
+            result.Deaths,
+            result.Unknown));
+    }
+
+    /// <summary>The faction space hits are judged by, for the game server (task 205). 404 when content has none.</summary>
+    private static async Task<IResult> RulesAsync(
+        HttpContext context,
+        ServiceCredential service,
+        CombatService combat,
+        CancellationToken cancellation)
+    {
+        if (!service.IsServiceCaller(context))
+        {
+            return NotTheServer();
+        }
+
+        FactionSpace? space = await combat.FactionSpaceAsync(cancellation);
+
+        return space is null
+            ? Results.Problem(title: "No faction space has been seeded.", statusCode: StatusCodes.Status404NotFound)
+            : Results.Ok(new CombatRulesResponse(
+                [space.Capital.XKilometres, space.Capital.YKilometres, space.Capital.ZKilometres],
+                space.SafeRadiusKilometres,
+                space.ContestedRadiusKilometres,
+                [space.FactionADirection.X, space.FactionADirection.Y, space.FactionADirection.Z],
+                space.RetaliationWindow.Ticks));
     }
 
     /// <summary>
@@ -227,7 +359,11 @@ public static class CombatEndpoints
         double? since = status.LastCombatAt is { } at ? Math.Max(0.0, (now - at).TotalSeconds) : null;
 
         return Results.Ok(new CombatStatusResponse(
-            characterId, status.Health, status.MaxHealth, weapon, since, status.MaxStamina));
+            characterId, status.Health, status.MaxHealth, weapon, since, status.MaxStamina,
+            status.Faction,
+            status.IsProtected,
+            [.. status.RecentAttacks.Select(a => new RecentAttackResponse(
+                a.AttackerCharacterId, a.TargetCharacterId, (now - a.AttackedAt).TotalSeconds))]));
     }
 
     /// <summary>
@@ -256,7 +392,8 @@ public static class CombatEndpoints
             return Results.BadRequest(new { error = $"A report spends 0 to {MostStaminaInOneReport} stamina." });
         }
 
-        StaminaSpentResult? result = await combat.SpendStaminaAsync(request.CharacterId, request.Spent, cancellation);
+        StaminaSpentResult? result = await combat.SpendStaminaAsync(
+            request.CharacterId, request.Spent, request.ReportId, cancellation);
 
         return result is null
             ? Results.Problem(title: "No such character.", statusCode: StatusCodes.Status404NotFound)

@@ -416,7 +416,8 @@ bool USpaceMMOBackendClient::ReportStaminaSpentAsServer(
 	const int32 CharacterId,
 	const int32 Spent,
 	TFunction<void(const FBackendStaminaSpent&)> OnSpent,
-	TFunction<void(const FBackendFailure&)> OnFailure)
+	TFunction<void(const FBackendFailure&)> OnFailure,
+	const FGuid& ReportId)
 {
 	if (ServiceSecret.IsEmpty() || CharacterId == 0 || Spent < 0)
 	{
@@ -426,7 +427,7 @@ bool USpaceMMOBackendClient::ReportStaminaSpentAsServer(
 	Send(
 		TEXT("POST"),
 		TEXT("/combat/stamina"),
-		FSpaceMMOBackendProtocol::MakeStaminaSpentBody(CharacterId, Spent),
+		FSpaceMMOBackendProtocol::MakeStaminaSpentBody(CharacterId, Spent, ReportId),
 		false,
 		[OnSpent = MoveTemp(OnSpent)](const FString& ResponseBody)
 		{
@@ -442,6 +443,81 @@ bool USpaceMMOBackendClient::ReportStaminaSpentAsServer(
 			if (OnSpent)
 			{
 				OnSpent(Result);
+			}
+		},
+		ServiceSecret,
+		MoveTemp(OnFailure));
+
+	return true;
+}
+
+void USpaceMMOBackendClient::FetchCombatRulesAsServer(
+	TFunction<void(const FBackendCombatRules&)> OnRules,
+	TFunction<void(const FBackendFailure&)> OnFailure)
+{
+	if (ServiceSecret.IsEmpty())
+	{
+		return;
+	}
+
+	Send(
+		TEXT("GET"),
+		TEXT("/combat/rules"),
+		FString(),
+		false,
+		[OnRules = MoveTemp(OnRules)](const FString& ResponseBody)
+		{
+			FBackendCombatRules Rules;
+
+			if (!FSpaceMMOBackendProtocol::ParseCombatRules(ResponseBody, Rules))
+			{
+				UE_LOG(LogSpaceMMOBackend, Warning, TEXT("Fight: the API's rules did not read: %s"), *ResponseBody.Left(200));
+
+				return;
+			}
+
+			if (OnRules)
+			{
+				OnRules(Rules);
+			}
+		},
+		ServiceSecret,
+		MoveTemp(OnFailure));
+}
+
+bool USpaceMMOBackendClient::ReportFightAsServer(
+	const FBackendFightReport& Report,
+	TFunction<void(const FBackendFightReportAnswer&)> OnAnswer,
+	TFunction<void(const FBackendFailure&)> OnFailure)
+{
+	if (ServiceSecret.IsEmpty())
+	{
+		return false;
+	}
+
+	const FGuid Id = Report.Id;
+
+	Send(
+		TEXT("POST"),
+		TEXT("/combat/reports"),
+		FSpaceMMOBackendProtocol::MakeFightReportBody(Report),
+		false,
+		[OnAnswer = MoveTemp(OnAnswer), Id](const FString& ResponseBody)
+		{
+			FBackendFightReportAnswer Answer;
+
+			// Applied either way -- the API said so with a 200 -- so the caller is told, and does not send it again.
+			if (!FSpaceMMOBackendProtocol::ParseFightReportAnswer(ResponseBody, Answer))
+			{
+				UE_LOG(LogSpaceMMOBackend, Warning, TEXT("Fight: report %s was applied, but its answer did not read: %s"),
+					*Id.ToString(), *ResponseBody.Left(200));
+
+				Answer.Id = Id;
+			}
+
+			if (OnAnswer)
+			{
+				OnAnswer(Answer);
 			}
 		},
 		ServiceSecret,

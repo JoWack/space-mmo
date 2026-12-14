@@ -1411,6 +1411,16 @@ struct SPACEMMOBACKEND_API FBackendWeapon
 	int32 RangeMetres = 0;
 };
 
+/** An attack on record, as a game server a character joins is told of it (task 205). */
+struct FBackendRecentAttack
+{
+	int32 AttackerCharacterId = 0;
+	int32 TargetCharacterId = 0;
+
+	/** By the API's clock when it answered. */
+	double SecondsAgo = 0.0;
+};
+
 /** A character's health now, and what they would fire, as the game server reads it (task 194). */
 USTRUCT(BlueprintType)
 struct SPACEMMOBACKEND_API FBackendCombatStatus
@@ -1440,6 +1450,75 @@ struct SPACEMMOBACKEND_API FBackendCombatStatus
 	/** The stamina pool their stamina level gives them (task 101); 0 when the answer did not say. */
 	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Backend")
 	int32 MaxStamina = 0;
+
+	/** Their side, from their race: what a game server judging their fights needs (task 205). */
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Backend")
+	EBackendFaction Faction = EBackendFaction::A;
+
+	/** Whether new-player protection covers them (ADR-0008). */
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Backend")
+	bool bProtected = false;
+
+	/** Attacks by or on them still inside the retaliation window, and how long ago each was. */
+	TArray<FBackendRecentAttack> RecentAttacks;
+};
+
+/**
+ * The system's faction space, as <c>/combat/rules</c> serves it for a game server to judge hits by (ADR-0018, task
+ * 205). The window is .NET ticks, which are FTimespan's.
+ */
+struct FBackendCombatRules
+{
+	FVector CapitalKilometres = FVector::ZeroVector;
+	double SafeRadiusKilometres = 0.0;
+	double ContestedRadiusKilometres = 0.0;
+	FVector FactionADirection = FVector::ZeroVector;
+	int64 RetaliationTicks = 0;
+};
+
+/** One hit the game server decided and applied, for its report. Damage is what it took off. */
+struct FBackendFightReportHit
+{
+	int32 AttackerCharacterId = 0;
+	int32 TargetCharacterId = 0;
+	FString WeaponSkillKey;
+	int32 Damage = 0;
+	bool bKilled = false;
+
+	/** UTC. */
+	FDateTime At;
+};
+
+/** A fighter's health as the game server holds it, as of LastCombatAt (UTC). */
+struct FBackendFightReportFighter
+{
+	int32 CharacterId = 0;
+	int32 Health = 0;
+	FDateTime LastCombatAt;
+};
+
+/**
+ * What a game server's fight did since its last report (ADR-0018 point 3), under the id it gave it: sent again with
+ * the same id, it is applied once.
+ */
+struct FBackendFightReport
+{
+	FGuid Id;
+	TArray<FBackendFightReportHit> Hits;
+	TArray<FBackendFightReportFighter> Fighters;
+};
+
+/** What a report did: each fighter's maximum health after it, and the deaths it recorded. */
+struct FBackendFightReportAnswer
+{
+	FGuid Id;
+
+	/** It had been applied already, and this is the first answer. */
+	bool bRepeat = false;
+
+	TMap<int32, int32> MaxHealthByCharacter;
+	TArray<int32> Deaths;
+	TArray<int32> Unknown;
 };
 
 /** What stamina a character spent earned, and the pool their stamina level now gives them (task 101). */

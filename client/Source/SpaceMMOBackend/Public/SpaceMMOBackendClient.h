@@ -228,6 +228,23 @@ public:
 		int32 CharacterId,
 		int32 Spent,
 		TFunction<void(const FBackendStaminaSpent&)> OnSpent,
+		TFunction<void(const FBackendFailure&)> OnFailure = nullptr,
+		const FGuid& ReportId = FGuid());
+
+	/** Reads the faction space hits are judged by (ADR-0018, task 205). Service only. */
+	void FetchCombatRulesAsServer(
+		TFunction<void(const FBackendCombatRules&)> OnRules,
+		TFunction<void(const FBackendFailure&)> OnFailure = nullptr);
+
+	/**
+	 * Sends a fight's report (ADR-0018 point 3, task 205): applied once by its id, so the same report may be sent again
+	 * after a failure. Service only.
+	 *
+	 * @return False when nothing was sent (no service secret), so a caller holding a report knows no answer is coming.
+	 */
+	bool ReportFightAsServer(
+		const FBackendFightReport& Report,
+		TFunction<void(const FBackendFightReportAnswer&)> OnAnswer,
 		TFunction<void(const FBackendFailure&)> OnFailure = nullptr);
 
 	/** Brings a dead character back at the station they last docked at (ADR-0016). */
