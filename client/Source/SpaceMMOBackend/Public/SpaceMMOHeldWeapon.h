@@ -7,6 +7,7 @@
 
 class USpaceMMOCombatComponent;
 class UMaterialInstanceDynamic;
+class UPointLightComponent;
 
 /**
  * The weapon a character carries, drawn (task 224): on the back until it shoots, in the hands while it is fighting,
@@ -37,6 +38,16 @@ public:
 	/** How far the upper body is into the aim, 0 to 1. */
 	float GetRaise() const { return Raise; }
 
+	/** Whether the muzzle flash is showing now, and how bright its light is, in candela: for tests. */
+	bool IsMuzzleFlashing() const;
+	float GetMuzzleLightCandela() const;
+
+	/** The flash's parts, the core first, for measuring what is drawn. */
+	const TArray<TObjectPtr<UStaticMeshComponent>>& GetMuzzleFlashParts() const { return FlashParts; }
+
+	/** The shroud's heat now, 0 to 1, built by steady fire. */
+	double GetHeat() const;
+
 protected:
 	virtual void BeginPlay() override;
 
@@ -48,6 +59,15 @@ private:
 
 	/** On the back or in the hand, whichever it should be, if it is not there already. */
 	void Hang(bool bHands);
+
+	/** Makes the muzzle flash's star and light the first time this rifle fires. */
+	void MakeMuzzleFlash();
+
+	/** Shows the flash and its light as they are this long after the shot, on the shot's clock. */
+	void ShowMuzzleFlash(double SinceShot);
+
+	/** Seconds since this machine's last Fired, on the shot effects' clock; negative before any. */
+	double SinceOwnShot() const;
 
 	FString ShownKey;
 
@@ -62,4 +82,20 @@ private:
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> Heat;
+
+	/** The flash's parts hang from this, at the muzzle, turned a random way round the barrel for each shot. */
+	UPROPERTY(Transient)
+	TObjectPtr<USceneComponent> FlashRoot;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UStaticMeshComponent>> FlashParts;
+
+	UPROPERTY(Transient)
+	TObjectPtr<UPointLightComponent> MuzzleLight;
+
+	/** Whether the last shot flashes: only one fired with the rifle all the way up, as only those leave the muzzle. */
+	bool bShotFlashes = false;
+
+	/** The heat as it was just after the last shot; it cools from then. */
+	double HeatAtShot = 0.0;
 };

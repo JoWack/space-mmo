@@ -3,6 +3,7 @@
 #include "Components/ActorComponent.h"
 #include "CoreMinimal.h"
 #include "SpaceMMOBackendTypes.h"
+#include "SpaceMMOBoltActor.h"
 #include "SpaceMMOCharacterPawn.h"
 #include "SpaceMMOShot.h"
 
@@ -194,6 +195,14 @@ public:
 	void ShowSampleForLook(bool bAsDead);
 #endif
 
+	/**
+	 * How far a shot gets before a building or the ground stops it, in metres; and, if asked, which stopped it and
+	 * the normal of what it met there -- Air and zero when nothing did within WantedMetres. A question about the
+	 * world, asked by the server's trace and the shooter's own bolt, and by the tests of what a bolt lands on.
+	 */
+	double ClearDistanceMetres(const FVector& FromKilometres, const FVector& Direction, double WantedMetres,
+		ESpaceMMOBoltEnd* OutStoppedBy = nullptr, FVector* OutNormal = nullptr) const;
+
 protected:
 	virtual void BeginPlay() override;
 
@@ -215,10 +224,11 @@ protected:
 
 	/**
 	 * Draws a bolt everywhere but on the shooter's own screen, which drew it on the click (task 198): from the muzzle
-	 * to wherever it stopped.
+	 * to wherever it stopped, and its landing on what it stopped on (task 224), facing out along EndNormal.
 	 */
 	UFUNCTION(NetMulticast, Unreliable)
-	void MulticastBolt(FVector StartKilometres, FVector EndKilometres, bool bHitSomebody, int32 Shot);
+	void MulticastBolt(FVector StartKilometres, FVector EndKilometres, ESpaceMMOBoltEnd EndedOn,
+		FVector_NetQuantizeNormal EndNormal, int32 Shot);
 
 	UFUNCTION(Client, Reliable)
 	void ClientHitConfirmed(
@@ -318,6 +328,10 @@ private:
 		/** How far it got before cover or the ground, in metres. */
 		double ClearMetres = 0.0;
 
+		/** What it stopped on (task 224), and that surface's normal facing out: back along the shot on somebody. */
+		ESpaceMMOBoltEnd EndedOn = ESpaceMMOBoltEnd::Air;
+		FVector EndNormal = FVector::ZeroVector;
+
 		FSpaceMMOShotHit Hit;
 
 		/** Who it reached, when it did. */
@@ -356,8 +370,6 @@ private:
 	/** Milliseconds since this client sent a shot, for the log; negative when it is no longer remembered. */
 	double MillisecondsSinceSent(int32 Shot) const;
 
-	/** Server: how far a shot gets before a building or the ground stops it, in metres. */
-	double ClearDistanceMetres(const FVector& FromKilometres, const FVector& Direction, double WantedMetres) const;
 
 	/** Shows the death, or its end, on this machine's copy of the body -- not on a server that draws nothing. */
 	void ShowDeathOnBody();

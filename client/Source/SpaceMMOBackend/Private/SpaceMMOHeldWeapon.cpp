@@ -1,14 +1,45 @@
 #include "SpaceMMOHeldWeapon.h"
 
 #include "Animation/AnimSequenceBase.h"
+#include "Components/PointLightComponent.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "Materials/MaterialInstanceDynamic.h"
 #include "SpaceMMOBackendLog.h"
 #include "SpaceMMOBodyAnimInstance.h"
 #include "SpaceMMOCharacterPawn.h"
+#include "SpaceMMOBoltActor.h"
 #include "SpaceMMOCombatComponent.h"
+#include "SpaceMMOGlow.h"
 #include "SpaceMMORifle.h"
+
+namespace
+{
+	/** The flash's core and the star's points. Linear, over 1 to glow. */
+	const FLinearColor FlashCore(10.0f, 8.5f, 6.5f, 1.0f);
+	const FLinearColor FlashPoints(8.0f, 3.0f, 0.8f, 1.0f);
+
+	/** The engine's sphere is 100 units across. */
+	constexpr double SphereUnits = 100.0;
+
+	/** One part of the star: where its middle is from the muzzle, how it is turned, and its size, in centimetres. */
+	struct FFlashPart
+	{
+		FVector Middle;
+		FRotator Turn;
+		FVector Size;
+	};
+
+	/** The core, the spike out along the barrel, and four short points round it, crossing the barrel. */
+	const FFlashPart FlashShape[] = {
+		{FVector(1.0, 0.0, 0.0), FRotator::ZeroRotator, FVector(6.0, 6.0, 6.0)},
+		{FVector(10.0, 0.0, 0.0), FRotator::ZeroRotator, FVector(24.0, 3.5, 3.5)},
+		{FVector(2.0, 0.0, 6.0), FRotator::ZeroRotator, FVector(2.5, 2.5, 13.0)},
+		{FVector(2.0, 0.0, -6.0), FRotator::ZeroRotator, FVector(2.5, 2.5, 13.0)},
+		{FVector(2.0, 6.0, 0.0), FRotator::ZeroRotator, FVector(2.5, 13.0, 2.5)},
+		{FVector(2.0, -6.0, 0.0), FRotator::ZeroRotator, FVector(2.5, 13.0, 2.5)},
+	};
+}
 
 USpaceMMOHeldWeapon::USpaceMMOHeldWeapon()
 {
@@ -96,11 +127,30 @@ void USpaceMMOHeldWeapon::Fired()
 {
 	const UWorld* const World = GetWorld();
 
+	// The heat this shot adds to whatever is left of the last ones', read before the clock moves on.
+	const double Left = GetHeat();
+
 	FiredRealSeconds = World != nullptr ? World->GetRealTimeSeconds() : 0.0;
 
 	if (GetStaticMesh() == nullptr)
 	{
 		return;
+	}
+
+	HeatAtShot = SpaceMMO::Rifle::HeatAfterShot(Left);
+
+	// Flashes only from a rifle already up: those are the shots whose bolt leaves the muzzle (BoltStartKilometres), and
+	// a flash at a muzzle still swinging up from the back would light up a foot from where the bolt starts.
+	bShotFlashes = bInHands && Raise >= 1.0f;
+
+	if (bShotFlashes)
+	{
+		MakeMuzzleFlash();
+
+		if (FlashRoot != nullptr)
+		{
+			FlashRoot->SetRelativeRotation(FRotator(0.0, 0.0, FMath::FRandRange(0.0, 90.0)));
+		}
 	}
 
 	Hang(true);
@@ -135,6 +185,111 @@ void USpaceMMOHeldWeapon::Fired()
 	}
 }
 
+double USpaceMMOHeldWeapon::SinceOwnShot() const
+{
+	const UWorld* const World = GetWorld();
+
+	return FiredRealSeconds >= 0.0 && World != nullptr
+		? (World->GetRealTimeSeconds() - FiredRealSeconds) * SpaceMMO::ShotEffects::Speed()
+		: -1.0;
+}
+
+double USpaceMMOHeldWeapon::GetHeat() const
+{
+	const double Since = SinceOwnShot();
+
+	return Since >= 0.0 ? SpaceMMO::Rifle::CooledHeat(HeatAtShot, Since) : 0.0;
+}
+
+bool USpaceMMOHeldWeapon::IsMuzzleFlashing() const
+{
+	return FlashRoot != nullptr && FlashRoot->IsVisible();
+}
+
+float USpaceMMOHeldWeapon::GetMuzzleLightCandela() const
+{
+	return MuzzleLight != nullptr && MuzzleLight->IsVisible() ? MuzzleLight->Intensity : 0.0f;
+}
+
+void USpaceMMOHeldWeapon::MakeMuzzleFlash()
+{
+	if (FlashRoot != nullptr || GetOwner() == nullptr || !DoesSocketExist(SpaceMMO::Rifle::MuzzleSocket))
+	{
+		return;
+	}
+
+	UStaticMesh* const Sphere = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+
+	FlashRoot = NewObject<USceneComponent>(GetOwner(), TEXT("MuzzleFlash"));
+	FlashRoot->SetupAttachment(this, SpaceMMO::Rifle::MuzzleSocket);
+	FlashRoot->SetVisibility(false, true);
+	FlashRoot->RegisterComponent();
+
+	for (int32 Index = 0; Index < UE_ARRAY_COUNT(FlashShape); ++Index)
+	{
+		const FFlashPart& Shape = FlashShape[Index];
+
+		UStaticMeshComponent* const Part = NewObject<UStaticMeshComponent>(GetOwner());
+		Part->SetStaticMesh(Sphere);
+		Part->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Part->SetGenerateOverlapEvents(false);
+		Part->SetCastShadow(false);
+		Part->SetupAttachment(FlashRoot);
+		Part->SetRelativeLocation(Shape.Middle);
+		Part->SetRelativeRotation(Shape.Turn);
+		Part->SetRelativeScale3D(Shape.Size / SphereUnits);
+		Part->SetVisibility(false);
+		Part->RegisterComponent();
+
+		// The core drawn over the points that cross it.
+		Part->SetTranslucentSortPriority(Index == 0 ? 2 : 1);
+		SpaceMMO::Glow::Apply(Part, Index == 0 ? FlashCore : FlashPoints);
+
+		FlashParts.Add(Part);
+	}
+
+	MuzzleLight = NewObject<UPointLightComponent>(GetOwner(), TEXT("MuzzleLight"));
+	MuzzleLight->SetupAttachment(FlashRoot);
+	MuzzleLight->SetIntensityUnits(ELightUnits::Candelas);
+	MuzzleLight->SetIntensity(0.0f);
+	MuzzleLight->SetLightColor(FLinearColor(1.0f, 0.45f, 0.15f));
+	MuzzleLight->SetAttenuationRadius(static_cast<float>(SpaceMMO::Rifle::MuzzleLightRadiusCentimetres));
+	MuzzleLight->SetCastShadows(false);
+	MuzzleLight->SetVisibility(false);
+	MuzzleLight->RegisterComponent();
+}
+
+void USpaceMMOHeldWeapon::ShowMuzzleFlash(const double SinceShot)
+{
+	if (FlashRoot == nullptr)
+	{
+		return;
+	}
+
+	// Only while it is in the hands and drawn: first person hides the rifle, and its flash with it.
+	const bool bDrawn = bShotFlashes && bInHands && IsVisible() && SinceShot >= 0.0;
+	const bool bFlash = bDrawn && SinceShot < SpaceMMO::Rifle::MuzzleFlashSeconds;
+	const bool bLight = bDrawn && SinceShot < SpaceMMO::Rifle::MuzzleLightSeconds;
+
+	FlashRoot->SetVisibility(bFlash);
+
+	for (UStaticMeshComponent* const Part : FlashParts)
+	{
+		Part->SetVisibility(bFlash);
+	}
+
+	if (bFlash)
+	{
+		// Born whole and shrinking: a flash is brightest at its first instant.
+		FlashRoot->SetRelativeScale3D(FVector(1.0 - 0.6 * SinceShot / SpaceMMO::Rifle::MuzzleFlashSeconds));
+	}
+
+	MuzzleLight->SetVisibility(bLight);
+	MuzzleLight->SetIntensity(bLight
+		? static_cast<float>(SpaceMMO::Rifle::MuzzleLightCandela * (1.0 - SinceShot / SpaceMMO::Rifle::MuzzleLightSeconds))
+		: 0.0f);
+}
+
 bool USpaceMMOHeldWeapon::MuzzleLocation(FVector& OutWorld) const
 {
 	if (GetStaticMesh() == nullptr || !bInHands || !DoesSocketExist(SpaceMMO::Rifle::MuzzleSocket))
@@ -164,12 +319,13 @@ void USpaceMMOHeldWeapon::TickComponent(
 	ShowWeapon(Fighting->GetHeldWeaponKey());
 
 	const double Now = World->GetRealTimeSeconds();
-	const double SinceOwnShot = FiredRealSeconds >= 0.0 ? Now - FiredRealSeconds : -1.0;
+	const double SinceOwnShotReal = FiredRealSeconds >= 0.0 ? Now - FiredRealSeconds : -1.0;
+	const double SinceShot = SinceOwnShot();
 
 	// Up if this machine saw it fire lately, or the server says it fired lately: the first covers the gap before the
 	// replicated time arrives, the second a machine that joined, or missed the unreliable bolt.
 	const bool bUp = GetStaticMesh() != nullptr && !Fighting->IsDead()
-		&& (SpaceMMO::Rifle::IsDrawn(SinceOwnShot) || SpaceMMO::Rifle::IsDrawn(Fighting->SecondsSinceShot()));
+		&& (SpaceMMO::Rifle::IsDrawn(SinceOwnShotReal) || SpaceMMO::Rifle::IsDrawn(Fighting->SecondsSinceShot()));
 
 	if (GetStaticMesh() != nullptr)
 	{
@@ -197,10 +353,14 @@ void USpaceMMOHeldWeapon::TickComponent(
 			Pawn->IsLocallyControlled() ? Pawn->GetViewPitchDegrees() : Fighting->GetShotAimPitch()));
 	}
 
+	ShowMuzzleFlash(SinceShot);
+
+	// Each shot's flare, over the heat steady fire has built up.
 	if (Heat != nullptr)
 	{
-		const double Flare = SinceOwnShot >= 0.0 ? SpaceMMO::Rifle::FlareGlow * FMath::Exp(-SinceOwnShot / SpaceMMO::Rifle::FlareSeconds) : 0.0;
+		const double Flare = SinceShot >= 0.0 ? SpaceMMO::Rifle::FlareGlow * FMath::Exp(-SinceShot / SpaceMMO::Rifle::FlareSeconds) : 0.0;
 
-		Heat->SetScalarParameterValue(TEXT("Glow"), static_cast<float>(SpaceMMO::Rifle::RestingGlow + Flare));
+		Heat->SetScalarParameterValue(TEXT("Glow"),
+			static_cast<float>(SpaceMMO::Rifle::RestingGlow + Flare + SpaceMMO::Rifle::HeatGlow * GetHeat()));
 	}
 }

@@ -47,6 +47,9 @@ public class SpaceMMOBackend : ModuleRules
 			// than printing an "E" that stops being true the moment anyone rebinds it.
 			"InputCore",
 
+			// The rifle's shot effects (task 224): its sparks and dust are Niagara systems, spawned on the bolt.
+			"Niagara",
+
 			// Private: callers get the subsystem's API, not the transport. Nothing outside this
 			// module should be constructing an HTTP request against the game server.
 			"HTTP",

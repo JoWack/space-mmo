@@ -12395,3 +12395,79 @@ character holds is known only to its own client (`WeaponName`); others would nee
 - **Piece 3**: the shot itself: a flash and a light at the muzzle, a white-hot core in the orange bolt, sparks and a
   flash where it lands, a scorch on the ground fading over a few seconds. Niagara is the standard; the bolt today is
   two meshes and a glow material.
+  **Concepts, 14 December** (`generate.py effects`, Nano Banana Pro over the playtest's own side-on capture, 4
+  credits; 238 left; jobs `0dc2ae26-a0e4-4f7e-b9ff-25deeca50a5c` firing, `839307ea-c5ad-4d4e-8642-621185343e2f`
+  impact): a short star flash at the muzzle lighting the hands and sand, the shroud's holes glowing, a white-cored
+  bolt; where it lands, a plate-sized flash, sparks, a dust puff and a scorch glowing as it cools. Generated concepts,
+  not engine captures. **Measured for the contract:** the server sends a bolt's ends and only whether it hit somebody;
+  a shot that stopped on the ground or on cover and one that ran out of range in the air look the same to the client
+  (`TraceShot` knows: its end is `Clear` short of the range). A scorch needs that told, which changes the bolt's
+  multicast and so the server.
+  **Built, 14 December, as Joe approved it with the impact toned down** ("Yes, go with the toned-down impact"):
+  - *What a shot stopped on* is `ESpaceMMOBoltEnd` (Air, Ground, Cover, Somebody), decided by
+    `ClearDistanceMetres`, which also gives the surface's normal: a trace hit's for cover, the terrain's for the
+    ground. `MulticastBolt` carries both in place of its old "hit somebody" bool. **The ground's crossing is now
+    halved down to under a centimetre**: the two-metre walk alone ended a steep shot up to 1.4 m inside the ground
+    (measured, 143 cm, by putting the walk back), where neither a scorch's 8 cm box nor the sparks would show.
+  - *The bolt* (`ASpaceMMOBoltActor`): a 1.5 cm white-hot core inside the 4 cm streak; on anything but air a 30 cm
+    flash going white to orange over 0.12 s; on a surface `NS_BoltSparks`; on the ground also `NS_BoltDust` and a
+    40 cm decal, `M_BoltScorch`, glowing for 1 s, whole until 3 s and faded by 5. A world keeps at most 16 scorches,
+    the oldest giving way; one shooter makes about ten (two a second, five seconds each). The actor lives until the
+    last of its landing is gone.
+  - *The assets* are made by `SpaceMMOBuildShotEffects` from Niagara's lightweight (stateless) burst template, its
+    modules set by property name and read back from a fresh process: sparks 12-18, 0.3-0.6 s, white-hot to orange to
+    dark, thrown in a 60-degree cone round the normal and falling along `User.Gravity`, which the bolt sets to the
+    planet's down there (no world axis is down here). Dust 4-6 soft puffs, 0.8-1.1 s, in its own translucent
+    `M_BoltDust`: Niagara's sprite material is additive, and pale dust in it would glow on pale sand. Stateless
+    sparks do not collide; they arc and fade rather than bounce.
+  - *The muzzle* (`USpaceMMOHeldWeapon`): a white core and a four-pointed orange star with a forward spike, turned a
+    random way each shot, for 0.06 s; an orange point light, 4 cd, out over 0.1 s, sized against the 25 lux sun.
+    Only a shot from a rifle already up flashes, as only those bolts leave the muzzle; the first shot from the back
+    does not. Heat builds with steady fire: 0.3 a shot, cooling over 2.5 s, full in about three seconds of firing
+    (0.2 took six: `SpaceMMO.ShotEffects.Heat` caught the comment claiming three).
+  - `SpaceMMO.ShotEffects.Speed` slows the effects, visual only, for pictures; it logs each change.
+  - Tests: `SpaceMMO.ShotEffects.*` (heat, the assets as saved, what a shot stops on against the test world's
+    planet and a block, each landing's parts and lifetimes and the cap) and the muzzle checks in
+    `SpaceMMO.Rifle.HeldOnEveryBody`. The stopped-on test was turned red by putting the two-metre walk back and
+    reporting the ground as cover. Playtest: `scenarios/shots.py`, passing, with pictures in
+    `docs/wip/224-laser-rifle/effects/in-game.png` (not committed).
+  - **The playtest found two faults no test had.** (1) *The rifle's sockets were scaled 100 times*: the FBX import
+    converts the empties' metres to centimetres by scale, and the flash hanging from `Muzzle` was a white ball 7.5 m
+    across. Measured in `HeldOnEveryBody` (the core's drawn size and distance from the muzzle, 754 cm and 83 cm,
+    now 7.5 cm and 0.8 cm); `EveryWeaponHasAModel` asserts each socket carries no scale and went red on the asset as
+    it was; `ue_import_rifle.py` unscales them and checks it, and the saved asset was fixed in place. (2) *The
+    slow-down did not reach Niagara*, which keeps its own clock: slowed pictures showed no sparks or dust because
+    they were over, at full speed. Each burst now takes the speed as its time dilation; `BoltLandings` checks it and
+    went red without it (1.000, not 0.050).
+  - **How it looks in the game** (third person, 5-8 m): the flash and scorch read; the sparks are a few pale
+    streaks, washed toward white by the additive sprite on pale sand; the dust barely shows. Toned down as chosen;
+    the sparks' colour and count are the knobs if they should read more.
+  - **Not done:** first person draws no muzzle flash (the rifle is hidden there, and its flash with it); a bolt's
+    sparks and dust stay where they were spawned if the render origin moves in their second of life.
+
+## 225 — The rifle on each body: off the orc's back, the human's hand on the grip
+
+**Asked by Joe on 14 December**, after seeing 224's first piece: *"Looks like it's inside the Orc's back when stowed,
+and the human hand isn't fully on the gun when equipped"*. A clean-up of how the rifle sits, not new behaviour.
+**Blocked on nothing**; 224's pieces 1b (strafe legs) and 2 (draw and holster clips) touch the same graph, so do this
+first or alongside 2, which will move both placements anyway.
+
+- **The orc's back.** One placement, `SpaceMMO::Rifle::OnBack()`, hangs the rifle from `spine_05` on every body. It
+  was worked out on the mannequin's unarmed idle, and the offsets scale with each body's height, so every race
+  measured the same "grip 13.6 cm behind the chest" in `SpaceMMO.Rifle.HeldOnEveryBody`. That number is from the
+  bone, not the skin: the orc's mesh is far thicker through the back than the mannequin's proportions scaled up, so
+  the rifle sits inside it. **Not measured yet: how deep.** The test checks the rifle is behind the chest bone, which
+  the orc passes while clipping; it needs to measure against the body's surface (its skinned vertices, or its physics
+  asset's back capsules) before any number is tuned. Likely fix: a back offset per race in `RaceBodies`, set from
+  that measurement.
+- **The human's left hand.** Measured in 224: the human body's arm is 51 cm against 67 cm and more on the others,
+  and with the IK allowed 8% stretch its wrist stops 1.6 cm short of the target; the others reach it exactly. Joe
+  sees more than that: **the visible gap is the palm, not the wrist bone**, and the test only measures the bone.
+  Also not addressed in 224: the left hand keeps the clip's open pose, fingers not wrapped round a fore-grip that is
+  thicker than the one Epic's clips were made for. Options, to be measured rather than chosen blind: bring the rifle
+  back toward the body for short arms (a per-race in-hand offset), a left-hand target per race, and a finger curl on
+  the left hand while the rifle is up. More stretch was ruled out in 224 (it distorts the arm), and so was sliding the
+  hand further back (it lands on the receiver).
+- **Done looks like:** pictures of each race, side-on and from behind, holstered and drawn, with the rifle clear of
+  every back and both hands closed on it; and the test measuring the rifle against the back's surface and the palm
+  against the fore-grip, failing on today's placement first.

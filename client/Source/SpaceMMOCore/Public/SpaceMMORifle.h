@@ -25,6 +25,37 @@ namespace SpaceMMO::Rifle
 	constexpr double FlareGlow = 10.0;
 	constexpr double RestingGlow = 0.6;
 
+	/**
+	 * Heat that builds with steady fire (task 224, piece 3), on top of each shot's flare: each shot adds HeatPerShot, up
+	 * to 1, and it cools away over HeatCoolSeconds; at 1 the shroud glows HeatGlow brighter. At the rifle's two shots a
+	 * second it is full in about three seconds (0.2 a shot took six, SpaceMMO.ShotEffects.Heat measured).
+	 */
+	constexpr double HeatPerShot = 0.3;
+	constexpr double HeatCoolSeconds = 2.5;
+	constexpr double HeatGlow = 4.0;
+
+	/** Heat left after cooling for some seconds. */
+	inline double CooledHeat(const double Heat, const double Seconds)
+	{
+		return Heat * FMath::Exp(-FMath::Max(0.0, Seconds) / HeatCoolSeconds);
+	}
+
+	/** Heat just after a shot, from what was left of it. */
+	inline double HeatAfterShot(const double Left)
+	{
+		return FMath::Min(1.0, Left + HeatPerShot);
+	}
+
+	/**
+	 * The muzzle flash: a white-hot core and a four-pointed orange star round the barrel's end, one forward spike, for
+	 * MuzzleFlashSeconds; and an orange light there, fading over MuzzleLightSeconds. The light's candela are sized
+	 * against the planet's 25 lux sun: about 45 lux on the hands 30 cm away, a faint tint on the ground.
+	 */
+	constexpr double MuzzleFlashSeconds = 0.06;
+	constexpr double MuzzleLightSeconds = 0.1;
+	constexpr double MuzzleLightCandela = 4.0;
+	constexpr double MuzzleLightRadiusCentimetres = 300.0;
+
 	/** The bone the rifle is held by and the bone it hangs from on the back. */
 	inline const FName HandBone(TEXT("hand_r"));
 	inline const FName BackBone(TEXT("spine_05"));

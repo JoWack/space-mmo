@@ -133,8 +133,18 @@ def import_mesh(mi):
         fail("SM_%s did not import" % NAME)
         return None
     mesh.set_material(0, mi)
+    unscale_sockets(mesh)
     save(mesh)
     return mesh
+
+
+def unscale_sockets(mesh):
+    """The FBX import converts the sockets' metres to centimetres by scaling them 100 times, and whatever hangs from
+    a socket takes its scale: a 6 cm muzzle flash was drawn 7.5 m across (14 December). Only their places matter."""
+    for name in SOCKETS_CM:
+        socket = mesh.find_socket(name)
+        if socket is not None:
+            socket.set_editor_property("relative_scale", unreal.Vector(1.0, 1.0, 1.0))
 
 
 def measure(mesh):
@@ -154,6 +164,9 @@ def measure(mesh):
         say("socket %s at %.1f %.1f %.1f cm" % (name, loc.x, loc.y, loc.z))
         if (loc - unreal.Vector(*want)).length() > 0.5:
             fail("socket %s at %s, expected %s" % (name, loc, want))
+        scale = socket.get_editor_property("relative_scale")
+        if (scale - unreal.Vector(1.0, 1.0, 1.0)).length() > 0.001:
+            fail("socket %s scaled %s: what hangs from it is scaled with it" % (name, scale))
 
 
 def main():

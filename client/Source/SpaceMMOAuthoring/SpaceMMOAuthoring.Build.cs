@@ -81,6 +81,10 @@ public class SpaceMMOAuthoring : ModuleRules
 			// The runtime half of the nodes AnimGraph edits: 224 sets a two-bone IK node's whole configuration.
 			"AnimGraphRuntime",
 			"AnimationBlueprintLibrary",
+
+			// The rifle's shot effects (task 224, USpaceMMOBuildShotEffectsCommandlet): copies of Niagara's lightweight
+			// burst template, their stateless modules set by property name, and a user parameter for gravity.
+			"Niagara",
 			"BlueprintGraph",
 		});
 	}

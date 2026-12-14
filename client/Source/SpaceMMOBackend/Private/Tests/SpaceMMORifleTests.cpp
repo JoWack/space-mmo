@@ -290,6 +290,12 @@ bool FSpaceMMORifleEveryWeaponHasAModelTest::RunTest(const FString& Parameters)
 				*Muzzle->RelativeLocation.ToCompactString(), *Left->RelativeLocation.ToCompactString(),
 				Mesh->GetNumTriangles(0)));
 			TestTrue(*FString::Printf(TEXT("%s's muzzle is well ahead of its grip"), *Key), Muzzle->RelativeLocation.X > 40.0);
+			// What hangs from a socket takes its scale: a muzzle flash 6 cm across was drawn 7.5 m across by one.
+			for (const UStaticMeshSocket* const Socket : {Muzzle, Left})
+			{
+				TestTrue(*FString::Printf(TEXT("%s's %s socket carries no scale (%s)"), *Key, *Socket->SocketName.ToString(),
+					*Socket->RelativeScale.ToCompactString()), Socket->RelativeScale.Equals(FVector::OneVector, 0.001));
+			}
 			TestTrue(*FString::Printf(TEXT("%s's fore-grip is between grip and muzzle"), *Key),
 				Left->RelativeLocation.X > 10.0 && Left->RelativeLocation.X < Muzzle->RelativeLocation.X);
 		}
@@ -366,6 +372,9 @@ bool FSpaceMMORifleHeldOnEveryBodyTest::RunTest(const FString& Parameters)
 		const FLook Shot = Body.Look();
 
 		TestEqual(*(Who + TEXT("'s rifle comes to the hand on the shot")), Shot.HangsFrom, SpaceMMO::Rifle::HandBone);
+		// That bolt leaves from the body, the rifle still swinging up (BoltStartKilometres), so nothing flashes at a
+		// muzzle a foot from where it starts.
+		TestFalse(*(Who + TEXT("'s shot from the back does not flash")), Body.Rifle->IsMuzzleFlashing());
 		TestTrue(*(Who + TEXT("'s recoil plays in the Rifle slot")), Shot.bRecoilSlotLive);
 
 		for (int32 Frame = 0; Frame < 45; ++Frame)
@@ -399,6 +408,50 @@ bool FSpaceMMORifleHeldOnEveryBodyTest::RunTest(const FString& Parameters)
 		// The wrist bone, not the palm: 11.6 cm from the fore-grip's socket is the hand on it.
 		TestTrue(*(Who + TEXT("'s left hand is at the fore-grip")), Aimed.LeftToSocket < 15.0);
 
+		// A shot from the rifle already up (piece 3): its flash and light at once, the flash gone in 0.06 s and the light
+		// in 0.1, and the shroud's heat building on the first shot's.
+		const double HeatBefore = Body.Rifle->GetHeat();
+
+		Body.Rifle->Fired();
+		Body.Frame(*Scoped.World);
+
+		AddInfo(FString::Printf(TEXT("%s, second shot: flash %s, light %.2f cd, heat %.3f from %.3f."), *Who,
+			Body.Rifle->IsMuzzleFlashing() ? TEXT("showing") : TEXT("not showing"), Body.Rifle->GetMuzzleLightCandela(),
+			Body.Rifle->GetHeat(), HeatBefore));
+		TestTrue(*(Who + TEXT("'s shot from a raised rifle flashes")), Body.Rifle->IsMuzzleFlashing());
+
+		// Its size and place as drawn: the core is 6 cm in the rifle's units, shrinking to 40% over its life, at the
+		// muzzle. Read from its world scale on the engine's 100 cm sphere: the bounds of a sphere turned to a random roll
+		// are up to 1.4 times wider, which made the check pass or fail by the roll.
+		if (Body.Rifle->GetMuzzleFlashParts().Num() > 0)
+		{
+			const UStaticMeshComponent* const FlashCore = Body.Rifle->GetMuzzleFlashParts()[0];
+			const double Across = FlashCore->GetComponentScale().GetMax() * 100.0 / Body.Rifle->GetComponentScale().X;
+			const double FromMuzzle = FVector::Dist(FlashCore->Bounds.Origin, Body.Rifle->GetSocketLocation(SpaceMMO::Rifle::MuzzleSocket));
+
+			AddInfo(FString::Printf(TEXT("%s, muzzle flash core: %.1f cm across in the rifle's units, %.1f cm from the muzzle; "
+					"its world scale %s, the rifle's %s."), *Who, Across, FromMuzzle,
+				*FlashCore->GetComponentScale().ToCompactString(), *Body.Rifle->GetComponentScale().ToCompactString()));
+			TestTrue(*FString::Printf(TEXT("%s's flash core is its 6 cm (%.1f)"), *Who, Across), Across > 2.0 && Across < 6.01);
+			TestTrue(*FString::Printf(TEXT("%s's flash is at the muzzle (%.1f cm)"), *Who, FromMuzzle), FromMuzzle < 5.0);
+		}
+		TestTrue(*(Who + TEXT("'s muzzle lights up")), Body.Rifle->GetMuzzleLightCandela() > 0.0f);
+		TestTrue(*(Who + TEXT("'s shroud heats with a second shot")), Body.Rifle->GetHeat() > HeatBefore + 0.1);
+
+		for (int32 Frame = 0; Frame < 4; ++Frame)
+		{
+			Body.Frame(*Scoped.World);
+		}
+
+		TestFalse(*(Who + TEXT("'s flash is over in a twentieth of a second")), Body.Rifle->IsMuzzleFlashing());
+
+		for (int32 Frame = 0; Frame < 2; ++Frame)
+		{
+			Body.Frame(*Scoped.World);
+		}
+
+		TestEqual(*(Who + TEXT("'s muzzle light is out in a tenth")), Body.Rifle->GetMuzzleLightCandela(), 0.0f);
+
 		// Joe's 20 s: still up a second before, on the back after, and the upper body down within the lower.
 		FBody::Skip(*Scoped.World, 18.0f);
 		Body.Frame(*Scoped.World);
@@ -406,7 +459,8 @@ bool FSpaceMMORifleHeldOnEveryBodyTest::RunTest(const FString& Parameters)
 
 		FBody::Skip(*Scoped.World, 1.5f);
 
-		for (int32 Frame = 0; Frame < 30; ++Frame)
+		// A second past the 20 s, after the second shot's 0.12: past the holster and the 0.4 s the upper body takes down.
+		for (int32 Frame = 0; Frame < 60; ++Frame)
 		{
 			Body.Frame(*Scoped.World);
 		}

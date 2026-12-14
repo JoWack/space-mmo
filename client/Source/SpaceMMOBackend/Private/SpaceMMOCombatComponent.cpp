@@ -754,8 +754,11 @@ void USpaceMMOCombatComponent::DrawOwnBolt(const FVector& AimPointKilometres)
 
 	if (ASpaceMMOBoltActor* Bolt = World->SpawnActor<ASpaceMMOBoltActor>(Spawn))
 	{
+		const ASpaceMMOCharacterPawn* const Shooter = Cast<ASpaceMMOCharacterPawn>(GetOwner());
+
 		Bolt->Launch(FSystemCoordinate(BoltStartKilometres(Traced.MuzzleKilometres)),
-			FSystemCoordinate(Traced.EndKilometres), Traced.bLanded);
+			FSystemCoordinate(Traced.EndKilometres), Traced.EndedOn, Traced.EndNormal,
+			Shooter != nullptr ? Shooter->GetSurfaceNormal() : FVector::UpVector);
 	}
 }
 
@@ -872,9 +875,12 @@ void USpaceMMOCombatComponent::ServerFire_Implementation(const FVector AimPointK
 	Fire(AimPointKilometres, Shot, FPlatformTime::Seconds());
 }
 
-double USpaceMMOCombatComponent::ClearDistanceMetres(
-	const FVector& FromKilometres, const FVector& Direction, const double WantedMetres) const
+double USpaceMMOCombatComponent::ClearDistanceMetres(const FVector& FromKilometres, const FVector& Direction,
+	const double WantedMetres, ESpaceMMOBoltEnd* const OutStoppedBy, FVector* const OutNormal) const
 {
+	ESpaceMMOBoltEnd StoppedBy = ESpaceMMOBoltEnd::Air;
+	FVector Normal = FVector::ZeroVector;
+
 	UWorld* World = GetWorld();
 
 	const USpaceMMORenderOriginSubsystem* Origin =
@@ -897,7 +903,12 @@ double USpaceMMOCombatComponent::ClearDistanceMetres(
 			FCollisionObjectQueryParams(ECC_TO_BITFIELD(ECC_WorldStatic) | ECC_TO_BITFIELD(ECC_WorldDynamic)),
 			Params))
 		{
-			Clear = FMath::Min(Clear, Hit.Distance / 100.0);
+			if (Hit.Distance / 100.0 < Clear)
+			{
+				Clear = Hit.Distance / 100.0;
+				StoppedBy = ESpaceMMOBoltEnd::Cover;
+				Normal = Hit.ImpactNormal;
+			}
 		}
 	}
 
@@ -927,11 +938,37 @@ double USpaceMMOCombatComponent::ClearDistanceMetres(
 
 			if (FPlanetTerrain::AltitudeAboveGroundKilometres(Config, Terrain, Point) < 0.0)
 			{
-				Clear = Along;
+				// The step found the ground somewhere in the last two metres; halved down to under a centimetre, so
+				// the end is on the surface rather than up to a metre inside it, where a scorch would never show.
+				double Above = Along - TerrainStepMetres;
+				double Below = Along;
+
+				for (int32 Halving = 0; Halving < 8; ++Halving)
+				{
+					const double Middle = (Above + Below) * 0.5;
+					const FSystemCoordinate Probe(FromKilometres + Direction * Middle / 1000.0);
+
+					(FPlanetTerrain::AltitudeAboveGroundKilometres(Config, Terrain, Probe) < 0.0 ? Below : Above) = Middle;
+				}
+
+				Clear = Below;
+				StoppedBy = ESpaceMMOBoltEnd::Ground;
+				Normal = FPlanetTerrain::SurfaceNormal(Config, Terrain,
+					(FromKilometres + Direction * Below / 1000.0 - Config.Centre.Kilometres).GetSafeNormal());
 
 				break;
 			}
 		}
+	}
+
+	if (OutStoppedBy != nullptr)
+	{
+		*OutStoppedBy = StoppedBy;
+	}
+
+	if (OutNormal != nullptr)
+	{
+		*OutNormal = Normal;
 	}
 
 	return Clear;
@@ -1043,7 +1080,11 @@ bool USpaceMMOCombatComponent::TraceShot(
 		Hit.Facing = EBackendHitFacing::Front;
 	}
 
-	const double Clear = ClearDistanceMetres(Muzzle, Direction, bMetSomebody ? Hit.DistanceMetres : Range);
+	ESpaceMMOBoltEnd StoppedBy = ESpaceMMOBoltEnd::Air;
+	FVector StoppedNormal = FVector::ZeroVector;
+
+	const double Clear =
+		ClearDistanceMetres(Muzzle, Direction, bMetSomebody ? Hit.DistanceMetres : Range, &StoppedBy, &StoppedNormal);
 	const bool bLanded = bMetSomebody && Hit.DistanceMetres <= Clear + 0.01;
 
 	Out.MuzzleKilometres = Muzzle;
@@ -1051,6 +1092,8 @@ bool USpaceMMOCombatComponent::TraceShot(
 	Out.bLanded = bLanded;
 	Out.bMetSomebody = bMetSomebody;
 	Out.ClearMetres = Clear;
+	Out.EndedOn = bLanded ? ESpaceMMOBoltEnd::Somebody : StoppedBy;
+	Out.EndNormal = bLanded ? -Direction : StoppedNormal;
 	Out.Hit = Hit;
 	Out.Target = bLanded && !bCreature ? Combatants[Hit.Index] : nullptr;
 	Out.Creature = bLanded && bCreature ? Creature : nullptr;
@@ -1101,7 +1144,7 @@ void USpaceMMOCombatComponent::Fire(const FVector& AimPointKilometres, const int
 			Traced.EndKilometres - Traced.MuzzleKilometres, Shooter->GetSurfaceNormal()));
 	}
 
-	MulticastBolt(Traced.MuzzleKilometres, Traced.EndKilometres, Traced.bLanded, Shot);
+	MulticastBolt(Traced.MuzzleKilometres, Traced.EndKilometres, Traced.EndedOn, Traced.EndNormal, Shot);
 
 	// Named only for a shot that went through them, so the line is a dodge that saved somebody (task 195), or an
 	// ally it may not hurt (218).
@@ -1455,8 +1498,8 @@ void USpaceMMOCombatComponent::Die(const FString& Killer, const int32 KillerChar
 	Cost();
 }
 
-void USpaceMMOCombatComponent::MulticastBolt_Implementation(
-	const FVector StartKilometres, const FVector EndKilometres, const bool bHitSomebody, const int32 Shot)
+void USpaceMMOCombatComponent::MulticastBolt_Implementation(const FVector StartKilometres, const FVector EndKilometres,
+	const ESpaceMMOBoltEnd EndedOn, const FVector_NetQuantizeNormal EndNormal, const int32 Shot)
 {
 	UWorld* World = GetWorld();
 
@@ -1487,7 +1530,11 @@ void USpaceMMOCombatComponent::MulticastBolt_Implementation(
 
 	if (ASpaceMMOBoltActor* Bolt = World->SpawnActor<ASpaceMMOBoltActor>(Spawn))
 	{
-		Bolt->Launch(FSystemCoordinate(BoltStartKilometres(StartKilometres)), FSystemCoordinate(EndKilometres), bHitSomebody);
+		// The planet's up a bolt's length away is the shooter's, to well under a degree.
+		const ASpaceMMOCharacterPawn* const Shooter = Cast<ASpaceMMOCharacterPawn>(GetOwner());
+
+		Bolt->Launch(FSystemCoordinate(BoltStartKilometres(StartKilometres)), FSystemCoordinate(EndKilometres), EndedOn,
+			EndNormal, Shooter != nullptr ? Shooter->GetSurfaceNormal() : FVector::UpVector);
 	}
 }
 
