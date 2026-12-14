@@ -96,15 +96,10 @@ void USpaceMMOHeldWeapon::ShowWeapon(const FString& ItemKey)
 
 void USpaceMMOHeldWeapon::Hang(const bool bHands)
 {
-	if (bHung && bHands == bInHands)
-	{
-		return;
-	}
-
 	const ASpaceMMOCharacterPawn* const Pawn = Cast<ASpaceMMOCharacterPawn>(GetOwner());
 	USkeletalMeshComponent* const Body = Pawn != nullptr ? Pawn->GetBodyMesh() : nullptr;
 
-	if (Body == nullptr)
+	if (Body == nullptr || (bHung && bHands == bInHands && Pawn->GetBodyRace() == HungRace))
 	{
 		return;
 	}
@@ -114,10 +109,20 @@ void USpaceMMOHeldWeapon::Hang(const bool bHands)
 	AttachToComponent(Body, FAttachmentTransformRules::SnapToTargetNotIncludingScale, Bone);
 	// Scaled with the body, as the offsets and the left hand's IK target are: they are in the skeleton's units, so
 	// a rifle kept at one size in a 1.3-times body would leave the left hand short of its fore-grip.
-	SetRelativeTransform(bHands ? SpaceMMO::Rifle::InHand() : SpaceMMO::Rifle::OnBack());
+	FTransform Place = bHands ? SpaceMMO::Rifle::InHand() : SpaceMMO::Rifle::OnBack();
+
+	// Off this body's back by its own measure (task 225): every body is drawn at scale 1 at its own height.
+	if (const FSpaceMMOCharacterBody* const Race = ASpaceMMOCharacterPawn::FindBody(Pawn->GetRaceBodies(), Pawn->GetBodyRace());
+		Race != nullptr && !bHands)
+	{
+		Place.AddToTranslation(Race->RifleOnBackOffset);
+	}
+
+	SetRelativeTransform(Place);
 
 	bInHands = bHands;
 	bHung = true;
+	HungRace = Pawn->GetBodyRace();
 
 	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Held weapon: %s's %s %s."), *GetNameSafe(GetOwner()), *ShownKey,
 		bHands ? TEXT("comes to the hands") : TEXT("goes on the back"));
@@ -347,6 +352,13 @@ void USpaceMMOHeldWeapon::TickComponent(
 	if (USpaceMMOBodyAnimInstance* const Anim = Body != nullptr ? Cast<USpaceMMOBodyAnimInstance>(Body->GetAnimInstance()) : nullptr)
 	{
 		Anim->RifleAlpha = Raise;
+
+		// This body's own grip on the fore-grip (task 225).
+		if (const FSpaceMMOCharacterBody* const Race = ASpaceMMOCharacterPawn::FindBody(Pawn->GetRaceBodies(), Pawn->GetBodyRace()))
+		{
+			Anim->LeftHandAt = Race->RifleLeftHandAt;
+			Anim->LeftHandTurn = Race->RifleLeftHandTurn;
+		}
 
 		// The owner's rifle follows their view as they look; anyone else's holds the pitch of their last shot.
 		Anim->AimPitchInput = static_cast<float>(SpaceMMO::Rifle::AimOffsetInput(

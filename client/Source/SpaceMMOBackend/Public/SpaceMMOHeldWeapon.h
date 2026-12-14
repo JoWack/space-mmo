@@ -75,6 +75,9 @@ private:
 
 	bool bHung = false;
 
+	/** The race it was hung for: a body changed under it is hung again, by that body's measure. */
+	int32 HungRace = INDEX_NONE;
+
 	float Raise = 0.0f;
 
 	/** Real seconds of this machine's last Fired, for the flare and for being up before the server says so. */

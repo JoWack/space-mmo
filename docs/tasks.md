@@ -12472,6 +12472,45 @@ first or alongside 2, which will move both placements anyway.
   every back and both hands closed on it; and the test measuring the rifle against the back's surface and the palm
   against the fore-grip, failing on today's placement first.
 
+**Done 14 December.** Both measured against the skin, as drawn, by `SpaceMMO.Rifle.FitsEveryBody`: the body skinned
+by hand from its imported model and the pose the blueprint left, the rifle read from its render data. Both fixes are
+per-race values in `RaceBodies` (`DefaultGame.ini`), solved by that measurement rather than tuned by eye.
+
+- **The backs.** Before: the orc's rifle had 14,673 of its 21,207 points inside the body, 16 cm deep; the elf's 2 cm;
+  human and Martian 0.1 cm. `RifleOnBackOffset` (in `spine_05`'s space) is the least move straight out of the back
+  that leaves the rifle 0.5 cm clear: 1 cm for human and Martian, 3.5 for the elf, 18.5 for the orc. Now nothing is
+  inside on any body and the nearest point is 0.7-1.0 cm off the skin; the test asserts none inside and the nearest
+  within 2 cm, so a rifle floating off the back fails too.
+- **The left hand.** The visible gap was not reach. With the IK keeping the clip's turn of the left hand relative to
+  the right, the clip left each body's hand at its **own angle** to the rifle (relative pitch -52 degrees on the
+  human, -35 on the Martian and elf, the orc's yaw 40 degrees round), though each body's hand bones sit the same way
+  in its skin (fingers along +X, index toward -Z). So the graph changed: the IK now takes the right hand's turn
+  (`bTakeRotationFromEffectorSpace`), its target is a pin read from the instance (`LeftHandAt`), and a `ModifyBone`
+  after it turns `hand_l` in its own space by `LeftHandTurn` -- the hand locked to the rifle, as shooters do it.
+  `SpaceMMOBuildRifle` fits this into a graph built before, and its chain check expects the new node. Each body's
+  `RifleLeftHandAt` and `RifleLeftHandTurn` are solved: the hand moved rigidly to put the palm and every finger
+  0.3 cm from the rifle, nothing sunk in more than 1 cm, the palm's middle on the fore-grip (32.3-53.2 cm along the
+  rifle, `rifle_export.py`), and within the arm's rest length at 7% stretch. Human before: palm 2.6 cm off and every
+  finger 3 cm or more; now every left-hand part of every body is between -0.4 and +0.3 cm, the palm's middle 33-36 cm
+  along. The human's wrist needs 5.8% stretch (56.6 cm on a 53.5 cm arm, the IK allows 8).
+- **A measurement that answered anyway, caught.** The first solve's distance came from the nearest triangle's side,
+  searched to 6 cm: a point deeper inside than that read as 6 cm *outside*, so the solve buried the human's fingers in
+  the receiver and called it a fit. The grip check now uses a grid whose inside comes from a flood fill from the
+  outside (`FRifleField`); the right hand's numbers, for reference only, still use the nearest triangle and read
+  1.6-3.7 cm "into" a grip that looks right in the pictures.
+- **Verified failing first.** The human's old target and clip turn put back: palm 2.6 cm and four fingers over 3 cm,
+  red. The orc's first solved wrist, before the fore-grip bound: its palm's middle 31.1 cm along, over the receiver,
+  red. The orc's offset zeroed: 14,673 points inside, red.
+- **The solves are kept** in the test, run with `SPACEMMO_SOLVE_RIFLE_FIT=1`: they print each body's values to paste
+  into `RaceBodies`. A new body runs it once.
+- **Pictures:** playtest `scenarios/rifle_fit.py` (two players, run with each race as A for the clean side view);
+  `docs/wip/224-laser-rifle/fit-225-sheet.png` and `fit-225-hands.png`, not in git.
+- **Still to look at**: the orc's left thumb comes up over the top of the barrel (a thumb-over grip) rather than
+  round it; no finger curl was needed for the measure, the clip's own fingers reach the rifle once the hand is turned
+  right. Side views at 2 m are low resolution; Joe's own eye at a closer camera is the check. The removed check in
+  `HeldOnEveryBody` (wrist bone within 15 cm of the `LeftHand` socket) depended on hand size -- the orc's wrist is
+  20 cm from it with the palm on the grip -- and is now FitsEveryBody's, against the skin.
+
 ## 226 — A crafted item goes to hand, not into its slot
 
 **Done 14 December.** Joe: "I just crafted the Laser Rifle and it auto equipped ... can we change that so it goes into

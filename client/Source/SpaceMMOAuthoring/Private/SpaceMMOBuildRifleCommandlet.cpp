@@ -3,6 +3,7 @@
 #include "AnimGraphNode_ComponentToLocalSpace.h"
 #include "AnimGraphNode_LayeredBoneBlend.h"
 #include "AnimGraphNode_LocalToComponentSpace.h"
+#include "AnimGraphNode_ModifyBone.h"
 #include "AnimGraphNode_Root.h"
 #include "AnimGraphNode_RotationOffsetBlendSpace.h"
 #include "AnimGraphNode_SequencePlayer.h"
@@ -319,13 +320,17 @@ namespace
 			Wanted.bAllowStretching = true;
 			Wanted.StartStretchRatio = 1.0;
 			Wanted.MaxStretchScale = 1.08;
-			Wanted.bMaintainEffectorRelRot = true;
+			// Task 225: the hand takes the right hand's turn, and the ModifyBone after this one turns it from there by
+			// the body's LeftHandTurn. Keeping the clip's own turn left each body's hand at its own angle to the rifle.
+			Wanted.bTakeRotationFromEffectorSpace = true;
+			Wanted.bMaintainEffectorRelRot = false;
 
 			const bool bChanged = Wanted.IKBone.BoneName != IK.Node.IKBone.BoneName
 				|| !Wanted.EffectorLocation.Equals(IK.Node.EffectorLocation, 0.001)
 				|| Wanted.EffectorTarget.BoneReference.BoneName != IK.Node.EffectorTarget.BoneReference.BoneName
 				|| Wanted.bAllowStretching != IK.Node.bAllowStretching || Wanted.MaxStretchScale != IK.Node.MaxStretchScale
-				|| Wanted.StartStretchRatio != IK.Node.StartStretchRatio || !IK.Node.bMaintainEffectorRelRot
+				|| Wanted.StartStretchRatio != IK.Node.StartStretchRatio || IK.Node.bMaintainEffectorRelRot
+				|| !IK.Node.bTakeRotationFromEffectorSpace
 				|| IK.Node.EffectorLocationSpace != BCS_BoneSpace || IK.Node.JointTargetLocationSpace != BCS_BoneSpace;
 
 			if (bChanged)
@@ -349,6 +354,95 @@ namespace
 			Creator.Finalize();
 
 			return Node;
+		}
+
+		/**
+		 * Task 225: the left hand where this body's LeftHandAt says, turned by its LeftHandTurn, both in the right hand's
+		 * space. The IK's effector becomes a pin read from the instance, and a ModifyBone after the IK turns hand_l in
+		 * its own space by LeftHandTurn, from the right hand's turn the IK gave it. On a chain built before, it is fitted
+		 * in place; run twice, it changes nothing.
+		 */
+		void FitLeftHand(UAnimBlueprint* Human, UEdGraph* Graph)
+		{
+			UAnimGraphNode_TwoBoneIK* IK = nullptr;
+
+			for (UEdGraphNode* const Node : Graph->Nodes)
+			{
+				IK = IK != nullptr ? IK : Cast<UAnimGraphNode_TwoBoneIK>(Node);
+			}
+
+			if (IK == nullptr)
+			{
+				Fail(TEXT("no left-hand IK to fit."));
+
+				return;
+			}
+
+			Human->Modify();
+			Graph->Modify();
+			IK->Modify();
+
+			for (int32 Index = 0; Index < IK->ShowPinForProperties.Num(); ++Index)
+			{
+				if (IK->ShowPinForProperties[Index].PropertyName == TEXT("EffectorLocation"))
+				{
+					IK->SetPinVisibility(true, Index);
+				}
+			}
+
+			UEdGraphPin* const Effector = IK->FindPin(TEXT("EffectorLocation"), EGPD_Input);
+
+			if (Effector != nullptr && Effector->LinkedTo.Num() == 0)
+			{
+				Link(Graph, Out(Get(Graph, TEXT("LeftHandAt"), IK->NodePosX - 250, IK->NodePosY + 300)), Effector,
+					TEXT("LeftHandAt to the IK's effector"));
+			}
+			else if (Effector == nullptr)
+			{
+				Fail(TEXT("the IK shows no EffectorLocation pin."));
+			}
+
+			UEdGraphPin* const IKOut = Out(IK);
+			UEdGraphNode* const After = IKOut != nullptr && IKOut->LinkedTo.Num() == 1 ? IKOut->LinkedTo[0]->GetOwningNode() : nullptr;
+
+			if (Cast<UAnimGraphNode_ModifyBone>(After) != nullptr)
+			{
+				UE_LOG(LogSpaceMMOAuthoring, Display, TEXT("Rifle: the left hand's turn is in already."));
+
+				return;
+			}
+
+			if (Cast<UAnimGraphNode_ComponentToLocalSpace>(After) == nullptr)
+			{
+				Fail(TEXT("the left-hand IK does not lead to local space, where the turn goes between."));
+
+				return;
+			}
+
+			FGraphNodeCreator<UAnimGraphNode_ModifyBone> MakeTurn(*Graph);
+			UAnimGraphNode_ModifyBone* const Turn = MakeTurn.CreateNode();
+			Turn->Node.BoneToModify.BoneName = TEXT("hand_l");
+			Turn->Node.TranslationMode = BMM_Ignore;
+			Turn->Node.ScaleMode = BMM_Ignore;
+			Turn->Node.RotationMode = BMM_Additive;
+			Turn->Node.RotationSpace = BCS_BoneSpace;
+			Turn->NodePosX = IK->NodePosX + 150;
+			Turn->NodePosY = IK->NodePosY + 200;
+			MakeTurn.Finalize();
+
+			UEdGraphPin* const ToLocalIn = IKOut->LinkedTo[0];
+			IKOut->BreakAllPinLinks();
+
+			Link(Graph, IKOut, In(Turn, TEXT("ComponentPose")), TEXT("IK to the left hand's turn"));
+			Link(Graph, Out(Turn), ToLocalIn, TEXT("the left hand's turn to local space"));
+			Link(Graph, Out(Get(Graph, TEXT("LeftHandTurn"), Turn->NodePosX - 250, Turn->NodePosY + 250)), In(Turn, TEXT("Rotation")),
+				TEXT("LeftHandTurn to the turn"));
+			Link(Graph, Out(Get(Graph, TEXT("RifleAlpha"), Turn->NodePosX - 250, Turn->NodePosY + 350)), In(Turn, TEXT("Alpha")),
+				TEXT("RifleAlpha to the turn"));
+
+			FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Human);
+
+			UE_LOG(LogSpaceMMOAuthoring, Display, TEXT("Rifle: the left hand now goes to LeftHandAt, turned by LeftHandTurn."));
 		}
 
 		/** Step 4: the rifle chain, between the locomotion and the dodge slot. */
@@ -389,6 +483,7 @@ namespace
 				}
 
 				UE_LOG(LogSpaceMMOAuthoring, Display, TEXT("Rifle: ABP_Human already has its rifle chain."));
+				FitLeftHand(Human, Graph);
 
 				return;
 			}
@@ -508,13 +603,14 @@ namespace
 			IK->NodePosY = Y;
 			MakeIK.Finalize();
 
-			// A shown pin's default overrides the node's own value, so these two are not pins at all: the list of
-			// optional pins exists only once the node has made its pins.
+			// A shown pin's default overrides the node's own value, so the joint target is not a pin at all: the list of
+			// optional pins exists only once the node has made its pins. The effector is one, read from LeftHandAt
+			// (FitLeftHand, task 225).
 			for (int32 Index = 0; Index < IK->ShowPinForProperties.Num(); ++Index)
 			{
 				const FName Property = IK->ShowPinForProperties[Index].PropertyName;
 
-				if (Property == TEXT("EffectorLocation") || Property == TEXT("JointTargetLocation"))
+				if (Property == TEXT("JointTargetLocation"))
 				{
 					IK->SetPinVisibility(false, Index);
 				}
@@ -542,6 +638,7 @@ namespace
 			Link(Graph, Out(IK), In(ToLocal, TEXT("ComponentPose")), TEXT("IK to local space"));
 			Link(Graph, Out(ToLocal), DodgeIn, TEXT("local space to the dodge slot"));
 
+			FitLeftHand(Human, Graph);
 			FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Human);
 
 			UE_LOG(LogSpaceMMOAuthoring, Display, TEXT("Rifle: ABP_Human's rifle chain is in; the aim offset's pitch is its %s."),
@@ -582,7 +679,7 @@ namespace
 
 			UE_LOG(LogSpaceMMOAuthoring, Display, TEXT("Rifle: from the output back: %s"), *Read);
 
-			if (!Read.StartsWith(TEXT("Root <- Slot <- ComponentToLocalSpace <- TwoBoneIK <- LocalToComponentSpace <- LayeredBoneBlend <- ")))
+			if (!Read.StartsWith(TEXT("Root <- Slot <- ComponentToLocalSpace <- ModifyBone <- TwoBoneIK <- LocalToComponentSpace <- LayeredBoneBlend <- ")))
 			{
 				Fail(TEXT("the rifle chain is not between the output and the locomotion."));
 			}

@@ -4,6 +4,7 @@
 #include "GameFramework/Pawn.h"
 #include "SpaceMMOCoordinates.h"
 #include "SpaceMMOFlightModel.h"
+#include "SpaceMMORifle.h"
 #include "SpaceMMOViewControls.h"
 #include "SpaceMMOWalkModel.h"
 #include "SpaceMMOCharacterPawn.generated.h"
@@ -131,6 +132,28 @@ struct FSpaceMMOCharacterBody
 	 */
 	UPROPERTY(EditAnywhere, Config)
 	FSoftClassPath AnimClass;
+
+	/**
+	 * Where the rifle on the back is moved from SpaceMMO::Rifle::OnBack(), in spine_05's space, centimetres (task 225).
+	 * One placement was worked out on the mannequin, and every body is drawn at scale 1 at its own height, so it sat 14.7
+	 * cm inside the orc's back and 2.1 inside the elf's. Each is the least move straight out of the back that leaves the
+	 * rifle 0.5 cm clear of the skin, found by SpaceMMO.Rifle.FitsEveryBody's measurement, which checks it stays so.
+	 */
+	UPROPERTY(EditAnywhere, Config)
+	FVector RifleOnBackOffset = FVector::ZeroVector;
+
+	/**
+	 * Where the left hand's bone goes with the rifle up, and how it is turned, both in hand_r's space (task 225). The
+	 * clip leaves each body's left hand at its own angle to the right -- the human's 17 degrees steeper than the
+	 * Martian's, the orc's 40 degrees round -- so one target put the human's palm 3 cm under the fore-grip and the
+	 * orc's fingers 6 cm off it. Each is the wrist and turn that put that body's palm and every finger on the rifle
+	 * without sinking in, solved against its skin and checked by SpaceMMO.Rifle.FitsEveryBody.
+	 */
+	UPROPERTY(EditAnywhere, Config)
+	FVector RifleLeftHandAt = SpaceMMO::Rifle::LeftHandInHand();
+
+	UPROPERTY(EditAnywhere, Config)
+	FRotator RifleLeftHandTurn = SpaceMMO::Rifle::LeftHandTurn();
 };
 
 /**

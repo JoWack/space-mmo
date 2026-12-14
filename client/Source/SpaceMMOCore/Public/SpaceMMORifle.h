@@ -103,6 +103,16 @@ namespace SpaceMMO::Rifle
 		return FVector(-36.07, 8.42, -2.40);
 	}
 
+	/**
+	 * How the left hand is turned in the right hand's space, for a body that has not had its own measured (task 225):
+	 * the Martian's and the elf's, which sat on the fore-grip as the clip left them. Each race's is solved in
+	 * SpaceMMO.Rifle.FitsEveryBody and set in RaceBodies, with where its wrist goes.
+	 */
+	inline FRotator LeftHandTurn()
+	{
+		return FRotator(-35.0, -165.0, 145.0);
+	}
+
 	/** Which model a weapon's item key is drawn as; empty for one that has none yet. */
 	inline FString MeshFor(const FString& ItemKey)
 	{

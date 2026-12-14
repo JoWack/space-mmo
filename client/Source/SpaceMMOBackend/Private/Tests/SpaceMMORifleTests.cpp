@@ -6,9 +6,13 @@
 #include "Engine/StaticMeshSocket.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "Algo/Unique.h"
 #include "Misc/AutomationTest.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "Rendering/SkeletalMeshLODModel.h"
+#include "Rendering/SkeletalMeshModel.h"
+#include "StaticMeshResources.h"
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "SpaceMMOBodyAnimInstance.h"
@@ -151,6 +155,14 @@ namespace SpaceMMORifleTests
 			World.RealTimeSeconds += Seconds;
 		}
 
+		/** Where this body's left hand is sent, in the right hand's space: its own (task 225). */
+		FVector LeftTarget() const
+		{
+			const FSpaceMMOCharacterBody* const Race = ASpaceMMOCharacterPawn::FindBody(Pawn->GetRaceBodies(), Pawn->GetBodyRace());
+
+			return Race != nullptr ? Race->RifleLeftHandAt : SpaceMMO::Rifle::LeftHandInHand();
+		}
+
 		FLook Look() const
 		{
 			FLook Out;
@@ -182,7 +194,7 @@ namespace SpaceMMORifleTests
 			const FVector Shoulder = Mesh->GetBoneTransform(Mesh->GetBoneIndex(TEXT("upperarm_l")), FTransform::Identity).GetLocation();
 			const FVector Elbow = Mesh->GetBoneTransform(Mesh->GetBoneIndex(TEXT("lowerarm_l")), FTransform::Identity).GetLocation();
 			Out.ArmLength = FVector::Dist(Shoulder, Elbow) + FVector::Dist(Elbow, Left.GetLocation());
-			Out.ShoulderToTarget = FVector::Dist(Shoulder, Right.TransformPosition(SpaceMMO::Rifle::LeftHandInHand()));
+			Out.ShoulderToTarget = FVector::Dist(Shoulder, Right.TransformPosition(LeftTarget()));
 			Out.LeftToSocket = FVector::Dist(Mesh->GetSocketLocation(TEXT("hand_l")),
 				Rifle->GetSocketLocation(SpaceMMO::Rifle::LeftHandSocket)) / Mesh->GetComponentScale().X;
 
@@ -388,7 +400,7 @@ bool FSpaceMMORifleHeldOnEveryBodyTest::RunTest(const FString& Parameters)
 		AddInfo(FString::Printf(TEXT("%s, drawn: barrel %.3f along the facing, %.1f degrees up; muzzle %.1f cm ahead of the chest. "
 				"Left hand in the right's space %s, asked for %s; %.1f cm from the fore-grip socket."),
 			*Who, Along, Aimed.PitchDegrees(), FVector::DotProduct(Aimed.Muzzle - Aimed.Chest, Aimed.Forward),
-			*Aimed.LeftInRight.ToCompactString(), *SpaceMMO::Rifle::LeftHandInHand().ToCompactString(), Aimed.LeftToSocket));
+			*Aimed.LeftInRight.ToCompactString(), *Body.LeftTarget().ToCompactString(), Aimed.LeftToSocket));
 		AddInfo(FString::Printf(TEXT("%s, drawn, in the body's space: right hand %s (Epic's aiming idle: R=16.17 P=-11.89 Y=-81.78), "
 				"barrel %s; the body is turned %s from the pawn. Left arm %.1f cm long as drawn, its shoulder %.1f cm from the target."),
 			*Who, *Aimed.HandInBody.ToCompactString(), *Aimed.BarrelInBody.ToCompactString(), *Aimed.BodyFromPawn.ToCompactString(),
@@ -402,11 +414,11 @@ bool FSpaceMMORifleHeldOnEveryBodyTest::RunTest(const FString& Parameters)
 		// hand stops 1.6 cm short, at the very start of the fore-grip. Measured on 14 December; more stretch distorts
 		// the arm, and further back is the receiver. A hand that misses by more is off the rifle.
 		TestTrue(*FString::Printf(TEXT("%s's left hand reaches the IK's target (%.1f cm off)"), *Who,
-				FVector::Dist(Aimed.LeftInRight, SpaceMMO::Rifle::LeftHandInHand())),
-			FVector::Dist(Aimed.LeftInRight, SpaceMMO::Rifle::LeftHandInHand()) < 2.0);
+				FVector::Dist(Aimed.LeftInRight, Body.LeftTarget())),
+			FVector::Dist(Aimed.LeftInRight, Body.LeftTarget()) < 2.0);
 
-		// The wrist bone, not the palm: 11.6 cm from the fore-grip's socket is the hand on it.
-		TestTrue(*(Who + TEXT("'s left hand is at the fore-grip")), Aimed.LeftToSocket < 15.0);
+		// Whether the left hand is on the fore-grip is FitsEveryBody's, against the skin (task 225): the wrist's distance
+		// from the socket, checked here before, depends on the size of the hand, and the orc's is 16.5 cm across.
 
 		// A shot from the rifle already up (piece 3): its flash and light at once, the flash gone in 0.06 s and the light
 		// in 0.1, and the shroud's heat building on the first shot's.
@@ -476,5 +488,860 @@ bool FSpaceMMORifleHeldOnEveryBodyTest::RunTest(const FString& Parameters)
 
 	return true;
 }
+
+#if WITH_EDITORONLY_DATA
+
+/*
+ * Task 225: how the rifle sits on each body, measured against the skin rather than the bones. Joe saw the rifle inside
+ * the orc's back and the human's left hand off the rifle, while HeldOnEveryBody, measuring bones, passed both.
+ *
+ * The body is skinned here by hand, from its imported model and the pose the blueprint left, and the rifle read from
+ * its render data: what is drawn, not what configures it.
+ */
+namespace SpaceMMORifleFit
+{
+	/** Triangles in the world, each with which way is out. */
+	struct FSurface
+	{
+		TArray<FVector> Points;
+		TArray<int32> Corners;
+
+		/** The bone that moves each point most; for a rifle, none. */
+		TArray<FName> Bones;
+
+		/** +1 if the winding's normal points out of the solid, -1 if in: decided once, from the whole mesh. */
+		double Outward = 1.0;
+
+		int32 NumTriangles() const { return Corners.Num() / 3; }
+
+		FVector Normal(const int32 Triangle) const
+		{
+			const FVector& A = Points[Corners[Triangle * 3]];
+			return Outward * FVector::CrossProduct(Points[Corners[Triangle * 3 + 1]] - A, Points[Corners[Triangle * 3 + 2]] - A);
+		}
+
+		void DecideOutward()
+		{
+			FVector Middle = FVector::ZeroVector;
+
+			for (const FVector& Point : Points)
+			{
+				Middle += Point;
+			}
+
+			Middle /= FMath::Max(1, Points.Num());
+			Outward = 1.0;
+
+			double Sum = 0.0;
+
+			for (int32 Triangle = 0; Triangle < NumTriangles(); ++Triangle)
+			{
+				const FVector Centre = (Points[Corners[Triangle * 3]] + Points[Corners[Triangle * 3 + 1]] + Points[Corners[Triangle * 3 + 2]]) / 3.0;
+				Sum += FVector::DotProduct(Normal(Triangle), Centre - Middle);
+			}
+
+			Outward = Sum >= 0.0 ? 1.0 : -1.0;
+		}
+
+		/**
+		 * How far a point is from the surface: negative inside. The nearest triangle's side decides it, and where several
+		 * are nearest (an edge, a corner) the one facing the point most squarely.
+		 */
+		double SignedDistance(const FVector& Point, const TArray<int32>& Triangles) const
+		{
+			double Best = TNumericLimits<double>::Max();
+			double BestFacing = -1.0;
+			double Sign = 1.0;
+
+			for (const int32 Triangle : Triangles)
+			{
+				const FVector Closest = FMath::ClosestPointOnTriangleToPoint(Point,
+					Points[Corners[Triangle * 3]], Points[Corners[Triangle * 3 + 1]], Points[Corners[Triangle * 3 + 2]]);
+				const double Distance = FVector::Dist(Point, Closest);
+
+				if (Distance > Best + 0.01)
+				{
+					continue;
+				}
+
+				const FVector Away = Point - Closest;
+				const FVector N = Normal(Triangle).GetSafeNormal();
+				const double Facing = Away.IsNearlyZero() ? 1.0 : FMath::Abs(FVector::DotProduct(Away.GetSafeNormal(), N));
+
+				if (Distance < Best - 0.01 || Facing > BestFacing)
+				{
+					Best = FMath::Min(Best, Distance);
+					BestFacing = Facing;
+					Sign = Away.IsNearlyZero() || FVector::DotProduct(Away, N) >= 0.0 ? 1.0 : -1.0;
+				}
+			}
+
+			return Sign * Best;
+		}
+
+		/** Triangles by the 4 cm cells their bounds touch, so a point asks only those near it. */
+		static constexpr double CellCentimetres = 4.0;
+		TMap<FIntVector, TArray<int32>> Cells;
+
+		static FIntVector CellOf(const FVector& Point)
+		{
+			return FIntVector(FMath::FloorToInt(Point.X / CellCentimetres), FMath::FloorToInt(Point.Y / CellCentimetres),
+				FMath::FloorToInt(Point.Z / CellCentimetres));
+		}
+
+		void BuildCells()
+		{
+			Cells.Reset();
+
+			for (int32 Triangle = 0; Triangle < NumTriangles(); ++Triangle)
+			{
+				FBox Bounds(ForceInit);
+
+				for (int32 Corner = 0; Corner < 3; ++Corner)
+				{
+					Bounds += Points[Corners[Triangle * 3 + Corner]];
+				}
+
+				const FIntVector Low = CellOf(Bounds.Min);
+				const FIntVector High = CellOf(Bounds.Max);
+
+				for (int32 X = Low.X; X <= High.X; ++X)
+				{
+					for (int32 Y = Low.Y; Y <= High.Y; ++Y)
+					{
+						for (int32 Z = Low.Z; Z <= High.Z; ++Z)
+						{
+							Cells.FindOrAdd(FIntVector(X, Y, Z)).Add(Triangle);
+						}
+					}
+				}
+			}
+		}
+
+		/**
+		 * SignedDistance against the triangles within Reach of the point; Reach, as outside, if there are none. A point
+		 * deeper inside than Reach reads as outside: the measures here look for skin crossing the rifle, which always
+		 * leaves points just inside it.
+		 */
+		double SignedDistanceNear(const FVector& Point, const double Reach) const
+		{
+			const FIntVector Low = CellOf(Point - FVector(Reach));
+			const FIntVector High = CellOf(Point + FVector(Reach));
+			TArray<int32> Near;
+
+			for (int32 X = Low.X; X <= High.X; ++X)
+			{
+				for (int32 Y = Low.Y; Y <= High.Y; ++Y)
+				{
+					for (int32 Z = Low.Z; Z <= High.Z; ++Z)
+					{
+						if (const TArray<int32>* const Found = Cells.Find(FIntVector(X, Y, Z)))
+						{
+							Near.Append(*Found);
+						}
+					}
+				}
+			}
+
+			if (Near.IsEmpty())
+			{
+				return Reach;
+			}
+
+			Near.Sort();
+			Near.SetNum(Algo::Unique(Near));
+
+			return FMath::Min(SignedDistance(Point, Near), Reach);
+		}
+
+		TArray<int32> All() const
+		{
+			TArray<int32> Out;
+
+			for (int32 Triangle = 0; Triangle < NumTriangles(); ++Triangle)
+			{
+				Out.Add(Triangle);
+			}
+
+			return Out;
+		}
+
+		/** The triangles with a corner inside a box. */
+		TArray<int32> Within(const FBox& Box) const
+		{
+			TArray<int32> Out;
+
+			for (int32 Triangle = 0; Triangle < NumTriangles(); ++Triangle)
+			{
+				if (Box.IsInside(Points[Corners[Triangle * 3]]) || Box.IsInside(Points[Corners[Triangle * 3 + 1]])
+					|| Box.IsInside(Points[Corners[Triangle * 3 + 2]]))
+				{
+					Out.Add(Triangle);
+				}
+			}
+
+			return Out;
+		}
+	};
+
+	/**
+	 * The rifle's signed distance on a grid, its sign from a flood fill: every cell the outside can reach without crossing
+	 * the surface is outside, the rest inside. The nearest triangle's side alone said "6 cm outside" for a point deeper
+	 * in than the search reached, and a solve against that buried the fingers in the receiver.
+	 */
+	struct FRifleField
+	{
+		FVector Centre = FVector::ZeroVector;
+		double Spacing = 0.5;
+		int32 Half = 0;
+		int32 Side = 1;
+		TArray<float> Values;
+
+		int32 Cell(const int32 X, const int32 Y, const int32 Z) const { return (X * Side + Y) * Side + Z; }
+
+		void Build(const FSurface& Rifle, const FVector& InCentre, const double InSpacing, const int32 InHalf)
+		{
+			Centre = InCentre;
+			Spacing = InSpacing;
+			Half = InHalf;
+			Side = Half * 2 + 1;
+
+			const double Reach = 3.0;
+			TArray<float> Unsigned;
+			Unsigned.SetNumUninitialized(Side * Side * Side);
+			Values.SetNumUninitialized(Side * Side * Side);
+
+			for (int32 X = 0; X < Side; ++X)
+			{
+				for (int32 Y = 0; Y < Side; ++Y)
+				{
+					for (int32 Z = 0; Z < Side; ++Z)
+					{
+						const FVector At = Centre + FVector(X - Half, Y - Half, Z - Half) * Spacing;
+						const double Near = Rifle.SignedDistanceNear(At, Reach);
+						Unsigned[Cell(X, Y, Z)] = static_cast<float>(FMath::Abs(Near));
+						Values[Cell(X, Y, Z)] = static_cast<float>(Near);
+					}
+				}
+			}
+
+			// A cell within half a step of the surface is a wall: a straight step between two cell centres that crosses
+			// the surface passes within half a step of one of them.
+			const float Wall = static_cast<float>(Spacing * 0.5);
+			TArray<uint8> Outside;
+			Outside.SetNumZeroed(Side * Side * Side);
+			TArray<FIntVector> Open;
+
+			for (int32 X = 0; X < Side; ++X)
+			{
+				for (int32 Y = 0; Y < Side; ++Y)
+				{
+					for (int32 Z = 0; Z < Side; ++Z)
+					{
+						const bool bEdge = X == 0 || Y == 0 || Z == 0 || X == Side - 1 || Y == Side - 1 || Z == Side - 1;
+
+						if (bEdge && Unsigned[Cell(X, Y, Z)] > Wall)
+						{
+							Outside[Cell(X, Y, Z)] = 1;
+							Open.Add(FIntVector(X, Y, Z));
+						}
+					}
+				}
+			}
+
+			const FIntVector Steps[] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+
+			while (!Open.IsEmpty())
+			{
+				const FIntVector From = Open.Pop(EAllowShrinking::No);
+
+				for (const FIntVector& Step : Steps)
+				{
+					const FIntVector To = From + Step;
+
+					if (To.X < 0 || To.Y < 0 || To.Z < 0 || To.X >= Side || To.Y >= Side || To.Z >= Side)
+					{
+						continue;
+					}
+
+					const int32 Index = Cell(To.X, To.Y, To.Z);
+
+					if (Outside[Index] == 0 && Unsigned[Index] > Wall)
+					{
+						Outside[Index] = 1;
+						Open.Add(To);
+					}
+				}
+			}
+
+			// Walls keep the nearest triangle's side, which is right that close to it; everything else takes the fill's.
+			for (int32 Index = 0; Index < Values.Num(); ++Index)
+			{
+				if (Unsigned[Index] > Wall)
+				{
+					Values[Index] = Outside[Index] != 0 ? Unsigned[Index] : -Unsigned[Index];
+				}
+			}
+		}
+
+		/** Trilinear; a point off the grid reads as the nearest edge's value. */
+		double Sample(const FVector& World) const
+		{
+			const FVector G = (World - Centre) / Spacing + FVector(Half);
+			const int32 X = FMath::Clamp(FMath::FloorToInt(G.X), 0, Side - 2);
+			const int32 Y = FMath::Clamp(FMath::FloorToInt(G.Y), 0, Side - 2);
+			const int32 Z = FMath::Clamp(FMath::FloorToInt(G.Z), 0, Side - 2);
+			const double FX = FMath::Clamp(G.X - X, 0.0, 1.0);
+			const double FY = FMath::Clamp(G.Y - Y, 0.0, 1.0);
+			const double FZ = FMath::Clamp(G.Z - Z, 0.0, 1.0);
+			auto At = [&](const int32 I, const int32 J, const int32 K) { return static_cast<double>(Values[Cell(X + I, Y + J, Z + K)]); };
+
+			return FMath::Lerp(FMath::Lerp(FMath::Lerp(At(0, 0, 0), At(1, 0, 0), FX), FMath::Lerp(At(0, 1, 0), At(1, 1, 0), FX), FY),
+				FMath::Lerp(FMath::Lerp(At(0, 0, 1), At(1, 0, 1), FX), FMath::Lerp(At(0, 1, 1), At(1, 1, 1), FX), FY), FZ);
+		}
+	};
+
+	/** The body's skin as posed now: linear blend skinning of its imported model with the component's bone transforms. */
+	FSurface Skin(const USkeletalMeshComponent& Mesh)
+	{
+		FSurface Out;
+		const USkeletalMesh* const Asset = Mesh.GetSkeletalMeshAsset();
+		const FSkeletalMeshModel* const Model = Asset != nullptr ? Asset->GetImportedModel() : nullptr;
+
+		if (Model == nullptr || Model->LODModels.Num() == 0)
+		{
+			return Out;
+		}
+
+		const FSkeletalMeshLODModel& Lod = Model->LODModels[0];
+		const TArray<FMatrix44f>& RefInverse = Asset->GetRefBasesInvMatrix();
+		const TArray<FTransform>& Pose = Mesh.GetComponentSpaceTransforms();
+		const FTransform ToWorld = Mesh.GetComponentTransform();
+
+		Out.Points.SetNumZeroed(Lod.NumVertices);
+		Out.Bones.SetNum(Lod.NumVertices);
+
+		for (const FSkelMeshSection& Section : Lod.Sections)
+		{
+			for (int32 Index = 0; Index < Section.SoftVertices.Num(); ++Index)
+			{
+				const FSoftSkinVertex& Vertex = Section.SoftVertices[Index];
+				FVector Skinned = FVector::ZeroVector;
+				double Total = 0.0;
+				double Heaviest = 0.0;
+				FName Bone;
+
+				for (int32 Influence = 0; Influence < MAX_TOTAL_INFLUENCES; ++Influence)
+				{
+					const double Weight = Vertex.InfluenceWeights[Influence];
+
+					if (Weight <= 0.0 || !Section.BoneMap.IsValidIndex(Vertex.InfluenceBones[Influence]))
+					{
+						continue;
+					}
+
+					const int32 MeshBone = Section.BoneMap[Vertex.InfluenceBones[Influence]];
+
+					if (!Pose.IsValidIndex(MeshBone) || !RefInverse.IsValidIndex(MeshBone))
+					{
+						continue;
+					}
+
+					const FMatrix Bind = FMatrix(RefInverse[MeshBone]) * Pose[MeshBone].ToMatrixWithScale();
+					Skinned += Weight * Bind.TransformPosition(FVector(Vertex.Position));
+					Total += Weight;
+
+					if (Weight > Heaviest)
+					{
+						Heaviest = Weight;
+						Bone = Mesh.GetBoneName(MeshBone);
+					}
+				}
+
+				const int32 Global = Section.BaseVertexIndex + Index;
+
+				if (Out.Points.IsValidIndex(Global) && Total > 0.0)
+				{
+					Out.Points[Global] = ToWorld.TransformPosition(Skinned / Total);
+					Out.Bones[Global] = Bone;
+				}
+			}
+		}
+
+		for (const uint32 Corner : Lod.IndexBuffer)
+		{
+			Out.Corners.Add(static_cast<int32>(Corner));
+		}
+
+		Out.DecideOutward();
+		Out.BuildCells();
+
+		return Out;
+	}
+
+	/** The rifle as drawn: its render data's first LOD, in the world. */
+	FSurface Solid(const UStaticMeshComponent& Part)
+	{
+		FSurface Out;
+		const UStaticMesh* const Asset = Part.GetStaticMesh();
+
+		if (Asset == nullptr || Asset->GetRenderData() == nullptr || Asset->GetRenderData()->LODResources.Num() == 0)
+		{
+			return Out;
+		}
+
+		const FStaticMeshLODResources& Lod = Asset->GetRenderData()->LODResources[0];
+		const FTransform ToWorld = Part.GetComponentTransform();
+
+		for (uint32 Index = 0; Index < Lod.VertexBuffers.PositionVertexBuffer.GetNumVertices(); ++Index)
+		{
+			Out.Points.Add(ToWorld.TransformPosition(FVector(Lod.VertexBuffers.PositionVertexBuffer.VertexPosition(Index))));
+		}
+
+		for (int32 Index = 0; Index < Lod.IndexBuffer.GetNumIndices(); ++Index)
+		{
+			Out.Corners.Add(static_cast<int32>(Lod.IndexBuffer.GetIndex(Index)));
+		}
+
+		Out.DecideOutward();
+		Out.BuildCells();
+
+		return Out;
+	}
+
+	/** The nearest any skin of these bones comes to the rifle: negative is into it. */
+	double Nearest(const FSurface& Body, const FSurface& Rifle, const TArray<int32>& RifleTriangles,
+		const TFunctionRef<bool(const FString&)> Wanted, int32& OutCount)
+	{
+		double Best = TNumericLimits<double>::Max();
+		OutCount = 0;
+
+		for (int32 Index = 0; Index < Body.Points.Num(); ++Index)
+		{
+			if (!Wanted(Body.Bones[Index].ToString()))
+			{
+				continue;
+			}
+
+			++OutCount;
+			Best = FMath::Min(Best, Rifle.SignedDistanceNear(Body.Points[Index], 20.0));
+		}
+
+		return Best;
+	}
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FSpaceMMORifleFitsEveryBodyTest,
+	"SpaceMMO.Rifle.FitsEveryBody",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSpaceMMORifleFitsEveryBodyTest::RunTest(const FString& Parameters)
+{
+	using namespace SpaceMMORifleTests;
+	using namespace SpaceMMORifleFit;
+
+	const TArray<FSpaceMMOCharacterBody>& Bodies = GetDefault<ASpaceMMOCharacterPawn>()->GetRaceBodies();
+	FScopedWorld Scoped;
+	const ASpaceMMOPlanetActor* Planet = nullptr;
+
+	for (TActorIterator<ASpaceMMOPlanetActor> It(Scoped.World); It; ++It)
+	{
+		Planet = *It;
+	}
+
+	if (!TestNotNull(TEXT("The world has its planet"), Planet))
+	{
+		return false;
+	}
+
+	// Solving rather than checking: prints each body's placements as well as measuring them (task 225).
+	const bool bSolve = FPlatformMisc::GetEnvironmentVariable(TEXT("SPACEMMO_SOLVE_RIFLE_FIT")) == TEXT("1");
+	AddInfo(bSolve ? TEXT("Solving each body's rifle placements (SPACEMMO_SOLVE_RIFLE_FIT=1).")
+		: TEXT("Checking the placements; SPACEMMO_SOLVE_RIFLE_FIT=1 solves them for a new body."));
+
+	for (const FSpaceMMOCharacterBody& Race : Bodies)
+	{
+		FBody Body = Spawn(*Scoped.World, *Planet, Race.Race, TEXT("laser_rifle"));
+		const FString Who = FString::Printf(TEXT("Race %d"), Race.Race);
+
+		if (!TestNotNull(*(Who + TEXT(" carries a held weapon")), Body.Rifle))
+		{
+			continue;
+		}
+
+		for (int32 Frame = 0; Frame < 30; ++Frame)
+		{
+			Body.Frame(*Scoped.World);
+		}
+
+		// On the back: the rifle's points against the skin near it.
+		{
+			const FSurface Skinned = Skin(*Body.Pawn->GetBodyMesh());
+			const FSurface Rifle = Solid(*Body.Rifle);
+
+			if (!TestTrue(*(Who + TEXT("'s skin and rifle are readable")), Skinned.NumTriangles() > 0 && Rifle.NumTriangles() > 0))
+			{
+				continue;
+			}
+
+			double Deepest = 0.0;
+			double Clearest = TNumericLimits<double>::Max();
+			int32 Inside = 0;
+
+			for (const FVector& Point : Rifle.Points)
+			{
+				const double Distance = Skinned.SignedDistanceNear(Point, 8.0);
+				Clearest = FMath::Min(Clearest, Distance);
+
+				if (Distance < 0.0)
+				{
+					++Inside;
+					Deepest = FMath::Max(Deepest, -Distance);
+				}
+			}
+
+			// The solve that set each body's RifleOnBackOffset: the rifle moved straight out of the back, in spine_05's
+			// space, from where it hangs now, until it is 0.5 cm clear of the skin. Paste the sum of the two.
+			if (bSolve)
+			{
+				const USkeletalMeshComponent* const Mesh = Body.Pawn->GetBodyMesh();
+				const FTransform Spine = Mesh->GetSocketTransform(SpaceMMO::Rifle::BackBone);
+				const FVector Out = Spine.InverseTransformVectorNoScale(-Body.Pawn->GetActorForwardVector()).GetSafeNormal();
+				const FVector Start = Body.Rifle->GetRelativeLocation();
+
+				for (double Step = 0.0; Step <= 30.0; Step += 0.5)
+				{
+					Body.Rifle->SetRelativeLocation(Start + Out * Step);
+					Body.Rifle->UpdateComponentToWorld();
+
+					const FSurface Moved = Solid(*Body.Rifle);
+					double Clear = TNumericLimits<double>::Max();
+
+					for (const FVector& Point : Moved.Points)
+					{
+						Clear = FMath::Min(Clear, Skinned.SignedDistanceNear(Point, 8.0));
+					}
+
+					if (Clear >= 0.5)
+					{
+						AddInfo(FString::Printf(TEXT("%s, SOLVED back: move %s further (in spine_05's space) onto RifleOnBackOffset; %.2f cm clear."),
+							*Who, *(Out * Step).ToCompactString(), Clear));
+						break;
+					}
+				}
+
+				Body.Rifle->SetRelativeLocation(Start);
+				Body.Rifle->UpdateComponentToWorld();
+			}
+
+			AddInfo(FString::Printf(TEXT("%s, holstered: %d of the rifle's %d points inside the body, the deepest %.1f cm; "
+					"nearest point %.1f cm from the skin (%d skin triangles, %d in the rifle; body scale %.2f)."),
+				*Who, Inside, Rifle.Points.Num(), Deepest, Clearest, Skinned.NumTriangles(), Rifle.NumTriangles(),
+				Body.Pawn->GetBodyMesh()->GetComponentScale().X));
+
+			// Clear of the back, and on it rather than floating off it: the nearest point within 2 cm of the skin.
+			TestEqual(*(Who + TEXT("'s rifle on the back is nowhere inside the body")), Inside, 0);
+			TestTrue(*FString::Printf(TEXT("%s's rifle rests on the back (nearest %.1f cm)"), *Who, Clearest),
+				Clearest >= 0.0 && Clearest <= 2.0);
+		}
+
+		Body.Rifle->Fired();
+
+		for (int32 Frame = 0; Frame < 46; ++Frame)
+		{
+			Body.Frame(*Scoped.World);
+		}
+
+		// Drawn: each part of each hand against the rifle.
+		{
+			const FSurface Skinned = Skin(*Body.Pawn->GetBodyMesh());
+			const FSurface Rifle = Solid(*Body.Rifle);
+			const TArray<int32> All = Rifle.All();
+
+			// The left hand against a field with a true inside (FRifleField); the right, for reference, by nearest triangle.
+			FRifleField LeftField;
+			LeftField.Build(Rifle, Body.Pawn->GetBodyMesh()->GetSocketLocation(TEXT("hand_l")), 0.75, 36);
+
+			auto Least = [&Skinned, &Rifle, &All, &LeftField](const FString& Suffix, const TFunctionRef<bool(const FString&)> Wanted,
+				int32& OutCount)
+			{
+				if (Suffix != TEXT("_l"))
+				{
+					return Nearest(Skinned, Rifle, All, Wanted, OutCount);
+				}
+
+				double Best = TNumericLimits<double>::Max();
+				OutCount = 0;
+
+				for (int32 Index = 0; Index < Skinned.Points.Num(); ++Index)
+				{
+					if (Wanted(Skinned.Bones[Index].ToString()))
+					{
+						++OutCount;
+						Best = FMath::Min(Best, LeftField.Sample(Skinned.Points[Index]));
+					}
+				}
+
+				return Best;
+			};
+
+			FString Line;
+
+			for (const TCHAR* const Side : {TEXT("_l"), TEXT("_r")})
+			{
+				const FString Suffix(Side);
+				int32 Count = 0;
+
+				const double Palm = Least(Suffix, [&Suffix](const FString& Bone)
+				{
+					return Bone == TEXT("hand") + Suffix || (Bone.Contains(TEXT("metacarpal")) && Bone.EndsWith(Suffix));
+				}, Count);
+
+				Line += FString::Printf(TEXT(" %s palm %.1f (%d)"), *Suffix, Palm, Count);
+
+				// The left hand on the fore-grip: the palm and each finger touching it, none sunk in further than skin gives on
+				// a grip. Joe saw the human's palm 3 cm under it; each body's grip was solved to within half a centimetre.
+				if (Suffix == TEXT("_l"))
+				{
+					TestTrue(*FString::Printf(TEXT("%s's left palm is on the rifle (%.1f cm)"), *Who, Palm), Palm >= -1.5 && Palm <= 1.0);
+				}
+
+				for (const TCHAR* const Finger : {TEXT("thumb"), TEXT("index"), TEXT("middle"), TEXT("ring"), TEXT("pinky")})
+				{
+					const FString Name(Finger);
+					const double Nearer = Least(Suffix, [&Name, &Suffix](const FString& Bone)
+					{
+						return Bone.StartsWith(Name + TEXT("_")) && !Bone.Contains(TEXT("metacarpal")) && Bone.EndsWith(Suffix);
+					}, Count);
+
+					Line += FString::Printf(TEXT(", %s %.1f"), Finger, Nearer);
+
+					if (Suffix == TEXT("_l"))
+					{
+						TestTrue(*FString::Printf(TEXT("%s's left %s is on the rifle (%.1f cm)"), *Who, Finger, Nearer),
+							Nearer >= -1.5 && Nearer <= 1.0);
+					}
+				}
+
+				Line += TEXT(";");
+			}
+
+			AddInfo(FString::Printf(TEXT("%s, drawn, nearest each hand part comes to the rifle in cm (negative is into it):%s"), *Who, *Line));
+
+			// Where the left palm is, and which way it faces, in the rifle's own space: X along the barrel.
+			{
+				const FTransform RifleFrame = Body.Rifle->GetComponentTransform();
+				const USkeletalMeshComponent* const Mesh = Body.Pawn->GetBodyMesh();
+				FVector Palm = FVector::ZeroVector;
+				int32 Count = 0;
+
+				for (int32 Index = 0; Index < Skinned.Points.Num(); ++Index)
+				{
+					const FString Bone = Skinned.Bones[Index].ToString();
+
+					if (Bone == TEXT("hand_l") || (Bone.Contains(TEXT("metacarpal")) && Bone.EndsWith(TEXT("_l"))))
+					{
+						Palm += Skinned.Points[Index];
+						++Count;
+					}
+				}
+
+				Palm /= FMath::Max(1, Count);
+
+				const FTransform Hand = Mesh->GetSocketTransform(TEXT("hand_l"));
+				const FTransform Right = Mesh->GetSocketTransform(SpaceMMO::Rifle::HandBone);
+				const FVector Target = Right.TransformPosition(Body.LeftTarget());
+				const FVector Socket = Body.Rifle->GetSocketLocation(SpaceMMO::Rifle::LeftHandSocket);
+				const FVector Shoulder = Mesh->GetSocketLocation(TEXT("upperarm_l"));
+
+				// On the fore-grip, not the receiver behind it: rifle_export.py measured it from 32.3 to 53.2 cm along the rifle.
+				const double Along = RifleFrame.InverseTransformPosition(Palm).X;
+				TestTrue(*FString::Printf(TEXT("%s's left palm is on the fore-grip (its middle %.1f cm along the rifle)"), *Who, Along),
+					Along >= 33.0 && Along <= 53.2);
+
+				AddInfo(FString::Printf(TEXT("%s, drawn, left hand in the rifle's space: palm middle %s, wrist %s, target %s, socket %s; "
+						"hand X %s Y %s Z %s; wrist %.1f cm from the target, shoulder %.1f from it; hand mesh %.1f cm across."),
+					*Who, *RifleFrame.InverseTransformPosition(Palm).ToCompactString(),
+					*RifleFrame.InverseTransformPosition(Hand.GetLocation()).ToCompactString(),
+					*RifleFrame.InverseTransformPosition(Target).ToCompactString(),
+					*RifleFrame.InverseTransformPosition(Socket).ToCompactString(),
+					*RifleFrame.InverseTransformVectorNoScale(Hand.GetUnitAxis(EAxis::X)).ToCompactString(),
+					*RifleFrame.InverseTransformVectorNoScale(Hand.GetUnitAxis(EAxis::Y)).ToCompactString(),
+					*RifleFrame.InverseTransformVectorNoScale(Hand.GetUnitAxis(EAxis::Z)).ToCompactString(),
+					FVector::Dist(Hand.GetLocation(), Target), FVector::Dist(Shoulder, Target),
+					FVector::Dist(Mesh->GetSocketLocation(TEXT("index_01_l")), Mesh->GetSocketLocation(TEXT("pinky_01_l")))));
+
+				auto InHand = [&Mesh, &Hand](const TCHAR* Bone)
+				{
+					return Hand.InverseTransformPosition(Mesh->GetSocketLocation(Bone)).ToCompactString();
+				};
+
+				// The solve that set each body's RifleLeftHandAt and RifleLeftHandTurn, kept for the next body: with
+				// SPACEMMO_SOLVE_RIFLE_FIT=1 it prints the values to paste into RaceBodies. The left hand moved rigidly, wrist
+				// and turn, by a pattern search from each race's turn, to put the palm and every finger 0.3 cm from the rifle,
+				// nothing sunk more than 1 cm, the palm's middle on the fore-grip, within the arm's reach at 7% stretch.
+				if (bSolve)
+				{
+					enum EGroup { GPalm, GThumb, GIndex, GMiddle, GRing, GPinky, NumGroups };
+					TArray<FVector> Local;
+					TArray<int32> Group;
+
+					for (int32 Point = 0; Point < Skinned.Points.Num(); ++Point)
+					{
+						const FString Bone = Skinned.Bones[Point].ToString();
+
+						if (!Bone.EndsWith(TEXT("_l")))
+						{
+							continue;
+						}
+
+						int32 G = INDEX_NONE;
+
+						if (Bone == TEXT("hand_l") || Bone.Contains(TEXT("metacarpal"))) { G = GPalm; }
+						else if (Bone.StartsWith(TEXT("thumb_"))) { G = GThumb; }
+						else if (Bone.StartsWith(TEXT("index_"))) { G = GIndex; }
+						else if (Bone.StartsWith(TEXT("middle_"))) { G = GMiddle; }
+						else if (Bone.StartsWith(TEXT("ring_"))) { G = GRing; }
+						else if (Bone.StartsWith(TEXT("pinky_"))) { G = GPinky; }
+
+						if (G != INDEX_NONE)
+						{
+							Local.Add(Hand.InverseTransformPosition(Skinned.Points[Point]));
+							Group.Add(G);
+						}
+					}
+
+					// The arm at rest, from the reference skeleton: as drawn it is already stretched by the IK.
+					const FReferenceSkeleton& Reference = Mesh->GetSkinnedAsset()->GetRefSkeleton();
+					const double Arm = Reference.GetRefBonePose()[Reference.FindBoneIndex(TEXT("lowerarm_l"))].GetLocation().Size()
+						+ Reference.GetRefBonePose()[Reference.FindBoneIndex(TEXT("hand_l"))].GetLocation().Size();
+
+					struct FScore { double Cost = 0.0; double Mins[NumGroups] = {}; double Deepest = 0.0; };
+
+					auto Score = [&](const FTransform& Try)
+					{
+						FScore Out;
+
+						for (double& M : Out.Mins) { M = 100.0; }
+
+						double Deep = 0.0;
+						FVector PalmMiddle = FVector::ZeroVector;
+						int32 PalmPoints = 0;
+
+						for (int32 Point = 0; Point < Local.Num(); ++Point)
+						{
+							const FVector World = Try.TransformPosition(Local[Point]);
+							const double D = LeftField.Sample(World);
+
+							if (Group[Point] == GPalm)
+							{
+								PalmMiddle += World;
+								++PalmPoints;
+							}
+
+							Out.Mins[Group[Point]] = FMath::Min(Out.Mins[Group[Point]], D);
+							Out.Deepest = FMath::Min(Out.Deepest, D);
+							Deep += D < -1.0 ? FMath::Square(-1.0 - D) : 0.0;
+						}
+
+						Out.Cost = 0.5 * Deep;
+
+						// The palm's middle at least a centimetre onto the fore-grip, which starts 32.3 cm along the rifle.
+						const double Along = RifleFrame.InverseTransformPosition(PalmMiddle / FMath::Max(1, PalmPoints)).X;
+						Out.Cost += 10.0 * FMath::Square(FMath::Max(0.0, 33.3 - Along));
+
+						for (int32 G = 0; G < NumGroups; ++G)
+						{
+							Out.Cost += (G == GPalm ? 4.0 : 1.0) * FMath::Square(FMath::Max(0.0, Out.Mins[G] - 0.3));
+						}
+
+						const double Over = FVector::Dist(Shoulder, Try.GetLocation()) - Arm * 1.07;
+						Out.Cost += Over > 0.0 ? 100.0 * FMath::Square(Over) : 0.0;
+
+						return Out;
+					};
+
+					const FQuat Axes = RifleFrame.GetRotation();
+					const FScore Before = Score(Hand);
+					FTransform Winner = Hand;
+					FScore WinnerScore = Before;
+
+					for (const FRotator& Seed : {Hand.GetRelativeTransform(Right).Rotator(), FRotator(-35.37, -176.00, 140.70),
+							 FRotator(-46.82, -166.65, 149.88), FRotator(-34.76, -160.25, 149.43), FRotator(-22.02, 176.71, 146.73),
+							 FRotator(-51.55, -176.63, 150.13), FRotator(-40.73, -129.14, 140.02)})
+					{
+						FTransform Best(Right.GetRotation() * Seed.Quaternion(), Hand.GetLocation());
+						FScore Current = Score(Best);
+
+						for (double Move = 2.0, Turn = 8.0; Move > 0.05; Move *= 0.5, Turn *= 0.5)
+						{
+							for (bool bBetter = true; bBetter;)
+							{
+								bBetter = false;
+
+								for (int32 Param = 0; Param < 6; ++Param)
+								{
+									for (const double Sign : {-1.0, 1.0})
+									{
+										FTransform Try = Best;
+										FVector Axis = FVector::ZeroVector;
+										Axis[Param % 3] = 1.0;
+										Axis = Axes.RotateVector(Axis);
+
+										if (Param < 3)
+										{
+											Try.AddToTranslation(Axis * Sign * Move);
+										}
+										else
+										{
+											Try.SetRotation(FQuat(Axis, FMath::DegreesToRadians(Sign * Turn)) * Try.GetRotation());
+										}
+
+										const FScore Tried = Score(Try);
+
+										if (Tried.Cost < Current.Cost - 1e-6)
+										{
+											Best = Try;
+											Current = Tried;
+											bBetter = true;
+										}
+									}
+								}
+							}
+						}
+
+						if (Current.Cost < WinnerScore.Cost)
+						{
+							Winner = Best;
+							WinnerScore = Current;
+						}
+					}
+
+					const FTransform InRight = Winner.GetRelativeTransform(Right);
+					const FScore& W = WinnerScore;
+
+					AddInfo(FString::Printf(TEXT("%s, SOLVED left hand: RifleLeftHandAt=%s,RifleLeftHandTurn=(Pitch=%.2f,Yaw=%.2f,Roll=%.2f); "
+							"cost %.2f (as drawn %.2f); palm %.1f thumb %.1f index %.1f middle %.1f ring %.1f pinky %.1f, deepest %.1f; "
+							"as drawn palm %.1f thumb %.1f index %.1f middle %.1f ring %.1f pinky %.1f deepest %.1f; shoulder %.1f of arm %.1f."),
+						*Who, *FString::Printf(TEXT("(X=%.2f,Y=%.2f,Z=%.2f)"), InRight.GetLocation().X, InRight.GetLocation().Y, InRight.GetLocation().Z),
+						InRight.Rotator().Pitch, InRight.Rotator().Yaw, InRight.Rotator().Roll, W.Cost, Before.Cost,
+						W.Mins[GPalm], W.Mins[GThumb], W.Mins[GIndex], W.Mins[GMiddle], W.Mins[GRing], W.Mins[GPinky], W.Deepest,
+						Before.Mins[GPalm], Before.Mins[GThumb], Before.Mins[GIndex], Before.Mins[GMiddle], Before.Mins[GRing],
+						Before.Mins[GPinky], Before.Deepest, FVector::Dist(Shoulder, Winner.GetLocation()), Arm));
+				}
+
+				AddInfo(FString::Printf(TEXT("%s, the left hand's own space: middle_01 %s index_01 %s pinky_01 %s thumb_01 %s; "
+						"its turn from the right hand %s."),
+					*Who, *InHand(TEXT("middle_01_l")), *InHand(TEXT("index_01_l")), *InHand(TEXT("pinky_01_l")),
+					*InHand(TEXT("thumb_01_l")), *Hand.GetRelativeTransform(Right).Rotator().ToCompactString()));
+			}
+		}
+	}
+
+	return true;
+}
+
+#endif
 
 #endif

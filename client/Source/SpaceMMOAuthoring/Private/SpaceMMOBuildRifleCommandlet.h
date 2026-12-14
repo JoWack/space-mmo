@@ -20,7 +20,8 @@
  *  3. Reparents ABP_Human to USpaceMMOBodyAnimInstance, whose RifleAlpha and AimPitch the game sets.
  *  4. Puts into ABP_Human's AnimGraph, between its locomotion and the dodge slot: the aiming idle, tilted by the aim
  *     offset at AimPitch, through the Rifle slot, blended over the locomotion above spine_01 by RifleAlpha; then the
- *     left hand pulled by two-bone IK to SpaceMMO::Rifle::LeftHandInHand in the right hand's space, by RifleAlpha.
+ *     left hand put by two-bone IK at the instance's LeftHandAt in the right hand's space, taking the right hand's
+ *     turn, then turned from there by its LeftHandTurn (a ModifyBone, task 225), both by RifleAlpha.
  *     The other races' blueprints are children of ABP_Human and inherit it; each is compiled and saved.
  *
  * Measures what it made rather than trusting it: each copy is on the bodies' skeleton and as long as its original,
