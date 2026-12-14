@@ -132,12 +132,14 @@ namespace SpaceMMOCreatures
 				const int32 GaitIndex = static_cast<int32>(It->GetGait());
 
 				Say(FString::Printf(
-					TEXT("Creature: Where: %s %d is %.0f m away along the ground, %s; %s. Drawn: %s, mesh %s, %.0f m from you."),
+					TEXT("Creature: Where: %s %d is %.0f m away along the ground, %s; %s. Drawn: %s, mesh %s, %.0f m from you, ")
+					TEXT("moving %.1f m/s, %s at %.2fx."),
 					*It->GetKind(), Count, Ground, *Way,
 					GaitIndex >= 0 && GaitIndex < UE_ARRAY_COUNT(Gaits) ? Gaits[GaitIndex] : TEXT("?"),
 					It->IsHidden() ? TEXT("HIDDEN") : TEXT("shown"),
 					Body != nullptr && Body->GetSkeletalMeshAsset() != nullptr ? TEXT("set") : TEXT("MISSING"),
-					Drawn));
+					Drawn, It->GetDrawnMetresPerSecond(), It->GetClip().IsEmpty() ? TEXT("no clip") : *It->GetClip(),
+					It->GetPlayRate()));
 			}
 
 			if (Count == 0)

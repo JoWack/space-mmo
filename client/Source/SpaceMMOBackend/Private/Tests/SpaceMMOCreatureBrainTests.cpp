@@ -20,7 +20,7 @@ namespace SpaceMMOCreatureBrainTests
 		Out.Temper = Temper;
 		Out.Health = 900;
 		Out.WalkMetresPerSecond = 0.8;
-		Out.RunMetresPerSecond = 6.0;
+		Out.RunMetresPerSecond = 8.0;
 		Out.NoticeMetres = 20.0;
 		Out.ChaseMetres = 60.0;
 		Out.RespawnSeconds = 300;
@@ -166,8 +166,11 @@ bool FSpaceMMOCreatureHostileChasesTest::RunTest(const FString& Parameters)
 		Elapsed += Tick;
 	}
 
-	// 16.5 m at 6 m/s.
-	TestTrue(*FString::Printf(TEXT("It gets there in under 3 s (%.2f s)"), Elapsed), Elapsed > 2.5 && Elapsed < 3.0);
+	// 16.5 m at its running speed.
+	const double Expected = (19.0 - FCreatureBrain::ArmsLengthMetres) / Kind().RunMetresPerSecond;
+
+	TestTrue(*FString::Printf(TEXT("It gets there in about %.2f s (%.2f s)"), Expected, Elapsed),
+		Elapsed > Expected - 0.1 && Elapsed < Expected + 0.25);
 
 	double Settling = 0.0;
 
@@ -196,10 +199,11 @@ bool FSpaceMMOCreatureHostileChasesTest::RunTest(const FString& Parameters)
 }
 
 /**
- * Followed, it runs and stands once each, not sixty times a second. A player walks at 6 m/s and a Predator runs at 6, so
- * one walking away is trailed at exactly arm's length; with arriving as the only test, it arrived and did not on
- * alternate frames and swapped Run and Idle every frame (Joe's playtest, 12 December). The player's position also
- * reaches the brain unevenly -- on one tick not moved yet, on the next twice as far -- which this walk reproduces.
+ * Followed, it runs and stands once each, not sixty times a second. A Predator that has caught a walking player keeps
+ * pace with them at arm's length; with arriving as the only test, it arrived and did not on alternate frames and
+ * swapped Run and Idle every frame (Joe's playtest, 12 December, when it ran at 6 m/s, as fast as they walked). The
+ * player's position also reaches the brain unevenly -- on one tick not moved yet, on the next twice as far -- which
+ * this walk reproduces.
  */
 IMPLEMENT_SIMPLE_AUTOMATION_TEST(
 	FSpaceMMOCreatureFollowsWithoutFlickeringTest, "SpaceMMO.Creature.FollowsWithoutFlickering",
@@ -261,6 +265,11 @@ bool FSpaceMMOCreatureFollowsWithoutFlickeringTest::RunTest(const FString& Param
 	TestTrue(TEXT("and is running"), Mind.Gait == ECreatureGait::Run && Mind.Mode == ECreatureMode::Chase);
 	TestTrue(*FString::Printf(TEXT("and keeps up (%.2f m at most)"), Widest),
 		Widest < FCreatureBrain::ArmsLengthMetres + FCreatureBrain::RejoinMetres + 0.5);
+
+	// Faster than they walk, so walking away does not lose it: by the end it is back at arm's length, not trailing at
+	// the distance it set off from, as it did at 6 m/s (Joe, 13 December).
+	TestTrue(*FString::Printf(TEXT("and catches them up (%.2f m)"), Apart(Mind.Direction, Player.Direction)),
+		Apart(Mind.Direction, Player.Direction) < FCreatureBrain::ArmsLengthMetres + 0.25);
 
 	// Slower, at 3 m/s: it catches up and follows at arm's length, where every tick with no new position leaves it
 	// nothing to do -- the tick on which a one-frame rule would stand it still.
@@ -356,7 +365,11 @@ bool FSpaceMMOCreatureGivesUpAtItsLeashTest::RunTest(const FString& Parameters)
 
 	TestTrue(TEXT("It got home"), Event == ECreatureEvent::Home);
 	TestFalse(TEXT("noticing nobody on the way"), bNoticedOnTheWay);
-	TestTrue(*FString::Printf(TEXT("in about 30 s at a run (%.1f s)"), Elapsed), Elapsed > 29.0 && Elapsed < 31.0);
+	// 180 m back to within a body's length of the centre, at its running speed.
+	const double HomeIn = (GaveUpAt - FCreatureBrain::PersonalSpaceMetres) / Kind().RunMetresPerSecond;
+
+	TestTrue(*FString::Printf(TEXT("in about %.1f s at a run (%.1f s)"), HomeIn, Elapsed),
+		Elapsed > HomeIn - 1.0 && Elapsed < HomeIn + 1.0);
 	TestTrue(TEXT("and stands about"), Mind.Mode == ECreatureMode::Pause && Mind.Gait == ECreatureGait::Still);
 	TestTrue(*FString::Printf(TEXT("within a body's length of the centre (%.2f m)"), Apart(Mind.Direction, Zone().Centre)),
 		FMath::IsNearlyEqual(Apart(Mind.Direction, Zone().Centre), FCreatureBrain::PersonalSpaceMetres, 0.05));
@@ -511,7 +524,7 @@ bool FSpaceMMOCreatureTempersDifferTest::RunTest(const FString& Parameters)
 		Elapsed += Tick;
 	}
 
-	// From 10 m to 30 m at 6 m/s.
+	// From 10 m to 30 m, running.
 	TestTrue(*FString::Printf(TEXT("It ran until 30 m away (%.2f m, %.2f s)"), Apart(Mind.Direction, Player.Direction), Elapsed),
 		Apart(Mind.Direction, Player.Direction) > 30.0 && Apart(Mind.Direction, Player.Direction) < 30.3);
 	TestTrue(TEXT("directly away: further from the player and from home, west"),

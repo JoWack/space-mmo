@@ -1,5 +1,5 @@
 {
-  "$comment": "Kinds of creature (task 216; docs/worlds/capital.md, agreed by Joe 12 December). Health is against ADR-0017's 1,000 for a player, and nothing takes it away until 218. Walking and running speeds are the clips' (predator_animate.py: Walk 1.0 s for 0.8 m/s, Run 0.6 s for 6 m/s), so the feet do not slide. noticeMetres is how near a player comes before it notices them; chaseMetres how far past the edge of its zone it follows before it gives up, runs home and is whole again. Both guesses, to be played.",
+  "$comment": "Kinds of creature (task 216; docs/worlds/capital.md, agreed by Joe 12 December). Health is against ADR-0017's 1,000 for a player, and nothing takes it away until 218. Walking speed is the Walk clip's (predator_animate.py: 1.0 s for 0.8 m/s). Running is 8 m/s, faster than a player walks (6) and slower than one sprints (10.8), so walking away from a Predator does not lose it (Joe, 13 December) and sprinting does (Claude's pick, to be played); the Run clip was made for 6 m/s and is played faster to match, by how fast the creature is drawn moving (ASpaceMMOCreatureActor::GaitPlayRate), so the feet do not slide. noticeMetres is how near a player comes before it notices them; chaseMetres how far past the edge of its zone it follows before it gives up, runs home and is whole again. Both guesses, to be played.",
   "creatures": [
     {
       "key": "creature_rooftop_predator",
@@ -8,7 +8,7 @@
       "temper": "Hostile",
       "health": 900,
       "walkMetresPerSecond": 0.8,
-      "runMetresPerSecond": 6.0,
+      "runMetresPerSecond": 8.0,
       "noticeMetres": 20,
       "chaseMetres": 60,
       "respawnSeconds": 300

@@ -81,6 +81,32 @@ public:
 	/** The drawn body, turned within the actor so that the mesh's head lies along the actor's +X. */
 	USkeletalMeshComponent* GetBody() const { return Body; }
 
+	/** How fast it is drawn moving along the ground, smoothed: what its Walk or Run clip is played to match. */
+	double GetDrawnMetresPerSecond() const { return DrawnMetresPerSecond; }
+
+	/** The rate its clip is playing at: 1 for anything but a gait that travels. */
+	float GetPlayRate() const { return PlayRate; }
+
+	/**
+	 * The ground speed a clip was made for, in metres per second: a paw on the ground slides back at exactly this, so
+	 * played at it the feet do not slide. Zero for a clip that does not travel, and for an asset nobody has listed.
+	 *
+	 * These are the numbers the clips were authored with (tools/creatures/predator_animate.py's CLIPS), copied, and
+	 * SpaceMMO.Creature.ClipSpeedsAreTheAuthoredOnes reads that file to keep them so.
+	 */
+	static double ClipMetresPerSecond(const FString& Asset, const FString& Clip);
+
+	/**
+	 * The rate to play a clip at, moving at a given speed: the speed over the one the clip was made for, so a Predator
+	 * running at 8 m/s plays a 6 m/s Run a third faster and one keeping pace with a walking player at 6 plays it as
+	 * made. The standard speed-matched playback of a locomotion cycle, kept between MinPlayRate and MaxPlayRate so a
+	 * creature just setting off is not drawn frozen mid-stride. 1 for a clip that does not travel.
+	 */
+	static float GaitPlayRate(const FString& Asset, const FString& Clip, double MetresPerSecond);
+
+	static constexpr float MinPlayRate = 0.5f;
+	static constexpr float MaxPlayRate = 2.0f;
+
 	virtual void BeginPlay() override;
 
 	virtual void Tick(float DeltaSeconds) override;
@@ -136,6 +162,10 @@ private:
 	/** What is drawn, eased toward Direction and Heading. */
 	FVector DrawnDirection = FVector::ZeroVector;
 	FVector DrawnHeading = FVector::ForwardVector;
+
+	/** How fast what is drawn moves along the ground, smoothed, and the rate that sets its gait's clip playing at. */
+	double DrawnMetresPerSecond = 0.0;
+	float PlayRate = 1.0f;
 
 	TWeakObjectPtr<const ASpaceMMOPlanetActor> Planet;
 

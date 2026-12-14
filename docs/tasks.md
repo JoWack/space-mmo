@@ -12006,9 +12006,30 @@ shoulder; it now measures from the camera to the drawn mesh.
   under 0.25 s apart, and it stood at 2.49 to 3.14 m every time the player stopped, with the player creeping 0.4 to 0.8
   cm/s. Standalone (`solo`), the three that failed most there -- walk away, backwards, stop-go -- passed the same way.
   `creature_where` and `predator` pass. Client suite 388.
-- **Not decided:** the Predator runs at 6 m/s and a player walks at 6, so a walking player can never be caught and a
-  Predator that falls behind -- after a slow frame standalone, the playtester saw it trail at 5.2 m -- never closes the
-  gap. Whether a hostile creature should outrun a walking player is Joe's call.
+- **Decided, 13 December:** the Predator ran at 6 m/s and a player walks at 6, so a walking player could never be caught
+  and a Predator that fell behind -- after a slow frame standalone, the playtester saw it trail at 5.2 m -- never closed
+  the gap. Joe: it should outrun a walking player. It runs at 8 m/s now. Sprinting (10.8) still gets away from it,
+  which is Claude's pick rather than Joe's and is to be played; `SpaceMMO.Creature.HostilesOutrunAWalker` holds every
+  hostile between the two, reading `data/creatures` and the walk model's own numbers.
+
+**The Run clip at 8 m/s, 13 December.** Its clip was made for 6 m/s (a paw on the ground slides back at exactly that),
+so it is now played at the speed the creature is drawn moving over the speed it was made for, between 0.5 and 2 times:
+the standard speed-matched playback of a locomotion cycle. One rate for the gait would have been wrong the other way,
+because a Predator that has caught a walking player runs at their 6 m/s, not its 8. The speeds the clips were made at
+are a table in `ASpaceMMOCreatureActor::ClipMetresPerSecond`, and `ClipSpeedsAreTheAuthoredOnes` reads
+`predator_animate.py`'s `CLIPS` to keep it so. `Where` now ends with the drawn speed, the clip and its rate.
+
+- **Seen:** the new `predator_outruns` scenario on the dedicated server: stood over, sprint away 4 s (11 m gained),
+  closing at 8.1 to 8.2 m/s with the Run at 1.35 to 1.37x, standing again at 3 m; walked away from for 6 s, it was at
+  3 m at the end, running at the player's 5.5 m/s with the Run at 0.91x. Walks read 0.8 m/s at 0.96 to 1.02x.
+  `creature_where` and `predator` pass (noticed 19.8 m, stood 2.52 m, gave up at 180.1 m). Client suite 391, Api 133,
+  Data 348, Domain 625.
+- **Mutations, each restored:** the data back at 6 m/s fails `HostilesOutrunAWalker`; the brain tests' Predator at 6
+  fails `FollowsWithoutFlickering`'s new catch-up check (it trailed at 3.50 m); the table's Run at 8 fails
+  `ClipSpeedsAreTheAuthoredOnes` and `GaitPlaysAtItsSpeed`.
+- **Not checked by anything headless:** whether 1.33x looks right. The rate makes the paws keep pace with the ground,
+  but a cycle a third quicker is a quicker-looking animal, and that is a look for Joe. If it reads as scurrying, the
+  answer is a Run re-authored at 8 m/s with a longer stride, and the table follows it.
 
 ## 217 — The Rooftop Predator, ready for the game
 

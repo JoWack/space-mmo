@@ -58,7 +58,7 @@ def run(t):
         t.check("they took %s" % clip, bool(t.A.logged(r"Creature: [1-9] took %s" % clip)), "no 'Creature: n took %s'" % clip)
     t.A.console("SpaceMMO.Creature.Play Idle")
 
-    # Run for the city. It chases at 6 m/s against a sprint, and gives up 180 m from home.
+    # Run for the city. It chases at 8 m/s against a 10.8 m/s sprint, and gives up 180 m from home.
     t.A.goto("station:station_capital_hub", within=300.0, limit=150, sprint=True)
     gave_up = since(r"Creature: RooftopPredator #\d .* gives up on its chase and runs home, ([\d.]+) m from home")
     t.check("it gave up at its leash, 180 m from home", gave_up and 180.0 <= float(gave_up[0]) < 181.0, gave_up)

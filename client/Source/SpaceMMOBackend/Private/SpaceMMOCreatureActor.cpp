@@ -57,12 +57,18 @@ namespace SpaceMMOCreature
 		return Accumulated.GetLocation();
 	}
 
-	/** How quickly the drawing closes on the server's word, per second. A run's 6 m/s at 30 updates a second is 20 cm
-	 * an update, so this trails a runner by about half a metre and never stutters. */
+	/** How quickly the drawing closes on the server's word, per second. A run's 8 m/s at 30 updates a second is 27 cm
+	 * an update, so this trails a runner by about two thirds of a metre and never stutters. */
 	constexpr double EasePerSecond = 12.0;
 
 	/** A jump the drawing takes at once rather than easing out: a spawn, or anything that is not walking. */
 	constexpr double SnapMetres = 20.0;
+
+	/**
+	 * How long the drawn speed takes to follow a change, for the clip's play rate. The easing above already smooths the
+	 * server's 30 steps a second; this takes out what is left of them, so the stride does not visibly hurry and slow.
+	 */
+	constexpr double PaceSmoothingSeconds = 0.15;
 
 	/** How far above the ground a player may be and still be seen: standing, jumping, on a rooftop. Not in a ship. */
 	constexpr double SeenUpToKilometres = 0.5;
@@ -190,6 +196,26 @@ void ASpaceMMOCreatureActor::UseMesh(const FString& InAsset)
 	PlayGait();
 }
 
+double ASpaceMMOCreatureActor::ClipMetresPerSecond(const FString& InAsset, const FString& InClip)
+{
+	// tools/creatures/predator_animate.py: "Walk": (1.0, True, 0.8, ...), "Run": (0.6, True, 6.0, ...).
+	if (InAsset == TEXT("RooftopPredator"))
+	{
+		return InClip == TEXT("Walk") ? 0.8 : InClip == TEXT("Run") ? 6.0 : 0.0;
+	}
+
+	return 0.0;
+}
+
+float ASpaceMMOCreatureActor::GaitPlayRate(const FString& InAsset, const FString& InClip, const double MetresPerSecond)
+{
+	const double MadeFor = ClipMetresPerSecond(InAsset, InClip);
+
+	return MadeFor > 0.0
+		? FMath::Clamp(static_cast<float>(MetresPerSecond / MadeFor), MinPlayRate, MaxPlayRate)
+		: 1.0f;
+}
+
 bool ASpaceMMOCreatureActor::Play(const FString& InClip)
 {
 	const FString Path = FString::Printf(TEXT("/Game/Creatures/%s/anim_%s_%s.anim_%s_%s"),
@@ -209,6 +235,10 @@ bool ASpaceMMOCreatureActor::Play(const FString& InClip)
 	const bool bLoops = SpaceMMOCreature::Loops(InClip);
 
 	Body->PlayAnimation(Sequence, bLoops);
+
+	// The rate Draw last chose was for the clip before; a gait's is set again on the next frame.
+	PlayRate = GaitPlayRate(Asset, InClip, DrawnMetresPerSecond);
+	Body->SetPlayRate(PlayRate);
 
 	// Pounce carries its 10 m leap as root motion. The single-node player PlayAnimation uses always pins the root of a
 	// root-motion clip and hands the movement over to be consumed, whatever mode the instance is in
@@ -435,10 +465,30 @@ void ASpaceMMOCreatureActor::Draw(const double DeltaSeconds)
 	else
 	{
 		const double Ease = 1.0 - FMath::Exp(-SpaceMMOCreature::EasePerSecond * DeltaSeconds);
+		const double Step = FCreatureBrain::GroundMetres(DrawnDirection, Direction, RadiusMetres) * Ease;
 
 		DrawnDirection = FCreatureBrain::MoveAlong(DrawnDirection, FCreatureBrain::TangentToward(DrawnDirection, Direction),
-			FCreatureBrain::GroundMetres(DrawnDirection, Direction, RadiusMetres) * Ease, RadiusMetres);
+			Step, RadiusMetres);
 		DrawnHeading = FMath::Lerp(DrawnHeading, Heading, Ease).GetSafeNormal();
+
+		// The speed it is seen moving at, which is what the feet have to match; a snap is not moving, so is left out.
+		if (DeltaSeconds > 0.0)
+		{
+			DrawnMetresPerSecond += (Step / DeltaSeconds - DrawnMetresPerSecond)
+				* (1.0 - FMath::Exp(-DeltaSeconds / SpaceMMOCreature::PaceSmoothingSeconds));
+		}
+	}
+
+	// Walk and Run played at the speed it is moving, so the paws stay put on the ground; anything else as made.
+	if (Body->GetSkeletalMeshAsset() != nullptr && !Clip.IsEmpty())
+	{
+		const float Rate = GaitPlayRate(Asset, Clip, DrawnMetresPerSecond);
+
+		if (!FMath::IsNearlyEqual(Rate, PlayRate, 0.01f))
+		{
+			PlayRate = Rate;
+			Body->SetPlayRate(PlayRate);
+		}
 	}
 
 	// Stands along the ground's normal, as a deposit does, and faces the way the server says along the ground.
