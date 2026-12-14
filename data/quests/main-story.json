@@ -51,7 +51,7 @@
       "steps": [
         {
           "ordinal": 1,
-          "description": "Mine 20 ore from your home world. Your new laser will cut where bare hands cannot.",
+          "description": "Equip your new laser from your inventory (I), then mine 20 ore from your home world. It cuts where bare hands cannot.",
           "objective": "Gather",
           "$targetComment": "A family rather than an item since 9 October 2026 (task 186): each homeworld has its own ore, and any of the four counts. It was ferrite_ore, which since task 184 only Terra has.",
           "targetFamily": "starter_ore",

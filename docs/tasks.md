@@ -12528,6 +12528,11 @@ still go to the hangar, as before; Joe's words were about the rifle, and nothing
 - **Consequence for the opening, not changed:** after "First Tools" the laser is in the pockets, not on, and "Into
   the Rock" says only "Mine 20 ore". A new player's first swing is refused with "You need a Crude Mining Laser
   equipped". The step's text (or a hint) is interface wording, so it waits for Joe's word.
+- **The opening quest, reworded (Joe, 14 December).** With the laser in the pockets, "Into the Rock" read as if it
+  would work at once, and gathering needs the tool equipped (task 193). Its step now reads "Equip your new laser from
+  your inventory (I), then mine 20 ore from your home world. It cuts where bare hands cannot." -- the wording Joe
+  approved -- in `data/quests/main-story.json` and the client's offline preview journal. Needs a re-seed to reach a
+  database.
 
 ## 227 — A weapon equipped in a standalone game was not drawn until the next undock
 

@@ -2205,7 +2205,7 @@ void USpaceMMOBackendClient::UseSampleDataForLook()
 	FBackendAvailableQuest Next;
 	Next.QuestKey = TEXT("intro_mine_ore");
 	Next.Name = TEXT("Into the Rock");
-	Next.Description = TEXT("Mine 20 ferrite ore. Your new laser will cut where bare hands cannot.");
+	Next.Description = TEXT("Equip your new laser from your inventory (I), then mine 20 ore from your home world. It cuts where bare hands cannot.");
 	Next.RewardMinorUnits = 100000;
 	AvailableQuests.Add(Next);
 
