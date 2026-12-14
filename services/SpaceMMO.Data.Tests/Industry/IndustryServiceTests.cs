@@ -398,10 +398,11 @@ public sealed class IndustryServiceTests(DatabaseFixture fixture) : IAsyncLifeti
     }
 
     [Fact]
-    public async Task ClaimingATool_WithItsSlotEmpty_PutsItOn()
+    public async Task ClaimingATool_DockedWithRoom_PutsItInThePockets_NotOn()
     {
-        // Auto-equip, Joe's 16 October decision: a newly made tool goes straight into an empty slot, so the
-        // first laser anybody makes works without a trip to the equipment screen.
+        // Joe, 14 December: a crafted rifle went straight on, unasked. What is made comes to hand instead -- the
+        // pockets, docked where it was made -- and nothing is equipped, even with its slot empty. This replaced
+        // auto-equip (16 October).
         long maker = await GiveToolAsync();
 
         StartJobResult started = await StartAndCompleteAsync(_craftLaserRecipeId, runs: 1);
@@ -411,19 +412,73 @@ public sealed class IndustryServiceTests(DatabaseFixture fixture) : IAsyncLifeti
             await new EquipmentService(off).UnequipAsync(_characterId, EquipmentSlot.MiningTool);
         }
 
-        await using SpaceMmoDbContext claim = _fixture.CreateContext();
-        ClaimJobResult result = await new IndustryService(claim)
-            .ClaimJobAsync(started.JobId, _characterId);
+        await DockAsync(_stationId);
 
+        ItemInstance made = await ClaimOneAsync(started.JobId);
+
+        Assert.Null(made.EquippedSlot);
+        Assert.Equal(InventoryKind.CharacterCarried, made.Inventory!.Kind);
+        Assert.Null((await ReadAsync(maker)).EquippedSlot);
+    }
+
+    [Fact]
+    public async Task ClaimingATool_WithNoRoomInThePockets_PutsItInTheHangar()
+    {
+        await GiveToolAsync();
+
+        StartJobResult started = await StartAndCompleteAsync(_craftLaserRecipeId, runs: 1);
+
+        // A laser is 2 m3; the pockets hold 6. Ore to within a cubic metre of full leaves no room for it.
+        await DockAsync(_stationId);
+
+        await using (SpaceMmoDbContext fill = _fixture.CreateContext())
+        {
+            var inventories = new InventoryService(fill);
+            Inventory carried = await inventories.GetOrCreateCarriedAsync(_characterId);
+            double free = carried.CapacityM3 - await inventories.UsedVolumeAsync(carried.Id);
+            await inventories.AddAsync(carried.Id, _oreId, (int)Math.Floor((free - 1.0) / 0.4), Credits.Zero);
+            await fill.SaveChangesAsync();
+        }
+
+        ItemInstance made = await ClaimOneAsync(started.JobId);
+
+        Assert.Null(made.EquippedSlot);
+        Assert.Equal(InventoryKind.StationHangar, made.Inventory!.Kind);
+    }
+
+    [Fact]
+    public async Task ClaimingATool_NotDockedThere_PutsItInTheHangar()
+    {
+        // As starting a job reaches into the pockets only when docked there: a claim from across the system must
+        // not put the output in somebody's hands.
+        await GiveToolAsync();
+
+        StartJobResult started = await StartAndCompleteAsync(_craftLaserRecipeId, runs: 1);
+
+        await DockAsync(null);
+
+        ItemInstance made = await ClaimOneAsync(started.JobId);
+
+        Assert.Null(made.EquippedSlot);
+        Assert.Equal(InventoryKind.StationHangar, made.Inventory!.Kind);
+    }
+
+    private async Task<ItemInstance> ClaimOneAsync(long jobId)
+    {
+        await using (SpaceMmoDbContext claim = _fixture.CreateContext())
+        {
+            ClaimJobResult result = await new IndustryService(claim).ClaimJobAsync(jobId, _characterId);
+            Assert.Single(result.InstanceIds);
+
+            return await ReadAsync(result.InstanceIds[0]);
+        }
+    }
+
+    private async Task<ItemInstance> ReadAsync(long instanceId)
+    {
         await using SpaceMmoDbContext verify = _fixture.CreateContext();
 
-        ItemInstance made = await verify.ItemInstances
-            .Include(i => i.Inventory)
-            .SingleAsync(i => i.Id == result.InstanceIds[0]);
-
-        Assert.Equal(EquipmentSlot.MiningTool, made.EquippedSlot);
-        Assert.Equal(InventoryKind.Equipped, made.Inventory!.Kind);
-        Assert.Null((await verify.ItemInstances.SingleAsync(i => i.Id == maker)).EquippedSlot);
+        return await verify.ItemInstances.Include(i => i.Inventory).SingleAsync(i => i.Id == instanceId);
     }
 
     // ── Cancelling ───────────────────────────────────────────────────────────

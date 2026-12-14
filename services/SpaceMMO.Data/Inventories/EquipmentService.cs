@@ -229,45 +229,6 @@ public sealed class EquipmentService(SpaceMmoDbContext database)
     }
 
     /// <summary>
-    /// Puts a newly made item straight into its slot, if one is empty (Joe, 16 October).
-    /// </summary>
-    /// <returns>True if it went in; false if every slot it fits is taken, and it stays where it is.</returns>
-    /// <remarks>
-    /// Called inside the claim's own transaction, so it opens none and saves nothing. Only an empty slot: a
-    /// second laser never takes the first one off.
-    /// </remarks>
-    public async Task<bool> EquipIfSlotEmptyAsync(
-        int characterId, ItemInstance item, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(item);
-
-        EquipKind? kind = item.ItemDef?.EquipsAs ?? await _database.ItemDefs
-            .Where(d => d.Id == item.ItemDefId)
-            .Select(d => d.EquipsAs)
-            .SingleAsync(cancellationToken);
-
-        if (kind is not { } equipsAs)
-        {
-            return false;
-        }
-
-        Inventory equipped = await _inventories.GetOrCreateEquippedAsync(characterId, cancellationToken);
-
-        EquipmentSlot? empty = Equipment.FirstEmpty(
-            equipsAs, [.. (await WornAsync(equipped.Id, cancellationToken)).Keys]);
-
-        if (empty is not { } slot)
-        {
-            return false;
-        }
-
-        item.InventoryId = equipped.Id;
-        item.EquippedSlot = slot;
-
-        return true;
-    }
-
-    /// <summary>
     /// Equips a tool for everyone who owns one and has none in its slot (task 193). Run by <c>--seed</c>.
     /// </summary>
     /// <returns>Who was given what, for the seed's output.</returns>

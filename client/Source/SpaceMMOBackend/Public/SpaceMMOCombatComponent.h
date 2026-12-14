@@ -365,6 +365,13 @@ private:
 	void Fire(const FVector& AimPointKilometres, int32 Shot, double ArrivedSeconds);
 
 	/** Client: the shooter's own bolt, on the click rather than a round trip later (task 198). */
+	/**
+	 * Says how far this machine's own bolt ended from what the crosshair was on: the crosshair's ray, met by the
+	 * ground or cover as the shot is, against the bolt's end, seen from the camera. Joe saw third-person shots drift
+	 * off the crosshair (14 December); this is the number that says by how much, and whether a change fixed it.
+	 */
+	void LogCrosshairMiss(const FVector& BoltEndKilometres) const;
+
 	void DrawOwnBolt(const FVector& AimPointKilometres);
 
 	/** Milliseconds since this client sent a shot, for the log; negative when it is no longer remembered. */

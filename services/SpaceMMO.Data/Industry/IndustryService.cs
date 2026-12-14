@@ -99,8 +99,6 @@ public sealed class IndustryService(SpaceMmoDbContext database)
 
     private readonly InventoryService _inventories = new(database);
 
-    private readonly EquipmentService _equipment = new(database);
-
     /// <summary>
     /// Starts a job: checks the gates, consumes inputs, charges the fee, and sets the clock.
     /// </summary>
@@ -339,6 +337,17 @@ public sealed class IndustryService(SpaceMmoDbContext database)
 
         var instanceIds = new List<long>();
 
+        // Made things come to hand: into the pockets while docked where they were made and there is room,
+        // otherwise the hangar (Joe, 14 December). Never into a slot: auto-equip (16 October) put a crafted rifle
+        // on without asking. Only while docked here, as StartJobAsync draws from the pockets only then -- claiming
+        // a job at a station a character is nowhere near must not put its output in their hands.
+        Character claimant = await _database.Characters
+            .SingleAsync(c => c.Id == characterId, cancellationToken);
+
+        Inventory? carried = claimant.DockedStationId == job.StationId
+            ? await _inventories.GetOrCreateCarriedAsync(characterId, cancellationToken)
+            : null;
+
         if (category.IsStackable())
         {
             await _inventories.AddAsync(
@@ -354,10 +363,13 @@ public sealed class IndustryService(SpaceMmoDbContext database)
 
             for (int i = 0; i < quantity; i++)
             {
+                bool toHand = carried is not null && await _inventories.RoomForAsync(
+                    carried.Id, recipe.OutputItemDefId, 1, cancellationToken) >= 1;
+
                 var instance = new ItemInstance
                 {
                     ItemDefId = recipe.OutputItemDefId,
-                    InventoryId = hangar.Id,
+                    InventoryId = toHand ? carried!.Id : hangar.Id,
                     Condition = 100,
                     Style = job.OutputStyle,
 
@@ -369,10 +381,7 @@ public sealed class IndustryService(SpaceMmoDbContext database)
 
                 _database.ItemInstances.Add(instance);
 
-                // Straight into its slot if that slot is empty (Joe, 16 October), so the opening's mining
-                // laser is ready to mine with the moment it is claimed; otherwise the hangar, as before.
-                await _equipment.EquipIfSlotEmptyAsync(characterId, instance, cancellationToken);
-
+                // Saved one at a time, so the next one's room counts this one.
                 await _database.SaveChangesAsync(cancellationToken);
 
                 instanceIds.Add(instance.Id);

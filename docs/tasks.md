@@ -12471,3 +12471,54 @@ first or alongside 2, which will move both placements anyway.
 - **Done looks like:** pictures of each race, side-on and from behind, holstered and drawn, with the rifle clear of
   every back and both hands closed on it; and the test measuring the rifle against the back's surface and the palm
   against the fore-grip, failing on today's placement first.
+
+## 226 — A crafted item goes to hand, not into its slot
+
+**Done 14 December.** Joe: "I just crafted the Laser Rifle and it auto equipped ... can we change that so it goes into
+my user's held inventory, and hangar inventory if there is no room in held?" Auto-equip was Joe's 16 October decision,
+so the opening's mining laser worked without a trip to the equipment screen; it is gone. `ClaimJobAsync` now puts each
+made item (the non-stackable ones: tools, weapons) into the pockets when the character is docked at the job's station
+and `RoomForAsync` finds room, otherwise the hangar. Docked there only, as `StartJobAsync` reaches into the pockets only
+then: a claim from across the system must not put things in somebody's hands. Stackable outputs (refined materials)
+still go to the hangar, as before; Joe's words were about the rifle, and nothing yet asks otherwise.
+`EquipmentService.EquipIfSlotEmptyAsync` had no other caller and was removed.
+
+- Tests: `ClaimingATool_DockedWithRoom_PutsItInThePockets_NotOn`, `..._WithNoRoomInThePockets_PutsItInTheHangar`,
+  `..._NotDockedThere_PutsItInTheHangar`. Delivering always to the hangar turns the first red; always to the pockets,
+  the second.
+- **Consequence for the opening, not changed:** after "First Tools" the laser is in the pockets, not on, and "Into
+  the Rock" says only "Mine 20 ore". A new player's first swing is refused with "You need a Crude Mining Laser
+  equipped". The step's text (or a hint) is interface wording, so it waits for Joe's word.
+
+## 227 — A weapon equipped in a standalone game was not drawn until the next undock
+
+**Done 14 December.** Joe's crafted rifle went into Weapon 1 while docked and did not appear on his back until he
+undocked. Read from his log: "Equipment: equip 12 into Weapon 1" at 21:28:12, and no "Held weapon ... carries" until
+the undock at 21:28:20. He plays a standalone game (`-game`), which is its own server, and the watch in
+`USpaceMMOCombatComponent::TickComponent` that asks the server to re-read the loadout after an equip ran only on pawns
+*without* authority -- clients of a dedicated server. Here it never ran; the undock re-possessed the pawn, and
+possession re-reads the loadout. The watch now runs on any locally controlled pawn; on the authority,
+`ServerRefreshLoadout` is a direct call. No other guard of the same shape (grep `IsLocallyControlled() && !HasAuthority`).
+
+- Playtest `scenarios/standalone_equip.py` (needs `up --players 1` and `solo 60.0 0 20.3`): the rifle dragged into
+  Weapon 1 by the equipment screen, as a player does. Before: equipped, nothing drawn, "holding nothing that fires".
+  After: drawn 0.1 s after the equip.
+- **Not covered by an automated test**: test worlds have no game instance, so no backend client and no inventory to
+  watch.
+
+## 228 — Third-person shots land off the crosshair
+
+**Done 14 December.** Joe: "the shots while in 3rd person don't match up with the crosshair, they drift off from where
+I'm pointing". `AimPoint` found what was under the crosshair by a collision trace, people and creatures -- not the
+ground, which is the planet's height field and has no collision. With the crosshair on the sand, the aim point was
+160 m down the crosshair's ray, under the ground, and a bolt from the chest toward it met the sand somewhere else.
+It now finds the ground and cover by `ClearDistanceMetres`, the shot's own test.
+
+- Measured, not reasoned: each own shot logs "Aim: the crosshair is on ... m from the camera; the bolt ended ... m
+  from there, ... degrees off the crosshair" (`LogCrosshairMiss`). Playtest `scenarios/aim.py`, aiming level and then
+  down in six steps: before, 0.7-3.2 m and 2.4-6.2 degrees off, worst when steepest; after, at most 0.01 m and 0.02
+  degrees.
+- **Not covered by an automated test**: `AimPoint` needs a player controller's view, which test worlds lack. The
+  playtest is the check; it was red before the fix.
+- People and creatures under the crosshair were already found and are unchanged. Left alone: a shot at something
+  nearer the muzzle than the camera's crosshair point (cover beside the shooter) still stops on that cover, as it should.

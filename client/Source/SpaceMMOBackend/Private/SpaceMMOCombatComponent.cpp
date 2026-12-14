@@ -318,9 +318,11 @@ void USpaceMMOCombatComponent::TickComponent(
 #endif
 
 	// Equipping happens between this client and the API, so the server never hears of it. Whatever changed Weapon 1
-	// -- a double-click, a drag, a claimed rifle going straight into its slot -- this client sees it in its own
-	// inventory, and says so once.
-	if (Pawn != nullptr && Pawn->IsLocallyControlled() && !Pawn->HasAuthority())
+	// -- a double-click, a drag -- this client sees it in its own inventory, and says so once. Any locally controlled
+	// pawn, the authority's included: a standalone game (scripts/play.bat) or a listen host is its own server, and
+	// asking it is a direct call. Watching only pawns without authority left a rifle equipped in a standalone game
+	// undrawn until the next possession re-read the loadout (Joe, 14 December).
+	if (Pawn != nullptr && Pawn->IsLocallyControlled())
 	{
 		if (const USpaceMMOBackendClient* Client = Backend())
 		{
@@ -731,6 +733,39 @@ void USpaceMMOCombatComponent::RequestFire()
 	ServerFire(Aim, Shot);
 }
 
+void USpaceMMOCombatComponent::LogCrosshairMiss(const FVector& BoltEndKilometres) const
+{
+	const APawn* Pawn = Cast<APawn>(GetOwner());
+	const APlayerController* Controller = Pawn != nullptr ? Cast<APlayerController>(Pawn->GetController()) : nullptr;
+	const UWorld* World = GetWorld();
+	const USpaceMMORenderOriginSubsystem* Origin =
+		World != nullptr ? World->GetSubsystem<USpaceMMORenderOriginSubsystem>() : nullptr;
+
+	if (Controller == nullptr || Origin == nullptr)
+	{
+		return;
+	}
+
+	FVector CameraWorld;
+	FRotator CameraRotation;
+	Controller->GetPlayerViewPoint(CameraWorld, CameraRotation);
+
+	const FVector Direction = CameraRotation.Vector();
+	const FVector CameraKilometres = Origin->GetRenderOrigin().Kilometres + CameraWorld / 100000.0;
+
+	ESpaceMMOBoltEnd Under = ESpaceMMOBoltEnd::Air;
+	const double UnderMetres = ClearDistanceMetres(CameraKilometres, Direction, WeaponRangeMetres + 10.0, &Under);
+	const FVector UnderKilometres = CameraKilometres + Direction * UnderMetres / 1000.0;
+
+	const FVector ToEnd = (BoltEndKilometres - CameraKilometres).GetSafeNormal();
+	const double OffDegrees = FMath::RadiansToDegrees(FMath::Acos(FMath::Clamp(FVector::DotProduct(ToEnd, Direction), -1.0, 1.0)));
+
+	UE_LOG(LogSpaceMMOBackend, Log,
+		TEXT("Aim: the crosshair is on %s %.1f m from the camera; the bolt ended %.2f m from there, %.2f degrees off the crosshair."),
+		Under == ESpaceMMOBoltEnd::Air ? TEXT("nothing, out of range,") : LexToString(Under), UnderMetres,
+		FVector::Distance(UnderKilometres, BoltEndKilometres) * 1000.0, OffDegrees);
+}
+
 double USpaceMMOCombatComponent::MillisecondsSinceSent(const int32 Shot) const
 {
 	const double* Sent = ShotSentSeconds.Find(Shot);
@@ -748,6 +783,8 @@ void USpaceMMOCombatComponent::DrawOwnBolt(const FVector& AimPointKilometres)
 	{
 		return;
 	}
+
+	LogCrosshairMiss(Traced.EndKilometres);
 
 	FActorSpawnParameters Spawn;
 	Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
@@ -787,21 +824,11 @@ bool USpaceMMOCombatComponent::AimPoint(FVector& OutKilometres) const
 	// The camera sits behind the shoulder, so its ray has a few metres further to go than the muzzle's.
 	const double ReachMetres = WeaponRangeMetres + 10.0;
 
-	double Nearest = ReachMetres;
-
-	// Buildings and anything else solid under the crosshair.
-	FCollisionQueryParams Params(SCENE_QUERY_STAT(SpaceMMOAim), false, Pawn);
-	FHitResult Hit;
-
-	if (World->LineTraceSingleByObjectType(
-		Hit,
-		CameraWorld,
-		CameraWorld + Direction * ReachMetres * 100.0,
-		FCollisionObjectQueryParams(ECC_TO_BITFIELD(ECC_WorldStatic) | ECC_TO_BITFIELD(ECC_WorldDynamic)),
-		Params))
-	{
-		Nearest = FMath::Min(Nearest, Hit.Distance / 100.0);
-	}
+	// Buildings, and the ground, under the crosshair, by the test the shot itself makes. The ground is the planet's
+	// height field, which has no collision to trace: missing it put the aim point 160 m down the crosshair's ray,
+	// under the sand, and a bolt from the chest toward it met the sand 2-6 degrees off the crosshair (measured 14
+	// December, aim.py).
+	double Nearest = ClearDistanceMetres(CameraKilometres, Direction, ReachMetres);
 
 	// And people, by the same test the server makes.
 	TArray<FSpaceMMOShotTarget> Targets;
