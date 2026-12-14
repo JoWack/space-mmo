@@ -98,6 +98,19 @@ bool FSpaceMMOProtocolParsesTheCreaturesTheApiSendsTest::RunTest(const FString& 
 					Object->GetNumberField(TEXT("chaseMetres")));
 				TestEqual(*FString::Printf(TEXT("%s comes back"), *Key), Kind->RespawnSeconds,
 					static_cast<int32>(Object->GetNumberField(TEXT("respawnSeconds"))));
+
+				// Its attack (task 218), authored as one object and served flat.
+				const TSharedPtr<FJsonObject>* Attack = nullptr;
+
+				if (TestTrue(*FString::Printf(TEXT("%s has an attack"), *Key), Object->TryGetObjectField(TEXT("attack"), Attack)))
+				{
+					TestEqual(*FString::Printf(TEXT("%s attacks with"), *Key), Kind->AttackClip,
+						(*Attack)->GetStringField(TEXT("clip")));
+					TestEqual(*FString::Printf(TEXT("%s's blows take"), *Key), Kind->AttackDamage,
+						static_cast<int32>((*Attack)->GetNumberField(TEXT("damage"))));
+					TestEqual(*FString::Printf(TEXT("%s attacks every"), *Key), Kind->AttackEverySeconds,
+						(*Attack)->GetNumberField(TEXT("everySeconds")));
+				}
 			}
 		}
 

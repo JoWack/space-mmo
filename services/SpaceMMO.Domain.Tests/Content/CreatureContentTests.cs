@@ -15,7 +15,8 @@ public sealed class CreatureContentTests
         Direction: [0.026, 0.0, 1.0], Pad: new GroundPadContent(0.42, 0.15, 0.172));
 
     private static CreatureContent Predator(CreatureTemper temper = CreatureTemper.Hostile) =>
-        new("creature_predator", "Predator", "RooftopPredator", temper, 900, 0.8, 6.0, 20.0, 60.0, 300);
+        new("creature_predator", "Predator", "RooftopPredator", temper, 900, 0.8, 6.0, 20.0, 60.0, 300,
+            KillXp: 110, Attack: new CreatureAttackContent("Rake", 50, 1.4));
 
     /// <summary>A zone whose centre is this many metres west of the city's, along the ground.</summary>
     private static CreatureZoneContent ZoneFromCity(double metres, string creature = "creature_predator")
@@ -104,6 +105,34 @@ public sealed class CreatureContentTests
         };
 
         Assert.Contains(Errors(Pack(creature, ZoneFromCity(1_120.0))), e => e.Message.Contains(fragment, StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void ACreatureWithNoAttackIsRefused()
+    {
+        Assert.Contains(
+            Errors(Pack(Predator() with { Attack = null }, ZoneFromCity(1_120.0))),
+            e => e.Message.Contains("needs an attack", StringComparison.Ordinal));
+    }
+
+    [Theory]
+    [InlineData("", 50, 1.4)]
+    [InlineData("Rake Twice", 50, 1.4)]
+    [InlineData("Rake", 0, 1.4)]
+    [InlineData("Rake", 50, 0.0)]
+    public void AnAttackWithImpossibleNumbersIsRefused(string clip, int damage, double every)
+    {
+        Assert.Contains(
+            Errors(Pack(Predator() with { Attack = new CreatureAttackContent(clip, damage, every) }, ZoneFromCity(1_120.0))),
+            e => e.Message.Contains("Its attack needs", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void NegativeKillXpIsRefused()
+    {
+        Assert.Contains(
+            Errors(Pack(Predator() with { KillXp = -1 }, ZoneFromCity(1_120.0))),
+            e => e.Message.Contains("Kill XP", StringComparison.Ordinal));
     }
 
     [Theory]

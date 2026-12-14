@@ -372,6 +372,23 @@ public static class ContentValidator
             {
                 errors.Add(new ContentError("creature", creature.Key, "Respawn seconds must be positive."));
             }
+
+            if (creature.KillXp < 0)
+            {
+                errors.Add(new ContentError("creature", creature.Key, "Kill XP cannot be negative."));
+            }
+
+            if (creature.Attack is not { } attack)
+            {
+                errors.Add(new ContentError("creature", creature.Key, "It needs an attack."));
+            }
+            else if (string.IsNullOrEmpty(attack.Clip) || !attack.Clip.All(char.IsAsciiLetterOrDigit)
+                || attack.Damage <= 0 || attack.EverySeconds <= 0.0)
+            {
+                errors.Add(new ContentError(
+                    "creature", creature.Key,
+                    "Its attack needs a clip of letters and digits, damage above 0 and seconds between above 0."));
+            }
         }
 
         foreach (CreatureZoneContent zone in pack.CreatureZones)

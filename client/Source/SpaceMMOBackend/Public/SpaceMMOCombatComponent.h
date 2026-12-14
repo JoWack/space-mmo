@@ -89,6 +89,17 @@ public:
 	UFUNCTION(BlueprintPure, Category = "SpaceMMO|Combat")
 	const FString& GetDisplayName() const { return DisplayName; }
 
+	/** The held weapon's skill, e.g. laser_rifle: what its hits, and a creature's kill, pay XP in. Server. */
+	const FString& GetWeaponSkillKey() const { return WeaponSkillKey; }
+
+	/**
+	 * Server: a creature's blow (task 218). Taken off health here, as a hit decided here is, and reported with the fight;
+	 * a blow that kills is a death like any other, with the creature named as the killer.
+	 *
+	 * @param BlowDirection Which way the blow travelled, from the creature toward them: which way they fall.
+	 */
+	void TakeCreatureHit(const FString& CreatureKey, const FString& CreatureName, int32 Damage, const FVector& BlowDirection);
+
 	/** Whether health is known yet. Before the server has asked the API, there is nothing to draw. */
 	bool HasHealth() const { return MaxHealth > 0; }
 
@@ -278,11 +289,20 @@ private:
 		/** Who it reached, when it did. */
 		USpaceMMOCombatComponent* Target = nullptr;
 
+		/** Or the creature it reached (task 218). At most one of the two. */
+		class ASpaceMMOCreatureActor* Creature = nullptr;
+
 		/**
 		 * Who it went through, in the untouchable start of a dodge, before whatever stopped it (task 195): someone it
 		 * would have hit. 0 for nobody; -1 for a character the API does not know.
 		 */
 		int32 DodgedByCharacterId = 0;
+
+		/**
+		 * Who it went through because it may not hurt them, before whatever stopped it (task 218): an ally in the
+		 * way. 0 for nobody.
+		 */
+		int32 SparedCharacterId = 0;
 	};
 
 	/**
@@ -320,8 +340,30 @@ private:
 	/** Server: this character as the rules see them now. */
 	struct FSpaceMMOFighter AsFighter() const;
 
-	/** Server: what dying costs, once the API has the death on record; and the panel, the fall, the locked feet. */
-	void Die(USpaceMMOCombatComponent* Killer, ESpaceMMOFall Fall);
+	/**
+	 * Server: what dying costs, once the API has the death on record; and the panel, the fall, the locked feet.
+	 *
+	 * @param Killer Whom the panel names: a character, or a creature (218). Empty for nobody.
+	 * @param KillerCharacterId 0 when the killer was not a character.
+	 */
+	void Die(const FString& Killer, int32 KillerCharacterId, ESpaceMMOFall Fall);
+
+	/** Server: a shot that reached a creature (task 218), judged here whether or not hits on characters are. */
+	void HitCreature(const FTracedShot& Traced, int32 Shot, const FString& Through);
+
+	/**
+	 * Every creature a shot from here might meet, as a capsule lying along it, nearest first along Direction: the
+	 * distance to the first, in metres, or negative for none. Which one, if any, in OutCreature.
+	 */
+	double NearestCreature(const FVector& FromKilometres, const FVector& Direction, double RangeMetres,
+		class ASpaceMMOCreatureActor*& OutCreature) const;
+
+	/**
+	 * Whether this one's shot, fired from there, may hurt the other at all; someone it may not does not stop it
+	 * (task 218). On the server that decides hits, by the rules it judges them by. Anywhere else -- the shooter's
+	 * own screen, which has no rules -- by faction alone, as friendly fire is never legal anywhere.
+	 */
+	bool MayHurt(const USpaceMMOCombatComponent& Other, const FVector& FromKilometres) const;
 
 	/** Client: where the crosshair points, in system kilometres, out to the weapon's range past the muzzle. */
 	bool AimPoint(FVector& OutKilometres) const;
@@ -384,8 +426,13 @@ private:
 	int32 WeaponDamage = 0;
 	FString WeaponSkillKey;
 
-	/** Server: their side and whether protection covers them, from the API. */
+	/**
+	 * Their side, from the API; replicated so the shooter's own screen draws a shot through an ally as the server
+	 * decides it (task 218). Whether protection covers them is the server's alone.
+	 */
+	UPROPERTY(Replicated)
 	EBackendFaction Faction = EBackendFaction::A;
+
 	bool bProtected = false;
 
 	/**

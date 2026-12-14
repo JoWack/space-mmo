@@ -65,6 +65,15 @@ public:
 	 */
 	void NoteHit(const FBackendFightReportHit& Hit);
 
+	/** A creature killed, and whom it pays (task 218): in the next report, sent at once like any death. */
+	void NoteCreatureKill(const FBackendFightReportCreatureKill& Kill);
+
+	/**
+	 * A character a creature killed (task 218): a death like any other, so what it costs and the respawn wait for the
+	 * API to have it, as they do for a killing hit.
+	 */
+	void NoteKilledByCreature(const FBackendFightReportKilledByCreature& Killed);
+
 	/** A fighter's health as it now stands, for the next report: the last word for each character is what is sent. */
 	void NoteFighter(int32 CharacterId, int32 Health, const FDateTime& LastCombatAt);
 
@@ -79,6 +88,8 @@ public:
 
 	/** What is waiting for the next report, for the tests and the log. */
 	int32 GetPendingHits() const { return PendingHits.Num(); }
+
+	int32 GetPendingCreatureKills() const { return PendingCreatureKills.Num(); }
 
 	/** Whether a report is out and not yet answered, or failed and waiting to go again. */
 	bool IsReportInFlight() const { return InFlight.IsSet() || Failed.IsSet(); }
@@ -109,6 +120,13 @@ private:
 	TArray<FBackendFightReportHit> PendingHits;
 
 	TMap<int32, FBackendFightReportFighter> PendingFighters;
+
+	TArray<FBackendFightReportCreatureKill> PendingCreatureKills;
+
+	TArray<FBackendFightReportKilledByCreature> PendingKilledByCreatures;
+
+	/** The deaths a report carries, by a character's hand or a creature's. */
+	static TArray<int32> DeathsIn(const FBackendFightReport& Report);
 
 	/** The report sent and not yet answered, kept whole to be sent again unchanged. */
 	TOptional<FBackendFightReport> InFlight;

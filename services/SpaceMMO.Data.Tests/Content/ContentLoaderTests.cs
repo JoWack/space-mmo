@@ -300,7 +300,9 @@ public sealed class ContentLoaderTests(DatabaseFixture fixture) : IAsyncLifetime
                 authored,
                 new CreatureContent(
                     stored.Key, stored.Name, stored.Asset, stored.Temper, stored.Health, stored.WalkMetresPerSecond,
-                    stored.RunMetresPerSecond, stored.NoticeMetres, stored.ChaseMetres, stored.RespawnSeconds));
+                    stored.RunMetresPerSecond, stored.NoticeMetres, stored.ChaseMetres, stored.RespawnSeconds,
+                    stored.KillXp,
+                    new CreatureAttackContent(stored.AttackClip, stored.AttackDamage, stored.AttackEverySeconds)));
         }
 
         foreach (CreatureZoneContent authored in pack.CreatureZones)

@@ -143,6 +143,10 @@ public sealed record RaceResponse(
 /// </remarks>
 /// <summary>A kind of creature, as content authors it (task 216).</summary>
 /// <param name="Temper">Hostile, Neutral or Skittish, by name.</param>
+/// <param name="AttackClip">
+/// Its plain attack (task 218): the clip, what each blow takes off, and seconds from one to the next. What its kill pays
+/// is not here: XP is the API's to pay, not the game server's to say.
+/// </param>
 public sealed record CreatureKindResponse(
     string Key,
     string Name,
@@ -153,7 +157,10 @@ public sealed record CreatureKindResponse(
     double RunMetresPerSecond,
     double NoticeMetres,
     double ChaseMetres,
-    int RespawnSeconds);
+    int RespawnSeconds,
+    string AttackClip,
+    int AttackDamage,
+    double AttackEverySeconds);
 
 /// <summary>Where creatures of one kind live (task 216).</summary>
 /// <param name="BodyKey">The body, by key: what a planet actor knows itself by.</param>
@@ -219,7 +226,10 @@ public static class WorldEndpoints
                 k.RunMetresPerSecond,
                 k.NoticeMetres,
                 k.ChaseMetres,
-                k.RespawnSeconds))
+                k.RespawnSeconds,
+                k.AttackClip,
+                k.AttackDamage,
+                k.AttackEverySeconds))
             .ToList();
 
         List<CreatureZoneResponse> zones = await database.CreatureZones

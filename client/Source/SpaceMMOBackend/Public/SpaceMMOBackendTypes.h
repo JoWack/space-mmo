@@ -1501,11 +1501,44 @@ struct FBackendFightReportFighter
  * What a game server's fight did since its last report (ADR-0018 point 3), under the id it gave it: sent again with
  * the same id, it is applied once.
  */
+/** Someone a creature's kill pays, and the weapon skill they last hurt it with (task 218). */
+struct FBackendFightReportPayee
+{
+	int32 CharacterId = 0;
+	FString WeaponSkillKey;
+
+	bool operator==(const FBackendFightReportPayee& Other) const
+	{
+		return CharacterId == Other.CharacterId && WeaponSkillKey == Other.WeaponSkillKey;
+	}
+};
+
+/**
+ * A creature killed (task 218): its kind, when (UTC), and everyone who hurt it since it was last whole. The API pays
+ * each the kind's kill XP; how much is content's, not the game server's to say.
+ */
+struct FBackendFightReportCreatureKill
+{
+	FString CreatureKey;
+	FDateTime At;
+	TArray<FBackendFightReportPayee> Payees;
+};
+
+/** A character a creature killed (task 218), when (UTC). */
+struct FBackendFightReportKilledByCreature
+{
+	int32 CharacterId = 0;
+	FString CreatureKey;
+	FDateTime At;
+};
+
 struct FBackendFightReport
 {
 	FGuid Id;
 	TArray<FBackendFightReportHit> Hits;
 	TArray<FBackendFightReportFighter> Fighters;
+	TArray<FBackendFightReportCreatureKill> CreatureKills;
+	TArray<FBackendFightReportKilledByCreature> KilledByCreatures;
 };
 
 /** What a report did: each fighter's maximum health after it, and the deaths it recorded. */
@@ -1517,8 +1550,14 @@ struct FBackendFightReportAnswer
 	bool bRepeat = false;
 
 	TMap<int32, int32> MaxHealthByCharacter;
+
+	/** Characters it recorded dead, by another's hand or a creature's. */
 	TArray<int32> Deaths;
+
 	TArray<int32> Unknown;
+
+	/** Kinds of creature it named that the API's content does not have, whose kills paid nothing (task 218). */
+	TArray<FString> UnknownCreatures;
 };
 
 /** What stamina a character spent earned, and the pool their stamina level now gives them (task 101). */
@@ -1715,6 +1754,14 @@ struct SPACEMMOBACKEND_API FBackendCreatureKind
 	double ChaseMetres = 0.0;
 
 	int32 RespawnSeconds = 0;
+
+	/**
+	 * Its plain attack (task 218): the clip, what each blow takes off and seconds from the start of one to the next.
+	 * When each blow lands is the clip's (ASpaceMMOCreatureActor::ClipBlowSeconds).
+	 */
+	FString AttackClip;
+	int32 AttackDamage = 0;
+	double AttackEverySeconds = 0.0;
 };
 
 /** Where creatures of one kind live, from /world/creatures (task 216). */

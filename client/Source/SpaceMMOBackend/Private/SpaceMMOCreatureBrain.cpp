@@ -85,6 +85,48 @@ namespace SpaceMMOCreatureBrain
 	}
 }
 
+void FCreatureWounds::Add(const uint32 Id, const int32 CharacterId, const FString& WeaponSkillKey, const int32 Damage)
+{
+	FWound* const Known = Wounds.FindByPredicate([Id](const FWound& Each) { return Each.Id == Id; });
+	FWound& Wound = Known != nullptr ? *Known : Wounds.AddDefaulted_GetRef();
+
+	Wound.Id = Id;
+	Wound.CharacterId = CharacterId;
+	Wound.WeaponSkillKey = WeaponSkillKey;
+	Wound.Damage += FMath::Max(0, Damage);
+}
+
+uint32 FCreatureWounds::Angriest(const TConstArrayView<FCreatureSighting> Sightings) const
+{
+	const FWound* Best = nullptr;
+
+	for (const FWound& Each : Wounds)
+	{
+		if ((Best == nullptr || Each.Damage > Best->Damage) && SpaceMMOCreatureBrain::Find(Sightings, Each.Id) != nullptr)
+		{
+			Best = &Each;
+		}
+	}
+
+	return Best != nullptr ? Best->Id : 0;
+}
+
+TArray<FBackendFightReportPayee> FCreatureWounds::Payees() const
+{
+	TArray<FBackendFightReportPayee> Paid;
+
+	for (const FWound& Each : Wounds)
+	{
+		if (Each.CharacterId != 0
+			&& !Paid.ContainsByPredicate([&Each](const FBackendFightReportPayee& P) { return P.CharacterId == Each.CharacterId; }))
+		{
+			Paid.Add({Each.CharacterId, Each.WeaponSkillKey});
+		}
+	}
+
+	return Paid;
+}
+
 double FCreatureBrain::GroundMetres(const FVector& A, const FVector& B, const double BodyRadiusMetres)
 {
 	// atan2 of the cross and dot products rather than acos of the dot: exact for points a few centimetres apart on a
@@ -224,6 +266,16 @@ ECreatureEvent FCreatureBrain::Decide(
 
 	if (Mind.Mode == ECreatureMode::Chase)
 	{
+		ECreatureEvent Event = ECreatureEvent::None;
+
+		// Whoever has hurt it most, if it can see them, is whom it goes for (218): the one it noticed first, or one who
+		// has gone, gives way to them.
+		if (Mind.AngryAt != 0 && Mind.AngryAt != Mind.TargetId && Find(Sightings, Mind.AngryAt) != nullptr)
+		{
+			Mind.TargetId = Mind.AngryAt;
+			Event = ECreatureEvent::Angered;
+		}
+
 		const FCreatureSighting* const Target = Find(Sightings, Mind.TargetId);
 
 		// Gone: left the body, died, logged out. Home, as if it had given up.
@@ -233,18 +285,49 @@ ECreatureEvent FCreatureBrain::Decide(
 			return ECreatureEvent::LostThem;
 		}
 
-		// Standing beside them: it turns to face them, and stays put until they are a margin beyond its reach.
-		if (Mind.Gait == ECreatureGait::Still
-			&& GroundMetres(Mind.Direction, Target->Direction, R) <= ArmsLengthMetres + RejoinMetres)
+		const double Apart = GroundMetres(Mind.Direction, Target->Direction, R);
+		const FVector Toward = TangentToward(Mind.Direction, Target->Direction);
+
+		Mind.SecondsToAttack = FMath::Max(0.0, Mind.SecondsToAttack - DeltaSeconds);
+
+		// Attacking: it stands its ground, turning to follow them, until the clip is done.
+		if (Mind.SecondsHeld > 0.0)
 		{
-			const FVector Toward = TangentToward(Mind.Direction, Target->Direction);
+			Mind.SecondsHeld -= DeltaSeconds;
+			Mind.Gait = ECreatureGait::Still;
+			Mind.SecondsUnmoved = SettleSeconds;
 
 			if (!Toward.IsZero())
 			{
 				Mind.Heading = Toward;
 			}
 
-			return ECreatureEvent::None;
+			return Event;
+		}
+
+		if (Kind.AttackEverySeconds > 0.0 && Mind.SecondsToAttack <= 0.0 && Apart <= AttackReachMetres)
+		{
+			Mind.SecondsToAttack = Kind.AttackEverySeconds;
+			Mind.Gait = ECreatureGait::Still;
+			Mind.SecondsUnmoved = SettleSeconds;
+
+			if (!Toward.IsZero())
+			{
+				Mind.Heading = Toward;
+			}
+
+			return ECreatureEvent::Attack;
+		}
+
+		// Standing beside them: it turns to face them, and stays put until they are a margin beyond its reach.
+		if (Mind.Gait == ECreatureGait::Still && Apart <= ArmsLengthMetres + RejoinMetres)
+		{
+			if (!Toward.IsZero())
+			{
+				Mind.Heading = Toward;
+			}
+
+			return Event;
 		}
 
 		// Running at them, or after them: it keeps running until it has had nothing to do for a moment, so a frame in
@@ -254,7 +337,7 @@ ECreatureEvent FCreatureBrain::Decide(
 
 		Mind.SecondsUnmoved = Moved > SettleBelowMetresPerSecond * DeltaSeconds ? 0.0 : Mind.SecondsUnmoved + DeltaSeconds;
 		Mind.Gait = Mind.SecondsUnmoved >= SettleSeconds ? ECreatureGait::Still : ECreatureGait::Run;
-		return ECreatureEvent::None;
+		return Event;
 	}
 
 	if (Mind.Mode == ECreatureMode::Flee)
@@ -278,6 +361,17 @@ ECreatureEvent FCreatureBrain::Decide(
 
 		Mind.Gait = ECreatureGait::Run;
 		return ECreatureEvent::None;
+	}
+
+	// Pausing or wandering, and hurt by someone it can see: it goes for them, or runs from them (218). A neutral one
+	// fights back; a hostile one hurt from beyond its notice comes anyway.
+	if (Mind.AngryAt != 0 && Find(Sightings, Mind.AngryAt) != nullptr)
+	{
+		Mind.TargetId = Mind.AngryAt;
+		Mind.Gait = ECreatureGait::Run;
+		Mind.SecondsUnmoved = 0.0;
+		Mind.Mode = Kind.Temper == EBackendCreatureTemper::Skittish ? ECreatureMode::Flee : ECreatureMode::Chase;
+		return ECreatureEvent::Angered;
 	}
 
 	// Pausing or wandering: is anyone near enough to notice?

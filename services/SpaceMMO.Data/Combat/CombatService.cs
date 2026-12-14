@@ -114,10 +114,29 @@ public sealed record FightReportHit(
 /// <summary>A fighter's health as the game server holds it: as of <paramref name="LastCombatAt"/>.</summary>
 public sealed record FightReportFighter(int CharacterId, int Health, DateTimeOffset LastCombatAt);
 
+/// <summary>Someone a creature's kill pays, and the weapon they last hurt it with (task 218).</summary>
+public sealed record FightReportPayee(int CharacterId, string WeaponSkillKey);
+
+/// <summary>
+/// A creature killed (task 218): which kind, when, and everyone who hurt it since it was last whole. Each is paid the
+/// kind's kill XP; how much is content's, never the game server's to say.
+/// </summary>
+public sealed record FightReportCreatureKill(string CreatureKey, DateTimeOffset At, IReadOnlyList<FightReportPayee> Payees);
+
+/// <summary>A character a creature killed (task 218): a death like any other, with a creature for its killer.</summary>
+public sealed record FightReportKilledByCreature(int CharacterId, string CreatureKey, DateTimeOffset At);
+
 /// <summary>
 /// Everything a game server's fight did since its last report (ADR-0018 point 3), under the id it gave it.
 /// </summary>
-public sealed record FightReport(Guid Id, IReadOnlyList<FightReportHit> Hits, IReadOnlyList<FightReportFighter> Fighters);
+public sealed record FightReport(Guid Id, IReadOnlyList<FightReportHit> Hits, IReadOnlyList<FightReportFighter> Fighters)
+{
+    /// <summary>Creatures killed (task 218).</summary>
+    public IReadOnlyList<FightReportCreatureKill> CreatureKills { get; init; } = [];
+
+    /// <summary>Characters killed by creatures (task 218).</summary>
+    public IReadOnlyList<FightReportKilledByCreature> KilledByCreatures { get; init; } = [];
+}
 
 /// <summary>What a fighter's maximum health is after the report: constitution may have levelled.</summary>
 public sealed record FighterAfterReport(int CharacterId, int MaxHealth);
@@ -128,7 +147,14 @@ public sealed record FighterAfterReport(int CharacterId, int MaxHealth);
 /// </summary>
 /// <param name="Unknown">Characters the report named that do not exist, whose parts were left out.</param>
 public sealed record FightReportResult(
-    bool Repeat, IReadOnlyList<FighterAfterReport> Fighters, IReadOnlyList<int> Deaths, IReadOnlyList<int> Unknown);
+    bool Repeat, IReadOnlyList<FighterAfterReport> Fighters, IReadOnlyList<int> Deaths, IReadOnlyList<int> Unknown)
+{
+    /// <summary>
+    /// Kinds of creature a kill named that content does not have (task 218), whose kills paid nothing. A death by one
+    /// is still recorded: the character is dead whatever killed them.
+    /// </summary>
+    public IReadOnlyList<string> UnknownCreatures { get; init; } = [];
+}
 
 /// <summary>What spending stamina earned (task 101): the XP, and the stamina level and pool it left.</summary>
 public sealed record StaminaSpentResult(long XpAwarded, int Level, int MaxStamina);
@@ -505,9 +531,18 @@ public sealed class CombatService(SpaceMmoDbContext database)
         [
             .. report.Hits.SelectMany(h => new[] { h.AttackerCharacterId, h.TargetCharacterId })
                 .Concat(report.Fighters.Select(f => f.CharacterId))
+                .Concat(report.CreatureKills.SelectMany(k => k.Payees.Select(p => p.CharacterId)))
+                .Concat(report.KilledByCreatures.Select(k => k.CharacterId))
                 .Distinct()
                 .Order(),
         ];
+
+        string[] creatureKeys = [.. report.CreatureKills.Select(k => k.CreatureKey).Distinct()];
+
+        Dictionary<string, int> killXp = await _database.CreatureKinds
+            .AsNoTracking()
+            .Where(k => creatureKeys.Contains(k.Key))
+            .ToDictionaryAsync(k => k.Key, k => k.KillXp, StringComparer.Ordinal, cancellationToken);
 
         IReadOnlyList<Skill> skills = await _database.Skills.AsNoTracking().OrderBy(s => s.Id).ToListAsync(cancellationToken);
         Rules? rules = await RulesAsync(cancellationToken);
@@ -584,6 +619,37 @@ public sealed class CombatService(SpaceMmoDbContext database)
             }
         }
 
+        // Creatures' kills pay everyone who hurt them, once each however often they are named.
+        foreach (FightReportCreatureKill kill in report.CreatureKills.OrderBy(k => k.At))
+        {
+            if (!killXp.TryGetValue(kill.CreatureKey, out int xp))
+            {
+                continue;
+            }
+
+            foreach (FightReportPayee payee in kill.Payees.DistinctBy(p => p.CharacterId))
+            {
+                if (characters.ContainsKey(payee.CharacterId) && skills.Any(s => s.Key == payee.WeaponSkillKey))
+                {
+                    AwardWeaponXp(skills, payee.CharacterId, payee.WeaponSkillKey, xp);
+                }
+            }
+        }
+
+        foreach (FightReportKilledByCreature killed in report.KilledByCreatures.OrderBy(k => k.At))
+        {
+            if (!characters.TryGetValue(killed.CharacterId, out Character? target))
+            {
+                continue;
+            }
+
+            int system = rules?.StarSystemId
+                ?? await _database.StarSystems.OrderBy(s => s.Id).Select(s => s.Id).FirstAsync(cancellationToken);
+
+            DeathCostService.RecordDeath(_database, target, null, system, killed.At, killed.CreatureKey);
+            deaths.Add(target.Id);
+        }
+
         foreach (FightReportFighter fighter in report.Fighters)
         {
             if (characters.TryGetValue(fighter.CharacterId, out Character? character))
@@ -604,7 +670,10 @@ public sealed class CombatService(SpaceMmoDbContext database)
                         .SingleOrDefault(s => s.CharacterId == id && s.SkillId == constitutionId)?.Xp ?? 0)))),
             ],
             deaths,
-            [.. named.Except(present)]);
+            [.. named.Except(present)])
+        {
+            UnknownCreatures = [.. creatureKeys.Except(killXp.Keys).Order(StringComparer.Ordinal)],
+        };
 
         RecordApplied(report.Id, FightReportKind, result, clock.GetUtcNow());
 
@@ -803,12 +872,27 @@ public sealed class CombatService(SpaceMmoDbContext database)
     {
         Skill used = skills.Single(s => s.Key == weaponSkillKey);
 
-        if (used.AsWeapon() is not { } usedWeapon || used.XpPerHundredDamage is not int rate)
+        if (used.XpPerHundredDamage is not int rate)
         {
             return 0;
         }
 
-        long xp = CombatXp.ForDamage(damage, rate);
+        return AwardWeaponXp(skills, characterId, weaponSkillKey, CombatXp.ForDamage(damage, rate));
+    }
+
+    /// <summary>
+    /// Weapon XP, however it was earned -- a hit's damage, a creature's kill (task 218) -- shared with the weapon's
+    /// siblings (ADR-0015), and constitution's third on top (ADR-0017).
+    /// </summary>
+    /// <returns>What the weapon used kept.</returns>
+    private long AwardWeaponXp(IReadOnlyList<Skill> skills, int characterId, string weaponSkillKey, long xp)
+    {
+        Skill used = skills.Single(s => s.Key == weaponSkillKey);
+
+        if (used.AsWeapon() is not { } usedWeapon)
+        {
+            return 0;
+        }
 
         IReadOnlyDictionary<string, long> shares = WeaponXp.Share(
             usedWeapon, xp, skills.Select(s => s.AsWeapon()).OfType<WeaponSkill>());

@@ -11,6 +11,7 @@
 #include "SpaceMMOBackendLog.h"
 #include "SpaceMMOCharacterPawn.h"
 #include "SpaceMMOCombatComponent.h"
+#include "SpaceMMOFightSubsystem.h"
 #include "SpaceMMOPlanetActor.h"
 #include "SpaceMMOPlanetTerrain.h"
 #include "SpaceMMORenderOrigin.h"
@@ -87,6 +88,10 @@ namespace SpaceMMOCreature
 			return TEXT("has lost whom it chased and runs home");
 		case ECreatureEvent::Home:
 			return TEXT("is home");
+		case ECreatureEvent::Angered:
+			return TEXT("is angered by");
+		case ECreatureEvent::Attack:
+			return TEXT("attacks");
 		default:
 			return TEXT("");
 		}
@@ -127,6 +132,12 @@ void ASpaceMMOCreatureActor::GetLifetimeReplicatedProps(TArray<FLifetimeProperty
 	DOREPLIFETIME(ASpaceMMOCreatureActor, Direction);
 	DOREPLIFETIME(ASpaceMMOCreatureActor, Heading);
 	DOREPLIFETIME(ASpaceMMOCreatureActor, Gait);
+	DOREPLIFETIME(ASpaceMMOCreatureActor, DisplayName);
+	DOREPLIFETIME(ASpaceMMOCreatureActor, Health);
+	DOREPLIFETIME(ASpaceMMOCreatureActor, MaxHealth);
+	DOREPLIFETIME(ASpaceMMOCreatureActor, bDead);
+	DOREPLIFETIME(ASpaceMMOCreatureActor, bGone);
+	DOREPLIFETIME(ASpaceMMOCreatureActor, Quarry);
 }
 
 void ASpaceMMOCreatureActor::StartOnServer(const FBackendCreatureKind& InKind, const FBackendCreatureZone& InZone,
@@ -141,6 +152,9 @@ void ASpaceMMOCreatureActor::StartOnServer(const FBackendCreatureKind& InKind, c
 
 	Asset = InKind.Asset;
 	BodyKey = InZone.BodyKey;
+	DisplayName = InKind.Name;
+	MaxHealth = FMath::Max(InKind.Health, 1);
+	Health = MaxHealth;
 
 	Mind.Direction = Start.GetSafeNormal();
 	Mind.Heading = FCreatureBrain::TangentToward(Mind.Direction, Zone.Centre);
@@ -205,6 +219,58 @@ double ASpaceMMOCreatureActor::ClipMetresPerSecond(const FString& InAsset, const
 	}
 
 	return 0.0;
+}
+
+double ASpaceMMOCreatureActor::ClipSeconds(const FString& InAsset, const FString& InClip)
+{
+	// tools/creatures/predator_animate.py's CLIPS: the first number of each.
+	if (InAsset == TEXT("RooftopPredator"))
+	{
+		static const TMap<FString, double> Lengths = {
+			{TEXT("Idle"), 2.0}, {TEXT("Walk"), 1.0}, {TEXT("Run"), 0.6}, {TEXT("Rake"), 1.0},
+			{TEXT("Pounce"), 1.9}, {TEXT("Bite"), 0.9}, {TEXT("Hurt"), 0.5}, {TEXT("Die"), 1.6}};
+
+		return Lengths.FindRef(InClip);
+	}
+
+	return 0.0;
+}
+
+TArray<double> ASpaceMMOCreatureActor::ClipBlowSeconds(const FString& InAsset, const FString& InClip)
+{
+	// tools/creatures/predator_animate.py: "Rake": {"hit_left": 0.30, "hit_right": 0.55}, "Bite": {"hit": 0.35}.
+	if (InAsset == TEXT("RooftopPredator"))
+	{
+		if (InClip == TEXT("Rake"))
+		{
+			return {0.30, 0.55};
+		}
+
+		if (InClip == TEXT("Bite"))
+		{
+			return {0.35};
+		}
+	}
+
+	return {};
+}
+
+bool ASpaceMMOCreatureActor::ShotShapeOf(const FString& InAsset, FCreatureShotShape& Out)
+{
+	// Fitted to the imported skeleton, and kept there by SpaceMMO.Creature.ShotShapeFitsThePredator: the pelvis starts
+	// 0.36 m behind its feet, the head runs 0.68 to 0.98 m in front, the spine is 0.84 m up and it is 1.08 m at the
+	// shoulder. The capsule runs from the rump to the snout, its tail left out.
+	if (InAsset == TEXT("RooftopPredator"))
+	{
+		Out.BackMetres = 0.25;
+		Out.FrontMetres = 0.75;
+		Out.HeightMetres = 0.78;
+		Out.RadiusMetres = 0.30;
+
+		return true;
+	}
+
+	return false;
 }
 
 float ASpaceMMOCreatureActor::GaitPlayRate(const FString& InAsset, const FString& InClip, const double MetresPerSecond)
@@ -336,9 +402,29 @@ void ASpaceMMOCreatureActor::ThinkOnServer(const double DeltaSeconds)
 	const FPlanetConfig PlanetConfig = Here->GetPlanetConfig();
 	const double RadiusMetres = PlanetConfig.RadiusKilometres * 1000.0;
 
+	// Dead: it lies where it fell, is gone after a while, and comes back whole a respawn time after the kill.
+	if (bDead)
+	{
+		SecondsDead += DeltaSeconds;
+
+		if (!bGone && SecondsDead >= CorpseSeconds)
+		{
+			bGone = true;
+			SetActorHiddenInGame(true);
+		}
+
+		if (SecondsDead >= FMath::Max(Kind.RespawnSeconds, 1))
+		{
+			Revive(RadiusMetres);
+		}
+
+		return;
+	}
+
 	// Everyone on foot on this body, alive, and on the ground rather than in a ship above it.
 	TArray<FCreatureSighting, TInlineAllocator<16>> Sightings;
 	TMap<uint32, FString> Names;
+	TMap<uint32, ASpaceMMOCharacterPawn*> Pawns;
 
 	for (TActorIterator<ASpaceMMOCharacterPawn> It(GetWorld()); It; ++It)
 	{
@@ -358,6 +444,7 @@ void ASpaceMMOCreatureActor::ThinkOnServer(const double DeltaSeconds)
 
 		Sightings.Add({It->GetUniqueID(), Offset.GetSafeNormal()});
 		Names.Add(It->GetUniqueID(), Combat != nullptr ? Combat->GetDisplayName() : It->GetName());
+		Pawns.Add(It->GetUniqueID(), *It);
 	}
 
 	// The others on this body, to keep out of their way.
@@ -365,15 +452,48 @@ void ASpaceMMOCreatureActor::ThinkOnServer(const double DeltaSeconds)
 
 	for (TActorIterator<ASpaceMMOCreatureActor> It(GetWorld()); It; ++It)
 	{
-		if (*It != this && It->BodyKey == BodyKey)
+		if (*It != this && It->BodyKey == BodyKey && !It->bDead)
 		{
 			Kin.Add(It->Direction);
 		}
 	}
 
+	// Whoever has hurt it most, of those it can see. Going home, it notices nobody.
+	Mind.AngryAt = Mind.Mode == ECreatureMode::Return ? 0 : Wounds.Angriest(Sightings);
+
 	const uint32 Before = Mind.TargetId;
 	const ECreatureEvent Event =
 		FCreatureBrain::Step(Mind, Zone, Kind, RadiusMetres, Sightings, Kin, Random, DeltaSeconds);
+
+	if (Event == ECreatureEvent::Attack)
+	{
+		const TArray<double> Blows = ClipBlowSeconds(Asset, Kind.AttackClip);
+		const double Length = ClipSeconds(Asset, Kind.AttackClip);
+
+		// A clip nobody has timed lands its one blow at once, rather than none at all.
+		BlowsDue = Blows.IsEmpty() ? TArray<double>{0.0} : Blows;
+		BlowsOn = Mind.TargetId;
+		Mind.SecondsHeld = Length > 0.0 ? Length : 0.5;
+
+		MulticastPlay(Kind.AttackClip);
+	}
+	else if (Event == ECreatureEvent::Home)
+	{
+		// The leash: whole again, and nobody's quarry.
+		if (Health < MaxHealth || !Wounds.Wounds.IsEmpty())
+		{
+			UE_LOG(LogSpaceMMOBackend, Log, TEXT("Creature: %s #%d of %s is whole again (%d/%d), and forgets who hurt it."),
+				*Asset, Index, *ZoneKey, Health, MaxHealth);
+		}
+
+		Health = MaxHealth;
+		Wounds.Forget();
+	}
+
+	if (Event == ECreatureEvent::GaveUp || Event == ECreatureEvent::LostThem)
+	{
+		BlowsDue.Reset();
+	}
 
 	if (Event != ECreatureEvent::None)
 	{
@@ -381,20 +501,235 @@ void ASpaceMMOCreatureActor::ThinkOnServer(const double DeltaSeconds)
 		const uint32 Whom = Mind.TargetId != 0 ? Mind.TargetId : Before;
 		const FCreatureSighting* const Them = Sightings.FindByPredicate(
 			[Whom](const FCreatureSighting& Each) { return Each.Id == Whom; });
+		const bool bNamed = Event == ECreatureEvent::Noticed || Event == ECreatureEvent::Startled
+			|| Event == ECreatureEvent::Angered || Event == ECreatureEvent::Attack;
 
 		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Creature: %s #%d of %s %s%s%s, %.1f m from home%s."),
 			*Asset, Index, *ZoneKey, SpaceMMOCreature::EventName(Event),
-			(Event == ECreatureEvent::Noticed || Event == ECreatureEvent::Startled) ? TEXT(" ") : TEXT(""),
-			(Event == ECreatureEvent::Noticed || Event == ECreatureEvent::Startled) ? *Names.FindRef(Whom) : TEXT(""),
+			bNamed ? TEXT(" ") : TEXT(""),
+			bNamed ? *Names.FindRef(Whom) : TEXT(""),
 			FCreatureBrain::GroundMetres(Mind.Direction, Zone.Centre, RadiusMetres),
 			Them != nullptr
 				? *FString::Printf(TEXT(", them %.1f m away"), FCreatureBrain::GroundMetres(Mind.Direction, Them->Direction, RadiusMetres))
 				: TEXT(""));
 	}
 
+	LandBlows(DeltaSeconds, Pawns, RadiusMetres);
+
 	Direction = Mind.Direction;
 	Heading = Mind.Heading;
 	Gait = static_cast<uint8>(Mind.Gait);
+	Quarry = Mind.Mode == ECreatureMode::Chase ? Pawns.FindRef(Mind.TargetId) : nullptr;
+}
+
+void ASpaceMMOCreatureActor::LandBlows(
+	const double DeltaSeconds, const TMap<uint32, ASpaceMMOCharacterPawn*>& Pawns, const double RadiusMetres)
+{
+	for (int32 Blow = BlowsDue.Num() - 1; Blow >= 0; --Blow)
+	{
+		BlowsDue[Blow] -= DeltaSeconds;
+
+		if (BlowsDue[Blow] > 0.0)
+		{
+			continue;
+		}
+
+		BlowsDue.RemoveAt(Blow);
+
+		ASpaceMMOCharacterPawn* const Pawn = Pawns.FindRef(BlowsOn);
+		USpaceMMOCombatComponent* const Combat = Pawn != nullptr ? Pawn->FindComponentByClass<USpaceMMOCombatComponent>() : nullptr;
+
+		if (Combat == nullptr || Combat->IsDead())
+		{
+			continue;
+		}
+
+		const ASpaceMMOPlanetActor* const Here = FindPlanet();
+		const FVector TheirDirection = Here != nullptr
+			? (Pawn->GetSystemPosition().Kilometres - Here->GetPlanetConfig().Centre.Kilometres).GetSafeNormal()
+			: FVector::ZeroVector;
+		const double Apart = FCreatureBrain::GroundMetres(Mind.Direction, TheirDirection, RadiusMetres);
+
+		if (Apart > FCreatureBrain::BlowReachMetres)
+		{
+			UE_LOG(LogSpaceMMOBackend, Log, TEXT("Creature: %s #%d's blow falls short of %s, %.1f m away."),
+				*Asset, Index, *Combat->GetDisplayName(), Apart);
+
+			continue;
+		}
+
+		// A roll's untouchable start beats a blow as it beats a shot (ADR-0017): the counter capital.md promises.
+		if (Pawn->IsUntouchable())
+		{
+			UE_LOG(LogSpaceMMOBackend, Log, TEXT("Creature: %s #%d's blow goes through %s, dodging and untouchable."),
+				*Asset, Index, *Combat->GetDisplayName());
+
+			continue;
+		}
+
+		const FVector Along = FCreatureBrain::TangentToward(Mind.Direction, TheirDirection);
+
+		Combat->TakeCreatureHit(Kind.Key, DisplayName, Kind.AttackDamage, Along.IsZero() ? Mind.Heading : Along);
+	}
+}
+
+FCreatureHitResult ASpaceMMOCreatureActor::TakeHit(const USpaceMMOCombatComponent& From, const int32 Damage)
+{
+	FCreatureHitResult Result;
+
+	if (!HasAuthority() || bDead || Kind.Key.IsEmpty() || Damage <= 0)
+	{
+		Result.HealthAfter = Health;
+		return Result;
+	}
+
+	Result.Dealt = FMath::Min(Damage, Health);
+	Health -= Result.Dealt;
+	Result.HealthAfter = Health;
+	Result.bKilled = Health <= 0;
+
+	const AActor* const Shooter = From.GetOwner();
+
+	Wounds.Add(Shooter != nullptr ? Shooter->GetUniqueID() : 0, From.GetCharacterId(), From.GetWeaponSkillKey(), Result.Dealt);
+
+	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Creature: %s #%d of %s takes %d from %s, left on %d/%d%s."),
+		*Asset, Index, *ZoneKey, Result.Dealt, *From.GetDisplayName(), Health, MaxHealth,
+		Result.bKilled ? TEXT(", and dies") : TEXT(""));
+
+	if (!Result.bKilled)
+	{
+		return Result;
+	}
+
+	FBackendFightReportCreatureKill Kill;
+	Kill.CreatureKey = Kind.Key;
+	Kill.At = FDateTime::UtcNow();
+	Kill.Payees = Wounds.Payees();
+
+	TArray<FString> Paid;
+
+	for (const FBackendFightReportPayee& Payee : Kill.Payees)
+	{
+		Paid.Add(FString::Printf(TEXT("character %d with %s"), Payee.CharacterId, *Payee.WeaponSkillKey));
+	}
+
+	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Creature: %s #%d of %s killed; its kill pays %s."),
+		*Asset, Index, *ZoneKey, Paid.IsEmpty() ? TEXT("nobody") : *FString::Join(Paid, TEXT(", ")));
+
+	if (USpaceMMOFightSubsystem* const Fight = GetWorld() != nullptr ? GetWorld()->GetSubsystem<USpaceMMOFightSubsystem>() : nullptr)
+	{
+		Fight->NoteCreatureKill(Kill);
+	}
+
+	bDead = true;
+	SecondsDead = 0.0;
+	Wounds.Forget();
+	BlowsDue.Reset();
+	Mind.Gait = ECreatureGait::Still;
+	Mind.TargetId = 0;
+	Gait = static_cast<uint8>(ECreatureGait::Still);
+	Quarry = nullptr;
+
+	// A listen server or standalone game draws its own; clients from the replicated flag.
+	OnRep_Dead();
+
+	return Result;
+}
+
+void ASpaceMMOCreatureActor::Revive(const double RadiusMetres)
+{
+	bDead = false;
+	bGone = false;
+	SecondsDead = 0.0;
+	Health = MaxHealth;
+	Wounds.Forget();
+	BlowsDue.Reset();
+
+	Mind = FCreatureMind();
+	Mind.Direction = FCreatureBrain::PointInZone(Zone, RadiusMetres, Random);
+	Mind.Heading = FCreatureBrain::TangentToward(Mind.Direction, Zone.Centre);
+
+	if (Mind.Heading.IsZero())
+	{
+		Mind.Heading = FVector::VectorPlaneProject(FVector::ForwardVector, Mind.Direction).GetSafeNormal();
+	}
+
+	Mind.SecondsLeft = Random.FRandRange(0.0, FCreatureBrain::PauseMaxSeconds);
+
+	Direction = Mind.Direction;
+	Heading = Mind.Heading;
+	Gait = static_cast<uint8>(ECreatureGait::Still);
+	SetActorHiddenInGame(false);
+
+	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Creature: %s #%d of %s is back, %.1f m from its zone's centre."),
+		*Asset, Index, *ZoneKey, FCreatureBrain::GroundMetres(Mind.Direction, Zone.Centre, RadiusMetres));
+
+	OnRep_Dead();
+}
+
+void ASpaceMMOCreatureActor::OnRep_Dead()
+{
+	if (GetNetMode() == NM_DedicatedServer)
+	{
+		return;
+	}
+
+	if (bDead)
+	{
+		SecondsToGait = 0.0f;
+		Play(TEXT("Die"));
+
+		return;
+	}
+
+	// Back: whatever it last played, Die included, gives way to its gait, and it is drawn where it now stands.
+	Clip.Reset();
+	SecondsToGait = 0.0f;
+	PlayedGait = 0xFF;
+	DrawnDirection = FVector::ZeroVector;
+	PlayGait();
+}
+
+void ASpaceMMOCreatureActor::MulticastPlay_Implementation(const FString& InClip)
+{
+	if (GetNetMode() == NM_DedicatedServer || bDead)
+	{
+		return;
+	}
+
+	Play(InClip);
+}
+
+bool ASpaceMMOCreatureActor::ShotCapsule(FVector& OutBackKilometres, FVector& OutFrontKilometres, double& OutRadiusMetres)
+{
+	FCreatureShotShape Shape;
+	const ASpaceMMOPlanetActor* const Here = FindPlanet();
+
+	if (bDead || Here == nullptr || !ShotShapeOf(Asset, Shape))
+	{
+		return false;
+	}
+
+	const FPlanetConfig PlanetConfig = Here->GetPlanetConfig();
+	const FPlanetTerrainConfig Terrain = Here->GetTerrainConfig();
+
+	// Stood as it is drawn: on the ground's normal, facing the way the server says.
+	const FSystemCoordinate Feet = FPlanetTerrain::SurfacePosition(PlanetConfig, Terrain, Direction);
+	const FVector Up = FPlanetTerrain::SurfaceNormal(PlanetConfig, Terrain, Direction);
+	FVector Forward = FVector::VectorPlaneProject(Heading, Up).GetSafeNormal();
+
+	if (Forward.IsNearlyZero())
+	{
+		Forward = FVector::VectorPlaneProject(FVector::ForwardVector, Up).GetSafeNormal();
+	}
+
+	const FVector Middle = Feet.Kilometres + Up * Shape.HeightMetres / 1000.0;
+
+	OutBackKilometres = Middle - Forward * Shape.BackMetres / 1000.0;
+	OutFrontKilometres = Middle + Forward * Shape.FrontMetres / 1000.0;
+	OutRadiusMetres = Shape.RadiusMetres;
+
+	return true;
 }
 
 void ASpaceMMOCreatureActor::PlayGait()
@@ -442,9 +777,9 @@ void ASpaceMMOCreatureActor::Draw(const double DeltaSeconds)
 	const USpaceMMORenderOriginSubsystem* const Origin =
 		World != nullptr ? World->GetSubsystem<USpaceMMORenderOriginSubsystem>() : nullptr;
 
-	if (Here == nullptr || Origin == nullptr)
+	if (Here == nullptr || Origin == nullptr || bGone)
 	{
-		// Not until this machine has the planet: hidden rather than drawn at the origin.
+		// Not until this machine has the planet: hidden rather than drawn at the origin. Nor once a corpse is gone.
 		SetActorHiddenInGame(true);
 		return;
 	}

@@ -160,6 +160,18 @@ struct SPACEMMOBACKEND_API FSpaceMMOFight
 		const TOptional<FDateTime>& TargetAttackedAttackerAt,
 		const FDateTime& Now);
 
+	/**
+	 * Whether the attacker may hurt the target here at all, whatever the hit: Judge's question of the rules, alone
+	 * (task 218). Someone this is false for does not stop the attacker's shot.
+	 */
+	static bool MayHurt(
+		const FSpaceMMOFighter& Attacker,
+		const FSpaceMMOFighter& Target,
+		const FSpaceMMOFactionSpace& Space,
+		const FSystemCoordinate& Position,
+		const TOptional<FDateTime>& TargetAttackedAttackerAt,
+		const FDateTime& Now);
+
 	/** The faction space as /combat/rules serves it: C#'s FactionSpace.FromContent, field for field. */
 	static FSpaceMMOFactionSpace SpaceFromRules(const FBackendCombatRules& Rules);
 };

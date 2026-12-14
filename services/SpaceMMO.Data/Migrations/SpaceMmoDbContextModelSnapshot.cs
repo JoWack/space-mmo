@@ -521,6 +521,19 @@ namespace SpaceMMO.Data.Migrations
                         .HasColumnType("text")
                         .HasColumnName("asset");
 
+                    b.Property<string>("AttackClip")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("attack_clip");
+
+                    b.Property<int>("AttackDamage")
+                        .HasColumnType("integer")
+                        .HasColumnName("attack_damage");
+
+                    b.Property<double>("AttackEverySeconds")
+                        .HasColumnType("double precision")
+                        .HasColumnName("attack_every_seconds");
+
                     b.Property<double>("ChaseMetres")
                         .HasColumnType("double precision")
                         .HasColumnName("chase_metres");
@@ -533,6 +546,10 @@ namespace SpaceMMO.Data.Migrations
                         .IsRequired()
                         .HasColumnType("text")
                         .HasColumnName("key");
+
+                    b.Property<int>("KillXp")
+                        .HasColumnType("integer")
+                        .HasColumnName("kill_xp");
 
                     b.Property<string>("Name")
                         .IsRequired()
@@ -570,9 +587,13 @@ namespace SpaceMMO.Data.Migrations
 
                     b.ToTable("creature_kinds", null, t =>
                         {
+                            t.HasCheckConstraint("ck_creature_kinds_attack", "attack_damage > 0 AND attack_every_seconds > 0 AND attack_clip <> ''");
+
                             t.HasCheckConstraint("ck_creature_kinds_chase_not_negative", "chase_metres >= 0");
 
                             t.HasCheckConstraint("ck_creature_kinds_health_positive", "health > 0");
+
+                            t.HasCheckConstraint("ck_creature_kinds_kill_xp_not_negative", "kill_xp >= 0");
 
                             t.HasCheckConstraint("ck_creature_kinds_notice_positive", "notice_metres > 0");
 
@@ -717,6 +738,11 @@ namespace SpaceMMO.Data.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("killer_character_id");
 
+                    b.Property<string>("KillerCreatureKey")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("killer_creature_key");
+
                     b.Property<DateTimeOffset>("OccurredAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("occurred_at");
@@ -739,7 +765,10 @@ namespace SpaceMMO.Data.Migrations
                     b.HasIndex("CharacterId", "OccurredAt")
                         .HasDatabaseName("ix_death_records_character_id_occurred_at");
 
-                    b.ToTable("death_records", (string)null);
+                    b.ToTable("death_records", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_death_records_one_killer", "killer_character_id IS NULL OR killer_creature_key IS NULL");
+                        });
                 });
 
             modelBuilder.Entity("SpaceMMO.Data.Entities.IndustryJob", b =>

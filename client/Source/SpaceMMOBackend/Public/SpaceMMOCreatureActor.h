@@ -8,9 +8,38 @@
 #include "SpaceMMOCreatureBrain.h"
 #include "SpaceMMOCreatureActor.generated.h"
 
+class APawn;
 class ASpaceMMOPlanetActor;
 class UAnimSequence;
 class USkeletalMeshComponent;
+class USpaceMMOCombatComponent;
+
+/**
+ * Where a creature can be shot (task 218): a capsule lying along it, nose to rump, in metres from its feet along the
+ * way it faces. Its tail is left out: a shot through a tail is a miss everyone would forgive.
+ */
+struct FCreatureShotShape
+{
+	/** How far behind its feet the capsule's axis starts, and how far in front it ends. */
+	double BackMetres = 0.0;
+	double FrontMetres = 0.0;
+
+	/** How high the axis runs above the ground. */
+	double HeightMetres = 0.0;
+
+	double RadiusMetres = 0.0;
+};
+
+/** What a hit on a creature did (task 218). */
+struct FCreatureHitResult
+{
+	/** What it took off: never more than the creature had. */
+	int32 Dealt = 0;
+
+	int32 HealthAfter = 0;
+
+	bool bKilled = false;
+};
 
 /**
  * A creature on a planet's surface (tasks 216, 217).
@@ -27,8 +56,17 @@ class USkeletalMeshComponent;
  * tools/creatures/ue_import_predator.py makes them. A dedicated server loads none of them.
  * </para>
  * <para>
- * Not yet: anything to fight (218), anything to collide with, and relevancy by distance -- every client is sent every
- * creature, which is right for a handful and wrong for hundreds.
+ * <strong>Fighting it (task 218).</strong> Its health is the game server's and replicated, for the bar over it. Shots
+ * meet it by FCreatureShotShape, a capsule worked out from where the server says it stands, as a character's is; it
+ * is angry at whoever has hurt it most (FCreatureWounds), attacks at arm's length with its kind's attack, and its blows
+ * land when the clip says they do (ClipBlowSeconds). Killed, it falls and stays CorpseSeconds, then is gone until its
+ * kind's respawn time, when it stands up whole somewhere in its zone; its kill goes in the fight report, which pays
+ * everyone who hurt it. Running home on its leash makes it whole again and forgets who hurt it.
+ * </para>
+ * <para>
+ * Not yet: its other attacks, its weak point and going dark (218's second piece), the body to gather from (its third),
+ * anything to collide with, and relevancy by distance -- every client is sent every creature, which is right for a
+ * handful and wrong for hundreds.
  * </para>
  */
 UCLASS()
@@ -107,6 +145,44 @@ public:
 	static constexpr float MinPlayRate = 0.5f;
 	static constexpr float MaxPlayRate = 2.0f;
 
+	/**
+	 * A clip's length, and when into it each blow lands, in seconds: the numbers the clips were authored with
+	 * (tools/creatures/predator_animate.py's CLIPS, Rake's hit_left and hit_right), copied, and
+	 * SpaceMMO.Creature.ClipTimesAreTheAuthoredOnes reads that file to keep them so. Zero and none for a clip nobody has
+	 * listed.
+	 */
+	static double ClipSeconds(const FString& Asset, const FString& Clip);
+	static TArray<double> ClipBlowSeconds(const FString& Asset, const FString& Clip);
+
+	/** Where a kind of creature can be shot; false for an asset nobody has measured. */
+	static bool ShotShapeOf(const FString& Asset, FCreatureShotShape& Out);
+
+	/** How long a killed creature lies where it fell before it is gone. Until 218's third piece makes it gatherable. */
+	static constexpr double CorpseSeconds = 60.0;
+
+	/**
+	 * Its capsule now, in system kilometres, from where the server last said it stands: the same answer on the server,
+	 * which judges a shot, and on a client, which aims and draws its own bolt. False while it is dead, or before this
+	 * machine has its planet.
+	 */
+	bool ShotCapsule(FVector& OutBackKilometres, FVector& OutFrontKilometres, double& OutRadiusMetres);
+
+	/** Server: a hit from a character. Dead, it takes nothing. */
+	FCreatureHitResult TakeHit(const USpaceMMOCombatComponent& From, int32 Damage);
+
+	bool IsDead() const { return bDead; }
+	int32 GetHealth() const { return Health; }
+	int32 GetMaxHealth() const { return MaxHealth; }
+
+	/** What players are shown, e.g. Rooftop Predator. */
+	const FString& GetDisplayName() const { return DisplayName; }
+
+	/** Its kind's key, e.g. creature_rooftop_predator: what the fight report names it by. Server only. */
+	const FString& GetKindKey() const { return Kind.Key; }
+
+	/** Whom it is chasing, if anyone: replicated, so a client can tell it is after them. */
+	APawn* GetQuarry() const { return Quarry; }
+
 	virtual void BeginPlay() override;
 
 	virtual void Tick(float DeltaSeconds) override;
@@ -118,6 +194,13 @@ protected:
 	UFUNCTION()
 	void OnRep_Asset();
 
+	UFUNCTION()
+	void OnRep_Dead();
+
+	/** An attack's clip, on every machine that draws: what it plays is not otherwise replicated. */
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastPlay(const FString& InClip);
+
 private:
 	/** Server: one step of its brain, from the players on its body. */
 	void ThinkOnServer(double DeltaSeconds);
@@ -127,6 +210,12 @@ private:
 
 	/** Its gait's clip, when that has changed. */
 	void PlayGait();
+
+	/** Server: its blows that are due, on whoever it attacked, if they are still in reach. */
+	void LandBlows(double DeltaSeconds, const TMap<uint32, class ASpaceMMOCharacterPawn*>& Pawns, double RadiusMetres);
+
+	/** Server: whole again somewhere in its zone, a respawn time after it was killed. */
+	void Revive(double RadiusMetres);
 
 	UPROPERTY()
 	TObjectPtr<USceneComponent> Root;
@@ -150,6 +239,25 @@ private:
 	/** ECreatureGait. */
 	UPROPERTY(Replicated)
 	uint8 Gait = 0;
+
+	UPROPERTY(Replicated)
+	FString DisplayName;
+
+	UPROPERTY(Replicated)
+	int32 Health = 0;
+
+	UPROPERTY(Replicated)
+	int32 MaxHealth = 0;
+
+	UPROPERTY(ReplicatedUsing = OnRep_Dead)
+	bool bDead = false;
+
+	/** Dead long enough to be gone from sight, until it comes back. */
+	UPROPERTY(Replicated)
+	bool bGone = false;
+
+	UPROPERTY(Replicated)
+	TObjectPtr<APawn> Quarry;
 
 	FString Clip;
 
@@ -176,4 +284,13 @@ private:
 	int32 Index = 0;
 	FCreatureMind Mind;
 	FRandomStream Random;
+
+	FCreatureWounds Wounds;
+
+	/** Seconds since it was killed. */
+	double SecondsDead = 0.0;
+
+	/** Seconds until each blow of the attack under way lands, and on whom: a sighting id. */
+	TArray<double> BlowsDue;
+	uint32 BlowsOn = 0;
 };

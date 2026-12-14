@@ -32,8 +32,11 @@ public class DeathRecord
 
     public int? BodyId { get; set; }
 
-    /// <summary>The character responsible, if any. Null for environmental deaths.</summary>
+    /// <summary>The character responsible, if any. Null for environmental deaths and creatures.</summary>
     public int? KillerCharacterId { get; set; }
+
+    /// <summary>The kind of creature responsible, by key, if one was (task 218).</summary>
+    public string? KillerCreatureKey { get; set; }
 
     public DateTimeOffset OccurredAt { get; set; }
 

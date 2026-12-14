@@ -73,12 +73,34 @@ public sealed record FightReportHitBody(
 /// <summary>A fighter's health as the game server holds it, as of <c>LastCombatAt</c>.</summary>
 public sealed record FightReportFighterBody(int CharacterId, int Health, DateTimeOffset LastCombatAt);
 
-/// <summary>What a game server's fight did since its last report (ADR-0018 point 3), under its id.</summary>
-public sealed record FightReportBody(Guid Id, IReadOnlyList<FightReportHitBody>? Hits, IReadOnlyList<FightReportFighterBody>? Fighters);
+/// <summary>Someone a creature's kill pays, and the weapon skill they last hurt it with (task 218).</summary>
+public sealed record FightReportPayeeBody(int CharacterId, string WeaponSkillKey);
 
-/// <summary>What a report did: each fighter's maximum health after it, the deaths it recorded.</summary>
+/// <summary>A creature killed, and everyone who hurt it (task 218). <c>At</c> is UTC, ISO 8601.</summary>
+public sealed record FightReportCreatureKillBody(string CreatureKey, DateTimeOffset At, IReadOnlyList<FightReportPayeeBody>? Payees);
+
+/// <summary>A character a creature killed (task 218).</summary>
+public sealed record FightReportKilledByCreatureBody(int CharacterId, string CreatureKey, DateTimeOffset At);
+
+/// <summary>What a game server's fight did since its last report (ADR-0018 point 3), under its id.</summary>
+public sealed record FightReportBody(
+    Guid Id,
+    IReadOnlyList<FightReportHitBody>? Hits,
+    IReadOnlyList<FightReportFighterBody>? Fighters,
+    IReadOnlyList<FightReportCreatureKillBody>? CreatureKills = null,
+    IReadOnlyList<FightReportKilledByCreatureBody>? KilledByCreatures = null);
+
+/// <summary>
+/// What a report did: each fighter's maximum health after it, the deaths it recorded, characters it named that do not
+/// exist, and kinds of creature it named that content does not have.
+/// </summary>
 public sealed record FightReportResponse(
-    Guid Id, bool Repeat, IReadOnlyList<FighterAfterReportResponse> Fighters, IReadOnlyList<int> Deaths, IReadOnlyList<int> Unknown);
+    Guid Id,
+    bool Repeat,
+    IReadOnlyList<FighterAfterReportResponse> Fighters,
+    IReadOnlyList<int> Deaths,
+    IReadOnlyList<int> Unknown,
+    IReadOnlyList<string> UnknownCreatures);
 
 public sealed record FighterAfterReportResponse(int CharacterId, int MaxHealth);
 
@@ -140,6 +162,8 @@ public static class CombatEndpoints
 
         IReadOnlyList<FightReportHitBody> hits = request.Hits ?? [];
         IReadOnlyList<FightReportFighterBody> fighters = request.Fighters ?? [];
+        IReadOnlyList<FightReportCreatureKillBody> creatureKills = request.CreatureKills ?? [];
+        IReadOnlyList<FightReportKilledByCreatureBody> killedByCreatures = request.KilledByCreatures ?? [];
 
         if (request.Id == Guid.Empty)
         {
@@ -150,14 +174,20 @@ public static class CombatEndpoints
             || hits.Any(h => h.Damage is < 0 or > MostDamageInOneHit || string.IsNullOrWhiteSpace(h.WeaponSkillKey)
                 || h.AttackerCharacterId == h.TargetCharacterId || h.At == default)
             || fighters.Any(f => f.Health < 0 || f.LastCombatAt == default)
-            || fighters.GroupBy(f => f.CharacterId).Any(g => g.Count() > 1))
+            || fighters.GroupBy(f => f.CharacterId).Any(g => g.Count() > 1)
+            || creatureKills.Count > MostHitsInOneReport
+            || creatureKills.Any(k => string.IsNullOrWhiteSpace(k.CreatureKey) || k.At == default
+                || (k.Payees ?? []).Any(p => string.IsNullOrWhiteSpace(p.WeaponSkillKey)))
+            || killedByCreatures.Count > MostHitsInOneReport
+            || killedByCreatures.Any(k => string.IsNullOrWhiteSpace(k.CreatureKey) || k.At == default))
         {
             return Results.BadRequest(new
             {
                 error = $"A report carries up to {MostHitsInOneReport} hits of 0 to {MostDamageInOneHit} damage, each by "
                     + "one character on another with a weapon skill, and each fighter once with health of 0 or more; "
-                    + "every hit and fighter dated. A time missing reads as year 1, which would put the fight out of "
-                    + "every window there is.",
+                    + "every hit and fighter dated; and each creature's kill and each death by one named, dated, and "
+                    + "its payees with a weapon skill. A time missing reads as year 1, which would put the fight out "
+                    + "of every window there is.",
             });
         }
 
@@ -166,7 +196,18 @@ public static class CombatEndpoints
                 request.Id,
                 [.. hits.Select(h => new FightReportHit(
                     h.AttackerCharacterId, h.TargetCharacterId, h.WeaponSkillKey, h.Damage, h.Killed, h.At))],
-                [.. fighters.Select(f => new FightReportFighter(f.CharacterId, f.Health, f.LastCombatAt))]),
+                [.. fighters.Select(f => new FightReportFighter(f.CharacterId, f.Health, f.LastCombatAt))])
+            {
+                CreatureKills =
+                [
+                    .. creatureKills.Select(k => new FightReportCreatureKill(
+                        k.CreatureKey, k.At, [.. (k.Payees ?? []).Select(p => new FightReportPayee(p.CharacterId, p.WeaponSkillKey))])),
+                ],
+                KilledByCreatures =
+                [
+                    .. killedByCreatures.Select(k => new FightReportKilledByCreature(k.CharacterId, k.CreatureKey, k.At)),
+                ],
+            },
             TimeProvider.System,
             cancellation);
 
@@ -175,7 +216,8 @@ public static class CombatEndpoints
             result.Repeat,
             [.. result.Fighters.Select(f => new FighterAfterReportResponse(f.CharacterId, f.MaxHealth))],
             result.Deaths,
-            result.Unknown));
+            result.Unknown,
+            result.UnknownCreatures));
     }
 
     /// <summary>The faction space hits are judged by, for the game server (task 205). 404 when content has none.</summary>

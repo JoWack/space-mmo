@@ -431,6 +431,12 @@ public sealed record FactionSpaceContent(
 /// How far past the edge of its zone it follows before it gives up, runs home and is whole again: the leash.
 /// </param>
 /// <param name="RespawnSeconds">How long after a kill it is back in its zone (218).</param>
+/// <param name="KillXp">
+/// Weapon XP paid on the kill to everyone who hurt it, in the weapon each last hurt it with (task 218: Joe chose the
+/// kill over every hit, 13 December; everyone who hurt it is New World's way, as its loot is). Shared with the weapon's
+/// siblings and constitution as a hit's XP is.
+/// </param>
+/// <param name="Attack">Its plain attack, the one it makes over and over at arm's length (218).</param>
 public sealed record CreatureContent(
     string Key,
     string Name,
@@ -441,7 +447,18 @@ public sealed record CreatureContent(
     double RunMetresPerSecond,
     double NoticeMetres,
     double ChaseMetres,
-    int RespawnSeconds);
+    int RespawnSeconds,
+    int KillXp = 0,
+    CreatureAttackContent? Attack = null);
+
+/// <summary>A creature's plain attack (task 218): a clip, played every so often while somebody is in reach.</summary>
+/// <param name="Clip">
+/// Which of its clips, by name, e.g. <c>Rake</c>. The game server knows from the clip when each blow lands: Rake's two
+/// claws at 0.30 and 0.55 s, as <c>tools/creatures/predator_animate.py</c> made it.
+/// </param>
+/// <param name="Damage">What each blow takes off, against ADR-0017's 1,000 for a player.</param>
+/// <param name="EverySeconds">From the start of one to the start of the next.</param>
+public sealed record CreatureAttackContent(string Clip, int Damage, double EverySeconds);
 
 /// <summary>Where creatures of one kind live, and how many (task 216).</summary>
 /// <param name="Key">Stable identifier, e.g. <c>zone_capital_predators_west</c>.</param>

@@ -6,6 +6,7 @@
 #include "Serialization/JsonSerializer.h"
 #include "SpaceMMOBackendProtocol.h"
 #include "SpaceMMOCombatRules.h"
+#include "SpaceMMOCreatureBrain.h"
 
 #if WITH_DEV_AUTOMATION_TESTS
 
@@ -131,6 +132,58 @@ bool FSpaceMMOFightJudgesAsTheApiDoesTest::RunTest(const FString& Parameters)
 
 	const FSpaceMMOJudgedHit Head = FSpaceMMOFight::Judge(A, B, &Space, FarOut, EBackendHitZone::Head, EBackendHitFacing::Back, {}, Now);
 	TestEqual(TEXT("Zone and facing count: 55 x 1.5 x 1.2"), Head.Damage, FSpaceMMOHits::Damage(55, EBackendHitZone::Head, EBackendHitFacing::Back));
+
+	return true;
+}
+
+/**
+ * Whom a shot passes through is whom Judge would refuse as not_allowed (task 218): an ally, anyone at the capital, a
+ * protected player who has not shot first. If the two came apart, a shot would stop at somebody it then could not
+ * hurt -- the playtest where one player put a dozen shots into the other's back -- or pass through somebody it could.
+ */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FSpaceMMOFightMayHurtIsJudgesRuleTest,
+	"SpaceMMO.Combat.MayHurtIsJudgesRule",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSpaceMMOFightMayHurtIsJudgesRuleTest::RunTest(const FString& Parameters)
+{
+	using namespace SpaceMMOFightTests;
+
+	const FSpaceMMOFactionSpace Space = OpenSpace();
+	const FDateTime Now = At(0);
+
+	FSpaceMMOFighter Protected = Fighter(2, EBackendFaction::B, 100);
+	Protected.bProtected = true;
+
+	struct FCase
+	{
+		const TCHAR* Name;
+		FSpaceMMOFighter Target;
+		FSystemCoordinate Where;
+		TOptional<FDateTime> TheyShotFirst;
+		bool bMayHurt;
+	};
+
+	const FCase Cases[] = {
+		{TEXT("An ally, out in faction space"), Fighter(2, EBackendFaction::A, 100), FarOut, {}, false},
+		{TEXT("The other side, out in faction space"), Fighter(2, EBackendFaction::B, 100), FarOut, {}, true},
+		{TEXT("The other side, at the capital"), Fighter(2, EBackendFaction::B, 100), FSystemCoordinate(FVector::ZeroVector), {}, false},
+		{TEXT("A protected player"), Protected, FarOut, {}, false},
+		{TEXT("A protected player who shot first"), Protected, FarOut, Now - FTimespan::FromSeconds(10.0), true},
+	};
+
+	const FSpaceMMOFighter A = Fighter(1, EBackendFaction::A, 100);
+
+	for (const FCase& Case : Cases)
+	{
+		const bool bMayHurt = FSpaceMMOFight::MayHurt(A, Case.Target, Space, Case.Where, Case.TheyShotFirst, Now);
+		const FString Refusal = FSpaceMMOFight::Judge(A, Case.Target, &Space, Case.Where, EBackendHitZone::Body,
+			EBackendHitFacing::Front, Case.TheyShotFirst, Now).Refusal;
+
+		TestEqual(FString::Printf(TEXT("%s: may hurt"), Case.Name), bMayHurt, Case.bMayHurt);
+		TestEqual(FString::Printf(TEXT("%s: and Judge agrees"), Case.Name), Refusal != TEXT("not_allowed"), bMayHurt);
+	}
 
 	return true;
 }
@@ -277,10 +330,29 @@ bool FSpaceMMOFightReportBodyIsWhatTheApiReadsTest::RunTest(const FString& Param
 	TestEqual(TEXT("55, then the 40 left"), Report.Hits[1].Damage, 40);
 	TestTrue(TEXT("The second kills"), Report.Hits[1].bKilled);
 
+	// A Predator the local killed, hurt by nobody else, and then another that killed the local (task 218). The payees
+	// as the creature works them out: the local once, however often they hit it.
+	FCreatureWounds Wounds;
+	Wounds.Add(7, Local.CharacterId, TEXT("laser_pistol"), 450);
+	Wounds.Add(7, Local.CharacterId, TEXT("laser_rifle"), 450);
+
+	FBackendFightReportCreatureKill& Kill = Report.CreatureKills.AddDefaulted_GetRef();
+	Kill.CreatureKey = TEXT("creature_rooftop_predator");
+	Kill.At = At(2);
+	Kill.Payees = Wounds.Payees();
+
+	TestEqual(TEXT("The kill pays the local once"), Kill.Payees.Num(), 1);
+	TestEqual(TEXT("in the weapon they last hurt it with"), Kill.Payees[0].WeaponSkillKey, FString(TEXT("laser_rifle")));
+
+	FBackendFightReportKilledByCreature& Mauled = Report.KilledByCreatures.AddDefaulted_GetRef();
+	Mauled.CharacterId = Local.CharacterId;
+	Mauled.CreatureKey = TEXT("creature_rooftop_predator");
+	Mauled.At = At(3);
+
 	FBackendFightReportFighter& Shooter = Report.Fighters.AddDefaulted_GetRef();
 	Shooter.CharacterId = Local.CharacterId;
-	Shooter.Health = Local.Health;
-	Shooter.LastCombatAt = At(1, 500);
+	Shooter.Health = 0;
+	Shooter.LastCombatAt = At(3);
 
 	FBackendFightReportFighter& Dead = Report.Fighters.AddDefaulted_GetRef();
 	Dead.CharacterId = Intruder.CharacterId;
@@ -303,6 +375,12 @@ bool FSpaceMMOFightReportBodyIsWhatTheApiReadsTest::RunTest(const FString& Param
 	TestEqual(TEXT("A hit's time, in UTC to the millisecond"), Killing->GetStringField(TEXT("at")), FString(TEXT("2026-12-13T18:00:01.500Z")));
 	TestTrue(TEXT("A hit says it killed"), Killing->GetBoolField(TEXT("killed")));
 	TestEqual(TEXT("A fighter's health"), static_cast<int32>(Read->GetArrayField(TEXT("fighters"))[1]->AsObject()->GetNumberField(TEXT("health"))), 0);
+
+	const TSharedPtr<FJsonObject> Killed = Read->GetArrayField(TEXT("creatureKills"))[0]->AsObject();
+	TestEqual(TEXT("A creature's kill names its kind"), Killed->GetStringField(TEXT("creatureKey")), FString(TEXT("creature_rooftop_predator")));
+	TestEqual(TEXT("and whom it pays"), static_cast<int32>(Killed->GetArrayField(TEXT("payees"))[0]->AsObject()->GetNumberField(TEXT("characterId"))), 101);
+	TestEqual(TEXT("A death by a creature names it"),
+		Read->GetArrayField(TEXT("killedByCreatures"))[0]->AsObject()->GetStringField(TEXT("creatureKey")), FString(TEXT("creature_rooftop_predator")));
 
 	// Kept for the API's suite. Rewritten only when it changed, and then this fails, saying to commit it.
 	const FString Path = CasePath(TEXT("FightReportBody.json"));
@@ -379,7 +457,9 @@ bool FSpaceMMOFightReadsTheApisAnswersTest::RunTest(const FString& Parameters)
 		{
 			TestTrue(FString::Printf(TEXT("It names the report (%s)"), *Answer.Id.ToString()), Answer.Id == KeptReportId);
 			TestFalse(TEXT("The first time"), Answer.bRepeat);
-			TestTrue(TEXT("The intruder's death, and no other"), Answer.Deaths == TArray<int32>{ 102 });
+			TestTrue(TEXT("The intruder's death by the local, and the local's by a Predator (218)"),
+				Answer.Deaths == TArray<int32>({102, 101}));
+			TestTrue(TEXT("The API knew the Predator"), Answer.UnknownCreatures.IsEmpty());
 			TestTrue(TEXT("Nobody unknown"), Answer.Unknown.IsEmpty());
 			TestTrue(TEXT("The local's maximum health"), Answer.MaxHealthByCharacter.FindRef(101) > 0);
 			TestTrue(TEXT("The intruder's maximum health"), Answer.MaxHealthByCharacter.FindRef(102) > 0);

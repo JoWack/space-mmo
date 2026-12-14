@@ -85,7 +85,8 @@ public sealed class DeathCostService(SpaceMmoDbContext database)
     /// </summary>
     /// <remarks>Called by the killing hit, under its lock; whether they were docked decides whether it costs anything.</remarks>
     public static DeathRecord RecordDeath(
-        SpaceMmoDbContext database, Character dead, int? killerCharacterId, int starSystemId, DateTimeOffset now)
+        SpaceMmoDbContext database, Character dead, int? killerCharacterId, int starSystemId, DateTimeOffset now,
+        string? killerCreatureKey = null)
     {
         ArgumentNullException.ThrowIfNull(database);
         ArgumentNullException.ThrowIfNull(dead);
@@ -96,6 +97,7 @@ public sealed class DeathCostService(SpaceMmoDbContext database)
             Cause = DeathCosts.OnFoot(docked: dead.DockedStationId is not null),
             StarSystemId = starSystemId,
             KillerCharacterId = killerCharacterId,
+            KillerCreatureKey = killerCreatureKey,
             OccurredAt = now,
         };
 

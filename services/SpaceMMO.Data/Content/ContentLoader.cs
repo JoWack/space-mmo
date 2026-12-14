@@ -727,6 +727,10 @@ public sealed class ContentLoader(SpaceMmoDbContext database)
             kind.NoticeMetres = content.NoticeMetres;
             kind.ChaseMetres = content.ChaseMetres;
             kind.RespawnSeconds = content.RespawnSeconds;
+            kind.KillXp = content.KillXp;
+            kind.AttackClip = content.Attack?.Clip ?? "";
+            kind.AttackDamage = content.Attack?.Damage ?? 0;
+            kind.AttackEverySeconds = content.Attack?.EverySeconds ?? 0.0;
         }
 
         await _database.SaveChangesAsync(cancellationToken);

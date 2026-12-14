@@ -147,6 +147,41 @@ void USpaceMMOFightSubsystem::NoteHit(const FBackendFightReportHit& Hit)
 	}
 }
 
+void USpaceMMOFightSubsystem::NoteCreatureKill(const FBackendFightReportCreatureKill& Kill)
+{
+	PendingCreatureKills.Add(Kill);
+	bSendSoon = true;
+	SendIfDue(true);
+}
+
+void USpaceMMOFightSubsystem::NoteKilledByCreature(const FBackendFightReportKilledByCreature& Killed)
+{
+	PendingKilledByCreatures.Add(Killed);
+	UnreportedDeaths.Add(Killed.CharacterId);
+	bSendSoon = true;
+	SendIfDue(true);
+}
+
+TArray<int32> USpaceMMOFightSubsystem::DeathsIn(const FBackendFightReport& Report)
+{
+	TArray<int32> Deaths;
+
+	for (const FBackendFightReportHit& Hit : Report.Hits)
+	{
+		if (Hit.bKilled)
+		{
+			Deaths.AddUnique(Hit.TargetCharacterId);
+		}
+	}
+
+	for (const FBackendFightReportKilledByCreature& Killed : Report.KilledByCreatures)
+	{
+		Deaths.AddUnique(Killed.CharacterId);
+	}
+
+	return Deaths;
+}
+
 void USpaceMMOFightSubsystem::NoteFighter(const int32 CharacterId, const int32 Health, const FDateTime& LastCombatAt)
 {
 	FBackendFightReportFighter& Fighter = PendingFighters.FindOrAdd(CharacterId);
@@ -214,7 +249,8 @@ void USpaceMMOFightSubsystem::SendIfDue(const bool bNow)
 		return;
 	}
 
-	if (PendingHits.IsEmpty() && PendingFighters.IsEmpty())
+	if (PendingHits.IsEmpty() && PendingFighters.IsEmpty() && PendingCreatureKills.IsEmpty()
+		&& PendingKilledByCreatures.IsEmpty())
 	{
 		bSendSoon = false;
 		return;
@@ -224,9 +260,13 @@ void USpaceMMOFightSubsystem::SendIfDue(const bool bNow)
 	Report.Id = FGuid::NewGuid();
 	Report.Hits = MoveTemp(PendingHits);
 	PendingFighters.GenerateValueArray(Report.Fighters);
+	Report.CreatureKills = MoveTemp(PendingCreatureKills);
+	Report.KilledByCreatures = MoveTemp(PendingKilledByCreatures);
 
 	PendingHits.Reset();
 	PendingFighters.Reset();
+	PendingCreatureKills.Reset();
+	PendingKilledByCreatures.Reset();
 	bSendSoon = false;
 
 	Send(Report, false);
@@ -279,8 +319,12 @@ void USpaceMMOFightSubsystem::Send(const FBackendFightReport& Report, const bool
 		return;
 	}
 
-	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Fight: report %s sent, %d hits and %d fighters%s."),
-		*Id.ToString(), Report.Hits.Num(), Report.Fighters.Num(), bAgain ? TEXT(", again") : TEXT(""));
+	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Fight: report %s sent, %d hits and %d fighters%s%s."),
+		*Id.ToString(), Report.Hits.Num(), Report.Fighters.Num(),
+		Report.CreatureKills.IsEmpty() && Report.KilledByCreatures.IsEmpty() ? TEXT("")
+			: *FString::Printf(TEXT(", %d creatures killed and %d killed by creatures"),
+				Report.CreatureKills.Num(), Report.KilledByCreatures.Num()),
+		bAgain ? TEXT(", again") : TEXT(""));
 }
 
 void USpaceMMOFightSubsystem::Answered(const FBackendFightReportAnswer& Answer)
@@ -299,6 +343,12 @@ void USpaceMMOFightSubsystem::Answered(const FBackendFightReportAnswer& Answer)
 		Answer.Unknown.IsEmpty() ? TEXT("")
 			: *FString::Printf(TEXT(", %d characters the API does not know left out"), Answer.Unknown.Num()));
 
+	if (!Answer.UnknownCreatures.IsEmpty())
+	{
+		UE_LOG(LogSpaceMMOBackend, Warning, TEXT("Fight: the API has no creature %s; those kills paid nothing."),
+			*FString::Join(Answer.UnknownCreatures, TEXT(", ")));
+	}
+
 	// Constitution may have levelled: the maximum is the API's to say.
 	if (UWorld* World = GetWorld())
 	{
@@ -314,18 +364,13 @@ void USpaceMMOFightSubsystem::Answered(const FBackendFightReportAnswer& Answer)
 	}
 
 	// Every death the report carried is on record now, whether or not the answer read: it was a 200.
-	for (const FBackendFightReportHit& Hit : Report.Hits)
+	for (const int32 Dead : DeathsIn(Report))
 	{
-		if (!Hit.bKilled)
-		{
-			continue;
-		}
-
-		UnreportedDeaths.Remove(Hit.TargetCharacterId);
+		UnreportedDeaths.Remove(Dead);
 
 		TArray<TFunction<void()>> Waiting;
 
-		if (DeathWaiters.RemoveAndCopyValue(Hit.TargetCharacterId, Waiting))
+		if (DeathWaiters.RemoveAndCopyValue(Dead, Waiting))
 		{
 			for (TFunction<void()>& Then : Waiting)
 			{

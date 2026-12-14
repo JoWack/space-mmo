@@ -243,4 +243,126 @@ public sealed partial class CombatServiceTests
         Assert.Equal(new[] { new RecentAttack(_orc, _ayla, T0) }, ayla.RecentAttacks);
         Assert.Equal(new[] { new RecentAttack(_orc, _ayla, T0) }, orc.RecentAttacks);
     }
+
+    // ── Creatures (task 218) ─────────────────────────────────────────────────
+
+    private const string Predator = "creature_rooftop_predator";
+
+    /// <summary>The Predator as content authors it: 110 XP a kill.</summary>
+    private async Task SeedPredatorAsync()
+    {
+        await using SpaceMmoDbContext context = _fixture.CreateContext();
+
+        context.CreatureKinds.Add(new CreatureKind
+        {
+            Key = Predator,
+            Name = "Rooftop Predator",
+            Asset = "RooftopPredator",
+            Temper = SpaceMMO.Domain.Creatures.CreatureTemper.Hostile,
+            Health = 900,
+            WalkMetresPerSecond = 0.8,
+            RunMetresPerSecond = 8.0,
+            NoticeMetres = 20.0,
+            ChaseMetres = 60.0,
+            RespawnSeconds = 300,
+            KillXp = 110,
+            AttackClip = "Rake",
+            AttackDamage = 50,
+            AttackEverySeconds = 1.4,
+        });
+
+        await context.SaveChangesAsync();
+    }
+
+    private static FightReport CreatureReport(Guid id, params FightReportCreatureKill[] kills) =>
+        new(id, [], []) { CreatureKills = kills };
+
+    [Fact]
+    public async Task A_creatures_kill_pays_everyone_who_hurt_it_its_kill_xp_once_each()
+    {
+        await SeedPredatorAsync();
+
+        // Orc named twice -- he hurt it with two shots -- and paid once.
+        FightReportResult result = await ReportAsync(CreatureReport(
+            Guid.NewGuid(),
+            new FightReportCreatureKill(Predator, T0,
+            [
+                new FightReportPayee(_orc, "laser_rifle"),
+                new FightReportPayee(_ayla, "laser_rifle"),
+                new FightReportPayee(_orc, "laser_rifle"),
+            ])));
+
+        Assert.Empty(result.Deaths);
+        Assert.Empty(result.UnknownCreatures);
+
+        await using SpaceMmoDbContext verify = _fixture.CreateContext();
+
+        // 110 shared as a hit's XP is: 80% to the rifle and the rest to its sibling, a third again to constitution.
+        foreach (int who in new[] { _orc, _ayla })
+        {
+            Assert.Equal(88, await XpAsync(verify, who, "laser_rifle"));
+            Assert.Equal(22, await XpAsync(verify, who, "laser_pistol"));
+            Assert.Equal(36, await XpAsync(verify, who, "constitution"));
+        }
+
+        // A creature is nobody's to have attacked: no record licenses an answer.
+        Assert.Empty(await verify.AttackRecords.ToListAsync());
+    }
+
+    [Fact]
+    public async Task A_creatures_kill_sent_twice_pays_once()
+    {
+        await SeedPredatorAsync();
+
+        FightReport report = CreatureReport(
+            Guid.NewGuid(), new FightReportCreatureKill(Predator, T0, [new FightReportPayee(_orc, "laser_rifle")]));
+
+        await ReportAsync(report);
+        FightReportResult again = await ReportAsync(report);
+
+        Assert.True(again.Repeat);
+
+        await using SpaceMmoDbContext verify = _fixture.CreateContext();
+
+        Assert.Equal(88, await XpAsync(verify, _orc, "laser_rifle"));
+    }
+
+    [Fact]
+    public async Task A_kill_of_a_creature_content_does_not_have_pays_nothing_and_says_so()
+    {
+        await SeedPredatorAsync();
+
+        FightReportResult result = await ReportAsync(CreatureReport(
+            Guid.NewGuid(),
+            new FightReportCreatureKill("creature_nobody", T0, [new FightReportPayee(_orc, "laser_rifle")])));
+
+        Assert.Equal(["creature_nobody"], result.UnknownCreatures);
+
+        await using SpaceMmoDbContext verify = _fixture.CreateContext();
+
+        Assert.Equal(0, await XpAsync(verify, _orc, "laser_rifle"));
+    }
+
+    [Fact]
+    public async Task A_character_a_creature_killed_is_dead_with_the_creature_for_killer()
+    {
+        await SeedPredatorAsync();
+
+        FightReportResult result = await ReportAsync(new FightReport(
+            Guid.NewGuid(), [], [new FightReportFighter(_ayla, 0, T0)])
+        {
+            KilledByCreatures = [new FightReportKilledByCreature(_ayla, Predator, T0)],
+        });
+
+        Assert.Equal([_ayla], result.Deaths);
+
+        await using SpaceMmoDbContext verify = _fixture.CreateContext();
+
+        DeathRecord death = await verify.DeathRecords.SingleAsync();
+        Assert.Equal((_ayla, (int?)null, Predator, T0), (death.CharacterId, death.KillerCharacterId, death.KillerCreatureKey, death.OccurredAt));
+        Assert.Null(death.CostsAppliedAt);
+
+        Character ayla = await verify.Characters.SingleAsync(c => c.Id == _ayla);
+        Assert.Equal(0, ayla.Health);
+    }
 }

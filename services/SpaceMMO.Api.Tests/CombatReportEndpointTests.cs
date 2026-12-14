@@ -117,6 +117,20 @@ public sealed partial class CombatEndpointTests
 
         string sent = MapCharacters(await File.ReadAllTextAsync(path), toDatabase: true);
 
+        // The Predator the report's creature kill names, as content authors it (task 218).
+        await using (SpaceMmoDbContext context = _fixture.CreateContext())
+        {
+            context.CreatureKinds.Add(new CreatureKind
+            {
+                Key = "creature_rooftop_predator", Name = "Rooftop Predator", Asset = "RooftopPredator",
+                Temper = SpaceMMO.Domain.Creatures.CreatureTemper.Hostile, Health = 900, WalkMetresPerSecond = 0.8,
+                RunMetresPerSecond = 8.0, NoticeMetres = 20.0, ChaseMetres = 60.0, RespawnSeconds = 300, KillXp = 110,
+                AttackClip = "Rake", AttackDamage = 50, AttackEverySeconds = 1.4,
+            });
+
+            await context.SaveChangesAsync();
+        }
+
         HttpResponseMessage response = await AsServer(HttpMethod.Post, "/combat/reports", JsonNode.Parse(sent));
         string body = await response.Content.ReadAsStringAsync();
 
@@ -124,13 +138,18 @@ public sealed partial class CombatEndpointTests
 
         await using (SpaceMmoDbContext verify = _fixture.CreateContext())
         {
-            // The client's report: the local hits the intruder for 55 and then for the 40 they had left, killing them.
+            // The client's report: the local hits the intruder for 55 and then for the 40 they had left, killing them;
+            // kills a Predator; and is killed by another.
             Character intruder = await verify.Characters.SingleAsync(c => c.Id == _intruder);
             Assert.Equal(0, intruder.Health);
             Assert.Equal(1, await verify.DeathRecords.CountAsync(d => d.CharacterId == _intruder && d.KillerCharacterId == _local));
+            Assert.Equal(1, await verify.DeathRecords.CountAsync(
+                d => d.CharacterId == _local && d.KillerCreatureKey == "creature_rooftop_predator" && d.KillerCharacterId == null));
             Assert.True(await verify.AttackRecords.AnyAsync(r => r.AttackerCharacterId == _local && r.TargetCharacterId == _intruder));
+
+            // 7 and 5 for the hits, and the Predator's 110 whole: the rifle has no sibling here to share it with.
             Assert.Equal(
-                12,
+                122,
                 await verify.CharacterSkills
                     .Where(s => s.CharacterId == _local && s.Skill!.Key == "laser_rifle")
                     .Select(s => s.Xp)
@@ -147,7 +166,7 @@ public sealed partial class CombatEndpointTests
 
         await using (SpaceMmoDbContext verify = _fixture.CreateContext())
         {
-            Assert.Equal(1, await verify.DeathRecords.CountAsync());
+            Assert.Equal(2, await verify.DeathRecords.CountAsync());
         }
 
         await KeepForTheClientAsync("FightReportAnswer.json", body);

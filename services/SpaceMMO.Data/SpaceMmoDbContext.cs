@@ -279,6 +279,9 @@ public class SpaceMmoDbContext(DbContextOptions<SpaceMmoDbContext> options) : Db
                 t.HasCheckConstraint("ck_creature_kinds_notice_positive", "notice_metres > 0");
                 t.HasCheckConstraint("ck_creature_kinds_chase_not_negative", "chase_metres >= 0");
                 t.HasCheckConstraint("ck_creature_kinds_respawn_positive", "respawn_seconds > 0");
+                t.HasCheckConstraint("ck_creature_kinds_kill_xp_not_negative", "kill_xp >= 0");
+                t.HasCheckConstraint(
+                    "ck_creature_kinds_attack", "attack_damage > 0 AND attack_every_seconds > 0 AND attack_clip <> ''");
             });
         });
 
@@ -768,6 +771,12 @@ public class SpaceMmoDbContext(DbContextOptions<SpaceMmoDbContext> options) : Db
 
             entity.HasIndex(e => new { e.CharacterId, e.OccurredAt });
             entity.HasIndex(e => e.KillerCharacterId).HasFilter("killer_character_id IS NOT NULL");
+
+            // A creature by key, not by row: kinds no longer authored are removed outright (ContentLoader), and a
+            // death outlasts that. At most one of the two killers.
+            entity.Property(e => e.KillerCreatureKey).HasMaxLength(64);
+            entity.ToTable(t => t.HasCheckConstraint(
+                "ck_death_records_one_killer", "killer_character_id IS NULL OR killer_creature_key IS NULL"));
 
             // What is still owed, found by the character it belongs to (task 103).
             entity.HasIndex(e => e.CharacterId)

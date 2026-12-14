@@ -173,15 +173,7 @@ FSpaceMMOJudgedHit FSpaceMMOFight::Judge(
 		return Refused(TEXT("no_rules"));
 	}
 
-	FSpaceMMOAttackAttempt Attempt;
-	Attempt.AttackerFaction = Attacker.Faction;
-	Attempt.TargetFaction = Target.Faction;
-	Attempt.Position = Position;
-	Attempt.bTargetIsProtected = Target.bProtected;
-	Attempt.TargetAttackedAttackerAt = TargetAttackedAttackerAt;
-	Attempt.Now = Now;
-
-	if (!FSpaceMMOPvp::CanAttack(*Space, Attempt))
+	if (!MayHurt(Attacker, Target, *Space, Position, TargetAttackedAttackerAt, Now))
 	{
 		return Refused(TEXT("not_allowed"));
 	}
@@ -192,6 +184,25 @@ FSpaceMMOJudgedHit FSpaceMMOFight::Judge(
 	Out.bKilled = Out.TargetHealthAfter == 0;
 
 	return Out;
+}
+
+bool FSpaceMMOFight::MayHurt(
+	const FSpaceMMOFighter& Attacker,
+	const FSpaceMMOFighter& Target,
+	const FSpaceMMOFactionSpace& Space,
+	const FSystemCoordinate& Position,
+	const TOptional<FDateTime>& TargetAttackedAttackerAt,
+	const FDateTime& Now)
+{
+	FSpaceMMOAttackAttempt Attempt;
+	Attempt.AttackerFaction = Attacker.Faction;
+	Attempt.TargetFaction = Target.Faction;
+	Attempt.Position = Position;
+	Attempt.bTargetIsProtected = Target.bProtected;
+	Attempt.TargetAttackedAttackerAt = TargetAttackedAttackerAt;
+	Attempt.Now = Now;
+
+	return FSpaceMMOPvp::CanAttack(Space, Attempt);
 }
 
 FSpaceMMOFactionSpace FSpaceMMOFight::SpaceFromRules(const FBackendCombatRules& Rules)

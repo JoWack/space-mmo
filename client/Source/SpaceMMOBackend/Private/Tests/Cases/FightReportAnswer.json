@@ -1,1 +1,1 @@
-{"id":"6f1c0e2a-4b5d-4c3e-9a7f-1d205e8b3c11","repeat":false,"fighters":[{"characterId":101,"maxHealth":1000},{"characterId":102,"maxHealth":1000}],"deaths":[102],"unknown":[]}
+{"id":"6f1c0e2a-4b5d-4c3e-9a7f-1d205e8b3c11","repeat":false,"fighters":[{"characterId":101,"maxHealth":1000},{"characterId":102,"maxHealth":1000}],"deaths":[102,101],"unknown":[],"unknownCreatures":[]}

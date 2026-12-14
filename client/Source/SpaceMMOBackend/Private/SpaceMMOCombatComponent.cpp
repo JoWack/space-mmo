@@ -12,6 +12,7 @@
 #include "SpaceMMOBoltActor.h"
 #include "SpaceMMOCharacterPawn.h"
 #include "SpaceMMOCombatRules.h"
+#include "SpaceMMOCreatureActor.h"
 #include "SpaceMMOFightSubsystem.h"
 #include "SpaceMMOLootSubsystem.h"
 #include "SpaceMMOPlanetActor.h"
@@ -135,6 +136,7 @@ void USpaceMMOCombatComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProper
 	DOREPLIFETIME(USpaceMMOCombatComponent, DeathFall);
 	DOREPLIFETIME(USpaceMMOCombatComponent, DeathVariant);
 	DOREPLIFETIME(USpaceMMOCombatComponent, DisplayName);
+	DOREPLIFETIME(USpaceMMOCombatComponent, Faction);
 
 	// What they hold is theirs to know.
 	DOREPLIFETIME_CONDITION(USpaceMMOCombatComponent, WeaponName, COND_OwnerOnly);
@@ -777,6 +779,15 @@ bool USpaceMMOCombatComponent::AimPoint(FVector& OutKilometres) const
 		Nearest = FMath::Min(Nearest, Person.DistanceMetres);
 	}
 
+	// And creatures (task 218), so the crosshair on one is where the shot goes.
+	ASpaceMMOCreatureActor* Creature = nullptr;
+	const double CreatureMetres = NearestCreature(CameraKilometres, Direction, ReachMetres, Creature);
+
+	if (CreatureMetres >= 0.0)
+	{
+		Nearest = FMath::Min(Nearest, CreatureMetres);
+	}
+
 	OutKilometres = CameraKilometres + Direction * Nearest / 1000.0;
 
 	return true;
@@ -908,6 +919,12 @@ bool USpaceMMOCombatComponent::TraceShot(
 	TArray<FSpaceMMOShotTarget> Dodgers;
 	TArray<int32> DodgerIds;
 
+	// And those it may not hurt (task 218): two players fighting one creature stand in each other's way, and in
+	// the playtest the one behind put a dozen shots into the other's back, each refused, while the creature clawed
+	// them both. Kept apart, like a dodger, so the log can say whom it went through.
+	TArray<FSpaceMMOShotTarget> Spared;
+	TArray<int32> SparedIds;
+
 	for (TActorIterator<ASpaceMMOCharacterPawn> It(World); It; ++It)
 	{
 		ASpaceMMOCharacterPawn* Other = *It;
@@ -935,6 +952,15 @@ bool USpaceMMOCombatComponent::TraceShot(
 		Target.RadiusMetres = Other->GetCollisionRadiusCentimetres() / 100.0;
 		Target.HeightMetres = Other->GetBodyHeightCentimetres() / 100.0;
 
+		if (!MayHurt(*Combat, Muzzle))
+		{
+			Target.Index = Spared.Num();
+			Spared.Add(Target);
+			SparedIds.Add(Combat->CharacterId);
+
+			continue;
+		}
+
 		if (bUntouchable)
 		{
 			Dodgers.Add(Target);
@@ -948,7 +974,23 @@ bool USpaceMMOCombatComponent::TraceShot(
 	}
 
 	FSpaceMMOShotHit Hit;
-	const bool bMetSomebody = SpaceMMO::Shot::Resolve(Muzzle, Direction, Range, Targets, Hit);
+	bool bMetSomebody = SpaceMMO::Shot::Resolve(Muzzle, Direction, Range, Targets, Hit);
+
+	// A creature nearer than any person is what it meets (task 218): its body, from the front, as it has no other
+	// zones yet. The weak point is 218's second piece.
+	ASpaceMMOCreatureActor* Creature = nullptr;
+	const double CreatureMetres = NearestCreature(Muzzle, Direction, Range, Creature);
+	const bool bCreature = CreatureMetres >= 0.0 && (!bMetSomebody || CreatureMetres < Hit.DistanceMetres);
+
+	if (bCreature)
+	{
+		bMetSomebody = true;
+		Hit = FSpaceMMOShotHit();
+		Hit.DistanceMetres = CreatureMetres;
+		Hit.PointKilometres = Muzzle + Direction * CreatureMetres / 1000.0;
+		Hit.Zone = EBackendHitZone::Body;
+		Hit.Facing = EBackendHitFacing::Front;
+	}
 
 	const double Clear = ClearDistanceMetres(Muzzle, Direction, bMetSomebody ? Hit.DistanceMetres : Range);
 	const bool bLanded = bMetSomebody && Hit.DistanceMetres <= Clear + 0.01;
@@ -959,12 +1001,37 @@ bool USpaceMMOCombatComponent::TraceShot(
 	Out.bMetSomebody = bMetSomebody;
 	Out.ClearMetres = Clear;
 	Out.Hit = Hit;
-	Out.Target = bLanded ? Combatants[Hit.Index] : nullptr;
+	Out.Target = bLanded && !bCreature ? Combatants[Hit.Index] : nullptr;
+	Out.Creature = bLanded && bCreature ? Creature : nullptr;
 
 	const int32 Dodged = SpaceMMO::Shot::DodgedBy(Muzzle, Direction, bLanded ? Hit.DistanceMetres : Clear, Dodgers);
 	Out.DodgedByCharacterId = Dodged != INDEX_NONE ? DodgerIds[Dodged] : 0;
 
+	const int32 Through = SpaceMMO::Shot::DodgedBy(Muzzle, Direction, bLanded ? Hit.DistanceMetres : Clear, Spared);
+	Out.SparedCharacterId = Through != INDEX_NONE ? SparedIds[Through] : 0;
+
 	return true;
+}
+
+bool USpaceMMOCombatComponent::MayHurt(const USpaceMMOCombatComponent& Other, const FVector& FromKilometres) const
+{
+	if (Faction == Other.Faction)
+	{
+		return false;
+	}
+
+	const UWorld* World = GetWorld();
+	const USpaceMMOFightSubsystem* Fight = World != nullptr ? World->GetSubsystem<USpaceMMOFightSubsystem>() : nullptr;
+	const FSpaceMMOFactionSpace* Space = Fight != nullptr ? Fight->GetSpace() : nullptr;
+
+	// Without the rules, anyone of the other side may be hurt as far as can be known, and stops the shot as before.
+	if (Space == nullptr || !ServerDecidesHits())
+	{
+		return true;
+	}
+
+	return FSpaceMMOFight::MayHurt(AsFighter(), Other.AsFighter(), *Space, FSystemCoordinate(FromKilometres),
+		Fight->LastAttack(Other.CharacterId, CharacterId), FDateTime::UtcNow());
 }
 
 void USpaceMMOCombatComponent::Fire(const FVector& AimPointKilometres, const int32 Shot, const double ArrivedSeconds)
@@ -978,10 +1045,16 @@ void USpaceMMOCombatComponent::Fire(const FVector& AimPointKilometres, const int
 
 	MulticastBolt(Traced.MuzzleKilometres, Traced.EndKilometres, Traced.bLanded, Shot);
 
-	// Named only for a shot that went through them, so the line is a dodge that saved somebody (task 195).
-	const FString Dodged = Traced.DodgedByCharacterId != 0
+	// Named only for a shot that went through them, so the line is a dodge that saved somebody (task 195), or an
+	// ally it may not hurt (218).
+	FString Dodged = Traced.DodgedByCharacterId != 0
 		? FString::Printf(TEXT("; it went through character %d, dodging and untouchable"), Traced.DodgedByCharacterId)
 		: FString();
+
+	if (Traced.SparedCharacterId != 0)
+	{
+		Dodged += FString::Printf(TEXT("; it went through character %d, whom it may not hurt"), Traced.SparedCharacterId);
+	}
 
 	if (!Traced.bLanded)
 	{
@@ -989,6 +1062,13 @@ void USpaceMMOCombatComponent::Fire(const FVector& AimPointKilometres, const int
 			CharacterId, Shot, Traced.ClearMetres,
 			Traced.bMetSomebody ? TEXT(", short of a target, against cover or ground") : TEXT(""),
 			*Dodged);
+
+		return;
+	}
+
+	if (Traced.Creature != nullptr)
+	{
+		HitCreature(Traced, Shot, Dodged);
 
 		return;
 	}
@@ -1073,7 +1153,7 @@ void USpaceMMOCombatComponent::Fire(const FVector& AimPointKilometres, const int
 
 				if (Result.bKilled)
 				{
-					Target->Die(Self, Fall);
+					Target->Die(Self->DisplayName, Self->CharacterId, Fall);
 				}
 			}
 
@@ -1143,13 +1223,122 @@ void USpaceMMOCombatComponent::DecideHit(const FTracedShot& Traced, const int32 
 
 	if (Judged.bKilled)
 	{
-		Target->Die(this, Fall);
+		Target->Die(DisplayName, CharacterId, Fall);
 	}
 
 	ClientHitConfirmed(Judged.Damage, Traced.Hit.Zone, Traced.Hit.PointKilometres, Judged.bKilled, Target->GetOwner(), Shot);
 }
 
-void USpaceMMOCombatComponent::Die(USpaceMMOCombatComponent* Killer, const ESpaceMMOFall Fall)
+double USpaceMMOCombatComponent::NearestCreature(const FVector& FromKilometres, const FVector& Direction,
+	const double RangeMetres, ASpaceMMOCreatureActor*& OutCreature) const
+{
+	OutCreature = nullptr;
+
+	double Nearest = -1.0;
+
+	for (TActorIterator<ASpaceMMOCreatureActor> It(GetWorld()); It; ++It)
+	{
+		FVector Back;
+		FVector Front;
+		double Radius = 0.0;
+
+		if (!It->ShotCapsule(Back, Front, Radius))
+		{
+			continue;
+		}
+
+		// Metres from the muzzle, which is where the capsule test's ray starts.
+		const double Metres = SpaceMMO::Shot::RayMeetsCapsule(
+			Direction, (Back - FromKilometres) * 1000.0, (Front - FromKilometres) * 1000.0, Radius);
+
+		if (Metres >= 0.0 && Metres <= RangeMetres && (Nearest < 0.0 || Metres < Nearest))
+		{
+			Nearest = Metres;
+			OutCreature = *It;
+		}
+	}
+
+	return Nearest;
+}
+
+void USpaceMMOCombatComponent::HitCreature(const FTracedShot& Traced, const int32 Shot, const FString& Through)
+{
+	ASpaceMMOCreatureActor* const Creature = Traced.Creature;
+
+	if (Creature == nullptr)
+	{
+		return;
+	}
+
+	// The refusals a hit on a character starts with; who may fight whom is no question with a creature.
+	const TCHAR* const Refusal = bDead ? TEXT("attacker_dead") : WeaponDamage <= 0 ? TEXT("no_weapon") : nullptr;
+
+	if (Refusal != nullptr)
+	{
+		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: refused here, %s."), Refusal);
+
+		ClientShotRefused(Refusal, Shot);
+
+		return;
+	}
+
+	const int32 Damage = FSpaceMMOHits::Damage(WeaponDamage, Traced.Hit.Zone, Traced.Hit.Facing);
+	const FCreatureHitResult Result = Creature->TakeHit(*this, Damage);
+
+	if (Result.Dealt <= 0)
+	{
+		return;
+	}
+
+	MarkInCombat(ServerNowSeconds(), GetHealth());
+
+	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: character %d hit %s with shot %d, %.1f m, for %d; left on %d/%d%s%s."),
+		CharacterId, *Creature->GetDisplayName(), Shot, Traced.Hit.DistanceMetres, Result.Dealt, Result.HealthAfter,
+		Creature->GetMaxHealth(), Result.bKilled ? TEXT(", killed") : TEXT(""), *Through);
+
+	ClientHitConfirmed(Result.Dealt, Traced.Hit.Zone, Traced.Hit.PointKilometres, Result.bKilled, Creature, Shot);
+}
+
+void USpaceMMOCombatComponent::TakeCreatureHit(
+	const FString& CreatureKey, const FString& CreatureName, const int32 Damage, const FVector& BlowDirection)
+{
+	if (GetOwner() == nullptr || !GetOwner()->HasAuthority() || bDead || CharacterId == 0 || Damage <= 0)
+	{
+		return;
+	}
+
+	const int32 After = FMath::Max(0, GetHealth() - Damage);
+
+	MarkInCombat(ServerNowSeconds(), After);
+
+	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: %s's blow takes %d from character %d, left on %d/%d%s."),
+		*CreatureName, Damage, CharacterId, After, MaxHealth, After == 0 ? TEXT(", killed") : TEXT(""));
+
+	if (After > 0)
+	{
+		return;
+	}
+
+	// On record with the fight, and costed once the API has it, as a killing hit's death is.
+	if (USpaceMMOFightSubsystem* Fight = GetWorld() != nullptr ? GetWorld()->GetSubsystem<USpaceMMOFightSubsystem>() : nullptr)
+	{
+		FBackendFightReportKilledByCreature Killed;
+		Killed.CharacterId = CharacterId;
+		Killed.CreatureKey = CreatureKey;
+		Killed.At = FDateTime::UtcNow();
+
+		Fight->NoteKilledByCreature(Killed);
+	}
+
+	const ASpaceMMOCharacterPawn* const Pawn = Cast<ASpaceMMOCharacterPawn>(GetOwner());
+	const FVector Up = Pawn != nullptr ? Pawn->GetSurfaceNormal() : GetOwner()->GetActorUpVector();
+
+	Die(CreatureName, 0,
+		FallFrom(SpaceMMO::Shot::FacingOf(GetOwner()->GetActorForwardVector(), Up, BlowDirection), BlowDirection,
+			GetOwner()->GetActorRightVector()));
+}
+
+void USpaceMMOCombatComponent::Die(const FString& Killer, const int32 KillerCharacterId, const ESpaceMMOFall Fall)
 {
 	DeathFall = Fall;
 	DeathVariant = static_cast<uint8>(FMath::RandRange(0, 255));
@@ -1161,10 +1350,17 @@ void USpaceMMOCombatComponent::Die(USpaceMMOCombatComponent* Killer, const ESpac
 		Fallen->SetMovementLocked(true);
 	}
 
-	ClientKilled(Killer != nullptr ? Killer->DisplayName : FString());
+	ClientKilled(Killer);
 
-	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: character %d killed character %d."),
-		Killer != nullptr ? Killer->CharacterId : 0, CharacterId);
+	if (KillerCharacterId != 0)
+	{
+		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: character %d killed character %d."), KillerCharacterId, CharacterId);
+	}
+	else
+	{
+		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: %s killed character %d."),
+			Killer.IsEmpty() ? TEXT("nobody") : *Killer, CharacterId);
+	}
 
 	UWorld* World = GetWorld();
 

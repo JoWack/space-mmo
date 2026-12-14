@@ -12163,11 +12163,65 @@ videos). The editable source is `client/RawContent/Creatures/RooftopPredator/ani
 
 ## 218 — Fighting creatures
 
-**Pending. Blocked on 205**, which gives the game server the fight (204, its rules in C++, and 216, creatures that
-move, are done); today's `POST /combat/hits` is one character hitting another. Belongs to **M6**. The Predator first: its three attacks, its weak point, the XP, and the
-body to gather from. **Loot decided by Joe on 11 December: New World's way**, the kill pays weapon XP and the body is
-gathered from with the gathering skill, never credits or finished gear (`worlds/capital.md`). Still open: what each body
-gives, how long it stays, and whether only the killer may gather it.
+**In progress: piece 1 of 3 done 13 December.** Belongs to **M6**. 205 gave the game server the fight. The Predator
+first, in three pieces: (1) health, shots, its Rake and kill XP; (2) Pounce, Bite, the weak point and going dark;
+(3) the body to gather from. **Loot decided by Joe on 11 December: New World's way**, the kill pays weapon XP and the
+body is gathered from with the gathering skill, never credits or finished gear (`worlds/capital.md`). Still open: what
+each body gives, how long it stays, and whether only the killer may gather it. **XP decided by Joe on 13 December:
+paid on the kill**, not per hit.
+
+### Piece 1, built 13 December
+
+- **The game server owns a creature's health** (ADR-0018's split): shots meet a capsule fitted to its skeleton, damage
+  is the weapon's, and on 0 it dies, plays Die, lies 60 s, and comes back after its kind's `respawnSeconds` somewhere
+  in its zone. The kill goes in the next fight report at once (`creatureKills`), and the API pays it.
+- **It fights back.** Hurt, it turns on whoever has hurt it most among those it can see (a tie goes to whoever hurt
+  it first), runs at them, and within 3.5 m plays its kind's attack; each blow lands at the clip's own `hit` events
+  (Rake: two claws) if they are still within 4 m and not in a dodge's untouchable start. A player it kills is dead as
+  any other is, with `death_records.killer_creature_key` naming it, and the death screen reads "Killed by Rooftop
+  Predator".
+- **Losing them, it goes home whole and forgets who hurt it** (World of Warcraft's evade), so a kill pays only those
+  who hurt it since.
+- **A shot passes through anyone the shooter may not hurt** (found by the playtest, below). The server asks the rules
+  it judges hits by (`FSpaceMMOFight::MayHurt`, the part of `Judge` that refuses `not_allowed`); the shooter's own
+  screen has no rules, so its drawn bolt passes only through the shooter's own faction, which is now replicated.
+  The log names whom a shot went through.
+- **Content:** `killXp` and `attack {clip, damage, everySeconds}` on each kind, validated; migration `CreatureFights`
+  -- **re-seed to apply it**. Kill XP is not served to clients.
+
+**Claude's picks, for Joe to tune:** Predator kill XP 110; Rake 50 a claw, two claws, every 1.4 s (71 a second, so 14 s
+to kill a player standing still); everyone who hurt it is paid the whole kill XP, once each, in the weapon they last
+hurt it with, shared 80/20 with its siblings as damage XP is; nothing for damage to a creature; corpse 60 s.
+
+**Balance, for Joe:** one rifle against one Predator is a coin flip. In the playtest a player starting 19 m away had it
+down to 240 of 900 when it killed them, and Predators live in pairs, which together kill a lone player in about 7 s.
+Two players with rifles killed one in about 8 s, the one it clawed left on 400.
+
+### Verified, and how, 13 December
+
+- **Headless:** `SpaceMMO.Creature.WoundsKnowWhoHurtIt`, `HurtGoesForWhoeverDidIt`, `TurnsOnWhoeverHurtsItMost`,
+  `AttacksInReach`, `ClipTimesAreTheAuthoredOnes` (read from `predator_animate.py`), `ShotShapeFitsThePredator` (the
+  capsule against the imported skeleton's bones; it caught the first guess, which reached 0.6 m past the snout and
+  0.6 m behind the rump), `SpaceMMO.Combat.MayHurtIsJudgesRule`; C# `CombatReportTests` (paid once each, sent twice
+  pays once, unknown creature pays nothing and says so, killed by a creature). The report body and answer cross the
+  wire as each side sends them (`FightReportBody.json`, `FightReportAnswer.json`, `WorldCreatures.json`).
+- **Shown to fail:** reversing who it turns on, or attacking out of reach, fails three Creature tests; letting a shot
+  stop at anyone of another side fails three Combat tests; dropping the once-each or the creature killer fails two C#.
+- **Playtest `creature_fight`, six runs.** The first three found the scenario's faults (a long walk out returned after
+  A was dead; the two stood 0.4 m apart; one loop fired for both at half rate). Runs 3 and 5 found the game's: a player
+  behind the one being clawed put every shot into the other's back, each refused `not_allowed`, while the Predator
+  killed them both. Run 6, after the fix: both fired, 22 of A's shots passed through B and none was spent on B, the
+  Predator died, and the kill paid A and B 110 rifle XP each, read from the database.
+- **Not seen in the game:** a shot that passed through an ally and then hit the creature (A's crosshair was on B, and
+  the 22 went on past it). The code is the same path: with the ally left out, the creature is simply first on the line.
+
+### Not yet
+
+- **The health bar over a creature**: sketched 13 December, waiting for Joe's yes.
+- It plays no Hurt clip when shot; its kin do not join in; it does not steer round anything.
+- The shooter's own bolt still stops at a protected player or one at the anchorage whom the server lets the shot
+  through; only faction is known on a client.
+- Pieces 2 and 3.
 
 ## 219 — The Capital's other four creatures
 

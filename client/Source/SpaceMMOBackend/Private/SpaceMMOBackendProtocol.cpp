@@ -1826,6 +1826,40 @@ FString FSpaceMMOBackendProtocol::MakeFightReportBody(const FBackendFightReport&
 	}
 
 	Writer->WriteArrayEnd();
+	Writer->WriteArrayStart(TEXT("creatureKills"));
+
+	for (const FBackendFightReportCreatureKill& Kill : Report.CreatureKills)
+	{
+		Writer->WriteObjectStart();
+		Writer->WriteValue(TEXT("creatureKey"), Kill.CreatureKey);
+		Writer->WriteValue(TEXT("at"), Kill.At.ToIso8601());
+		Writer->WriteArrayStart(TEXT("payees"));
+
+		for (const FBackendFightReportPayee& Payee : Kill.Payees)
+		{
+			Writer->WriteObjectStart();
+			Writer->WriteValue(TEXT("characterId"), Payee.CharacterId);
+			Writer->WriteValue(TEXT("weaponSkillKey"), Payee.WeaponSkillKey);
+			Writer->WriteObjectEnd();
+		}
+
+		Writer->WriteArrayEnd();
+		Writer->WriteObjectEnd();
+	}
+
+	Writer->WriteArrayEnd();
+	Writer->WriteArrayStart(TEXT("killedByCreatures"));
+
+	for (const FBackendFightReportKilledByCreature& Killed : Report.KilledByCreatures)
+	{
+		Writer->WriteObjectStart();
+		Writer->WriteValue(TEXT("characterId"), Killed.CharacterId);
+		Writer->WriteValue(TEXT("creatureKey"), Killed.CreatureKey);
+		Writer->WriteValue(TEXT("at"), Killed.At.ToIso8601());
+		Writer->WriteObjectEnd();
+	}
+
+	Writer->WriteArrayEnd();
 	Writer->WriteObjectEnd();
 	Writer->Close();
 
@@ -1879,6 +1913,23 @@ bool FSpaceMMOBackendProtocol::ParseFightReportAnswer(const FString& Json, FBack
 
 	ReadIds(TEXT("deaths"), OutAnswer.Deaths);
 	ReadIds(TEXT("unknown"), OutAnswer.Unknown);
+
+	OutAnswer.UnknownCreatures.Reset();
+
+	const TArray<TSharedPtr<FJsonValue>>* Creatures = nullptr;
+
+	if (Object->TryGetArrayField(TEXT("unknownCreatures"), Creatures) && Creatures != nullptr)
+	{
+		for (const TSharedPtr<FJsonValue>& Value : *Creatures)
+		{
+			FString Key;
+
+			if (Value.IsValid() && Value->TryGetString(Key))
+			{
+				OutAnswer.UnknownCreatures.Add(Key);
+			}
+		}
+	}
 
 	return true;
 }
@@ -2365,6 +2416,9 @@ bool FSpaceMMOBackendProtocol::ParseCreatures(
 		Object->TryGetNumberField(TEXT("noticeMetres"), Kind.NoticeMetres);
 		Object->TryGetNumberField(TEXT("chaseMetres"), Kind.ChaseMetres);
 		Object->TryGetNumberField(TEXT("respawnSeconds"), Kind.RespawnSeconds);
+		Object->TryGetStringField(TEXT("attackClip"), Kind.AttackClip);
+		Object->TryGetNumberField(TEXT("attackDamage"), Kind.AttackDamage);
+		Object->TryGetNumberField(TEXT("attackEverySeconds"), Kind.AttackEverySeconds);
 
 		OutKinds.Add(MoveTemp(Kind));
 	}

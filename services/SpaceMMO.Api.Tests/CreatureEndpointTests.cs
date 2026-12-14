@@ -78,7 +78,8 @@ public sealed class CreatureEndpointTests(ApiDatabaseFixture fixture) : IAsyncLi
                 new CreatureKindResponse(
                     authored.Key, authored.Name, authored.Asset, authored.Temper.ToString(), authored.Health,
                     authored.WalkMetresPerSecond, authored.RunMetresPerSecond, authored.NoticeMetres,
-                    authored.ChaseMetres, authored.RespawnSeconds),
+                    authored.ChaseMetres, authored.RespawnSeconds, authored.Attack!.Clip, authored.Attack.Damage,
+                    authored.Attack.EverySeconds),
                 kind);
         }
 

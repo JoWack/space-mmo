@@ -89,6 +89,22 @@ struct FCreatureMind
 	 * not stand it still, and a player's creep does not keep it running.
 	 */
 	double SecondsUnmoved = 0.0;
+
+	/**
+	 * Whom it is angry at (task 218): whoever has hurt it most of those it can see, 0 for nobody. Set by whoever holds
+	 * its wounds (FCreatureWounds) before each step; the brain goes for them, whatever its temper but skittish, which
+	 * runs from them instead.
+	 */
+	uint32 AngryAt = 0;
+
+	/** Chasing: seconds until it may attack again. */
+	double SecondsToAttack = 0.0;
+
+	/**
+	 * Attacking: seconds it stands its ground for, facing its quarry, while the attack's clip plays. Set by whoever
+	 * knows the clip, on an Attack event: a creature that ran on through its claws would slide.
+	 */
+	double SecondsHeld = 0.0;
 };
 
 /** What changed in a step, for the log: the transitions are what a playtest checks and what a puzzle is read from. */
@@ -100,6 +116,44 @@ enum class ECreatureEvent : uint8
 	GaveUp,
 	LostThem,
 	Home,
+
+	/** Hurt, and going for whoever did it (218). */
+	Angered,
+
+	/** In reach of its quarry with its attack ready: play the attack, and land its blows. */
+	Attack,
+};
+
+/**
+ * What has hurt a creature since it was last whole (task 218): whom it is angry at, and whom its kill pays. Pure, so the
+ * rules are tested without a world.
+ */
+struct SPACEMMOBACKEND_API FCreatureWounds
+{
+	struct FWound
+	{
+		/** The sighting id: what tells players apart to the brain. */
+		uint32 Id = 0;
+
+		int32 CharacterId = 0;
+
+		/** The weapon skill they last hurt it with: the one its kill pays. */
+		FString WeaponSkillKey;
+
+		int32 Damage = 0;
+	};
+
+	TArray<FWound> Wounds;
+
+	void Add(uint32 Id, int32 CharacterId, const FString& WeaponSkillKey, int32 Damage);
+
+	/** Whoever has hurt it most among those it can see; 0 when none of them has. Ties go to whoever hurt it first. */
+	uint32 Angriest(TConstArrayView<FCreatureSighting> Sightings) const;
+
+	/** Everyone who hurt it, once each, whatever they did after: whom its kill pays. */
+	TArray<FBackendFightReportPayee> Payees() const;
+
+	void Forget() { Wounds.Reset(); }
 };
 
 /**
@@ -110,13 +164,21 @@ enum class ECreatureEvent : uint8
  * along its ground, so a zone is the same size whatever the body. Height is the terrain function's, which every
  * machine evaluates for itself when it draws the creature.
  *
- * Not yet: who hurt it most (218 brings damage, and with it the anger), and steering round things. Zones go on open
- * ground, as capital.md says; there is no navigation mesh and cannot be one, because the ground is a function.
+ * Not yet: its kind nearby joining in when one is hurt (capital.md's neutral rule), and steering round things. Zones go
+ * on open ground, as capital.md says; there is no navigation mesh and cannot be one, because the ground is a function.
  */
 struct SPACEMMOBACKEND_API FCreatureBrain
 {
-	/** How close a chasing creature comes: arm's length, where 218's attacks will reach. */
+	/** How close a chasing creature comes: arm's length, where its attack reaches. */
 	static constexpr double ArmsLengthMetres = 2.5;
+
+	/**
+	 * How near its quarry must be for it to start an attack (218): arm's length and the margin it stands within before
+	 * running again. A blow lands on whoever is within BlowReachMetres when it falls, so stepping back is not a dodge,
+	 * and a roll is.
+	 */
+	static constexpr double AttackReachMetres = 3.5;
+	static constexpr double BlowReachMetres = 4.0;
 
 	/**
 	 * A creature standing at arm's length runs again only once its quarry is this much further away, and stands only
