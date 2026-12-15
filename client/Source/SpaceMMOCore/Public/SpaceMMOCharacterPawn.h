@@ -154,6 +154,14 @@ struct FSpaceMMOCharacterBody
 
 	UPROPERTY(EditAnywhere, Config)
 	FRotator RifleLeftHandTurn = SpaceMMO::Rifle::LeftHandTurn();
+
+	/**
+	 * How much faster the shared rifle walk and jog carry this body than the Humanoid man's (task 224 piece 1b): the same
+	 * joint turns on longer legs reach further. The mean over all sixteen clips, measured off each body's pose, and held
+	 * to it by SpaceMMO.Strafe.Clips. The strafe's speed is divided by it (SpaceMMO::Rifle::StrafeInputSpeed).
+	 */
+	UPROPERTY(EditAnywhere, Config)
+	double RifleStrideScale = 1.0;
 };
 
 /**

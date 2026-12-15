@@ -80,6 +80,9 @@ private:
 
 	float Raise = 0.0f;
 
+	/** How far the feet are on the ground, 0 to 1 over StrafeGroundSeconds: the strafe legs give way to the jump. */
+	float OnGround = 1.0f;
+
 	/** Real seconds of this machine's last Fired, for the flare and for being up before the server says so. */
 	double FiredRealSeconds = -1.0;
 

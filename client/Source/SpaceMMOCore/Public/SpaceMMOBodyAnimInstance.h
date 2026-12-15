@@ -39,4 +39,27 @@ public:
 	/** How the left hand is turned in hand_r's space, which it then follows rigidly: this body's RifleLeftHandTurn. */
 	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Body")
 	FRotator LeftHandTurn = SpaceMMO::Rifle::LeftHandTurn();
+
+	/**
+	 * Task 224 piece 1b: how much of the legs play the rifle's strafe rather than the locomotion, 0 to 1:
+	 * SpaceMMO::Rifle::StrafeWeight. The rifle's raise while moving on the ground; it falls away in the air, where the
+	 * locomotion's jump plays, and standing, where its idle does.
+	 */
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Body")
+	float StrafeAlpha = 0.0f;
+
+	/** Which way the body moves against the way it is drawn facing: 0 ahead, 90 right, -90 left, 180 back. */
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Body")
+	float StrafeDirection = 0.0f;
+
+	/** How much of the strafe is the jog rather than the walk: SpaceMMO::Rifle::StrafeGait. */
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Body")
+	float StrafeGait = 0.0f;
+
+	/** The rates the walk and the jog play at, so each carries the body at its speed: SpaceMMO::Rifle::StrafeRate. */
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Body")
+	float StrafeWalkRate = 1.0f;
+
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Body")
+	float StrafeJogRate = 1.0f;
 };

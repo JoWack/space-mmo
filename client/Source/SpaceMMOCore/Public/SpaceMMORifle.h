@@ -123,6 +123,65 @@ namespace SpaceMMO::Rifle
 	inline const TCHAR* FireClip = TEXT("/Game/Characters/Shared/Rifle/MM_Rifle_Fire.MM_Rifle_Fire");
 
 	/**
+	 * Task 224 piece 1b: the legs while the rifle is up, Epic's rifle walk and jog in eight directions each, each gait a
+	 * blend space by direction against the aim, played at the rate that carries the body at its speed. Built by
+	 * SpaceMMOBuildRifle. The speeds the clips carry the Humanoid man at, measured off his body (SpaceMMO.Strafe.Clips):
+	 * the walks 283-287 cm/s, the jogs 566-588.
+	 *
+	 * Not one blend space by speed as well, which was tried first: synced by their steps, a walk and a jog mixed take the
+	 * cadence of whichever weighs more, and the feet slid 21% slow to 10% fast between them, where the Martian and the
+	 * elf run.
+	 */
+	inline const TCHAR* StrafeWalkSpace = TEXT("/Game/Characters/Shared/Rifle/BS_Rifle_Walk.BS_Rifle_Walk");
+	inline const TCHAR* StrafeJogSpace = TEXT("/Game/Characters/Shared/Rifle/BS_Rifle_Jog.BS_Rifle_Jog");
+	constexpr double StrafeWalkSpeed = 285.0;
+	constexpr double StrafeJogSpeed = 580.0;
+
+	/** Between these speeds on the Humanoid man's stride the walk gives way to the jog: round their geometric mean. */
+	constexpr double StrafeGaitLow = 380.0;
+	constexpr double StrafeGaitHigh = 440.0;
+
+	/** How long the legs take to go from the strafe to the jump and back, as the feet leave and meet the ground. */
+	constexpr double StrafeGroundSeconds = 0.12;
+
+	/**
+	 * Standing, the legs are the locomotion's idle; moving, the strafe's. Between these ground speeds, cm/s, one gives way
+	 * to the other. The strafe has no idle of its own: blended with a walk, the rifle idle's wide stance turned the planted
+	 * foot 10-45 degrees off its line at a walking pace. Below its own speed the walk is played slower instead.
+	 */
+	constexpr double StrafeStillSpeed = 20.0;
+	constexpr double StrafeMovingSpeed = 100.0;
+
+	/** How much of the strafe is the jog's, at StrafeInputSpeed: 0 a walk, 1 a jog. */
+	inline double StrafeGait(const double InputSpeed)
+	{
+		return FMath::Clamp((InputSpeed - StrafeGaitLow) / (StrafeGaitHigh - StrafeGaitLow), 0.0, 1.0);
+	}
+
+	/** The rate a gait whose clips carry the Humanoid man at ClipSpeed is played at, for StrafeInputSpeed. */
+	inline double StrafeRate(const double InputSpeed, const double ClipSpeed)
+	{
+		return InputSpeed / ClipSpeed;
+	}
+
+	/** How much of the legs are the strafe's for the rifle's raise, the feet's hold on the ground and the ground speed. */
+	inline double StrafeWeight(const double Raise, const double OnGround, const double GroundCentimetres)
+	{
+		return Raise * OnGround
+			* FMath::Clamp((GroundCentimetres - StrafeStillSpeed) / (StrafeMovingSpeed - StrafeStillSpeed), 0.0, 1.0);
+	}
+
+	/**
+	 * The strafe's speed for a body moving at GroundCentimetres: the speed the Humanoid man would have to move for the
+	 * clips to carry him as they carry this body. A Martian's longer stride carries him 1.34 times as far a cycle, so at
+	 * 6 m/s he plays what the Humanoid plays at 4.5.
+	 */
+	inline double StrafeInputSpeed(const double GroundCentimetres, const double StrideScale)
+	{
+		return StrideScale > UE_DOUBLE_SMALL_NUMBER ? GroundCentimetres / StrideScale : GroundCentimetres;
+	}
+
+	/**
 	 * Epic's aim offset (AO_Rifle) takes its pitch on an unnamed axis, not in degrees, with its up pose at 0.9888 and its
 	 * down pose at -0.9799 rather than the ends (read off the asset by SpaceMMOBuildRifle, which fails if they move).
 	 * Measured on 14 December by putting this rifle in the right hand of each pose: the centre pose holds the barrel 3.5

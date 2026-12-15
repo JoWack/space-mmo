@@ -12390,6 +12390,44 @@ character holds is known only to its own client (`WeaponName`); others would nee
   where it walks; with the body turned to the aim, a sidestep is a forward walk cycle moving sideways. **Piece 1b**:
   strafe legs from Epic's rifle Walk and Jog clips (eight directions each, also in the template), by direction
   against the aim.
+- **Piece 1b, built 14 December: the legs step the way the body goes while the rifle is up.** Measured first, on
+  the graph as it was: a planted foot slid backwards whatever the direction, 225-855 cm/s off the body's motion
+  sideways and back, on every race (`SpaceMMO.Strafe.EachRaceStrafesOnItsFeet`, red).
+  - *The clips.* `SpaceMMOBuildRifle` copies Epic's 16 rifle walks and jogs to `Shared/Rifle`. Measured on each body
+    (`SpaceMMO.Strafe.Clips`): on the Humanoid man the walks carry him 283-287 cm/s and the jogs 566-588, each within
+    5 degrees of the way it is named. The same joint turns on longer legs reach further, so each race has a
+    `RifleStrideScale` in `DefaultGame.ini`, the mean over the 16 clips: Martian 1.34, elf 1.27, orc 1.16 (the orc's
+    backward jog is 9% shorter than its forward one, the one spread worth knowing).
+  - *Their steps are re-marked.* Epic's sync markers put the walks' at the plant and the jogs' a quarter-stride later,
+    and four jogs had none. Each copy now has L and R where that foot lands: where the ball of the foot stops
+    swinging along the clip's direction and starts going back with the ground, read relative to the root (the clips
+    carry the root forward; read with it, every landing came out on the last frame). By height it could not be done:
+    a backward step lands on the toe and the ball lifts again before the heel, one step read as two.
+  - *The graph.* Between the locomotion and the rifle's upper-body blend, a two-way blend to the strafe by
+    `StrafeAlpha` (the raise, times the feet on the ground over 0.12 s, times the ground speed from 20 to 100 cm/s).
+    The strafe is a two-way blend of `BS_Rifle_Walk` and `BS_Rifle_Jog` by `StrafeGait`, each a direction-only blend
+    space (-180 to 180, wrapping) played at speed over its clips' speed, in the sync group `RifleStrafe`. The speed is
+    divided by the race's stride scale first, and the walk gives way to the jog between 380 and 440 cm/s of it.
+    `USpaceMMOHeldWeapon` pushes the values from the pawn's published direction and ground speed, on every machine.
+  - **Two layouts were tried and measured before this one.** (1) *One 2D blend space with the rifle idle at speed
+    0*: blending the idle's wide stance with a walk turned the planted foot 10-45 degrees off its line at walking
+    pace. Standing now takes the locomotion's idle legs instead, and below its own speed the walk plays slower.
+    (2) *Walk and jog in one blend space by speed*: synced by steps, a mix takes the cadence of whichever weighs
+    more, and between them the feet slid 21% slow to 10% fast, which is where the Martian and the elf run at full
+    stick. Playing each gait at its own rate puts them on an exact, slower jog.
+  - *Measured:* 208 cases (four races; six directions; four paces from the walk to the run, and two sprints; on the
+    walker and on another player's copy handed its replicated state), every planted foot within 10.7% of the body's
+    motion, speed and direction at once; the test allows 12%. The worst is the orc's backward jog.
+  - *Sabotaged, each turned the tests red:* the Martian's stride scale set to 1 (both tests; its clips measure
+    1.350); the direction fed to the blend spaces negated (137 failures, sideways and diagonal; forward and back
+    pass, as a sign cannot show there). The commandlet run twice changes nothing the second time.
+  - **Sprinting with the rifle up plays the jog faster** (1.9 times on the Humanoid man), its feet measured planted.
+    Whether a sprint should lower the rifle instead, as most shooters do, is Joe's call: it would change when a
+    character can fire.
+  - **Not done:** the rifle-down run beside it still skates (task 229); no turn-in-place, so a standing body turning
+    to a new aim swivels on its feet; a jump with the rifle up plays the locomotion's jump under the rifle.
+  - Playtest: `scenarios/rifle_strafe.py` (needs `up --players 2 --races X Y`): A sidesteps and backs away with the
+    rifle up while B watches head-on.
 - **Piece 2**: a draw from the back and a holster to it, authored in Blender. Epic's `MM_Rifle_Equip` raises the
   rifle from the chest, not the back, so it is not used; today the rifle moves between back and hands in one frame.
 - **Piece 3**: the shot itself: a flash and a light at the muzzle, a white-hot core in the orange bolt, sparks and a
@@ -12566,3 +12604,21 @@ It now finds the ground and cover by `ClearDistanceMetres`, the shot's own test.
   playtest is the check; it was red before the fix.
 - People and creatures under the crosshair were already found and are unchanged. Left alone: a shot at something
   nearer the muzzle than the camera's crosshair point (cover beside the shooter) still stops on that cover, as it should.
+
+## 229 — The run skates: the library's walk and jog play at three times their stride
+
+**Recorded 14 December, found by 224's piece 1b.** Task 176 noted it in passing ("the library's jog and walk slide
+... Every race's run skates today") and gave it no number; this is that. Measured off each body with the rifle down,
+each clip on a sequence player while piece 1b was being built: the library's `anim_Jog_Loop_Fwd` carries the
+Humanoid man 204 cm/s and `anim_Walk_Fwd_Loop_L` 103 cm/s; the Martian 260 and 150, the elf 247 and 143, the orc 239
+and 121. `ABP_Human`'s speed blend space places them at 6 m/s and 2 m/s, so a running character's planted foot slides
+at a third of its speed, on every race (in the game, 197 cm/s under a 600 cm/s run). The sprint (176) and the
+rifle's strafe (224 piece 1b) do not skate; the run beside them does, and with the rifle up the contrast is in every
+fight.
+
+- **Ruled out:** the measurement. The same helper holds each race's sprint within 5% of its speed
+  (`EachRaceSprintsOnItsOwnFeet`), and the strafe's within 12%.
+- **Candidates, not decided:** Epic's unarmed walk and jog from the same template (`Mannequins/Anims/Unarmed`, with
+  `BS_Idle_Walk_Run`), placed at their measured speeds and played at speed over speed as the strafe's gaits are; or
+  the library clips played at that rate. Either changes how every race runs and wants Joe's eye.
+- Blocked on nothing.

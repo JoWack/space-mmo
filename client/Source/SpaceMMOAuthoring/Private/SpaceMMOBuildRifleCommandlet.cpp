@@ -1,5 +1,7 @@
 #include "SpaceMMOBuildRifleCommandlet.h"
 
+#include "Algo/Find.h"
+#include "AnimGraphNode_BlendSpacePlayer.h"
 #include "AnimGraphNode_ComponentToLocalSpace.h"
 #include "AnimGraphNode_LayeredBoneBlend.h"
 #include "AnimGraphNode_LocalToComponentSpace.h"
@@ -9,10 +11,15 @@
 #include "AnimGraphNode_SequencePlayer.h"
 #include "AnimGraphNode_Slot.h"
 #include "AnimGraphNode_TwoBoneIK.h"
+#include "AnimGraphNode_TwoWayBlend.h"
+#include "AnimPose.h"
+#include "AnimationBlueprintLibrary.h"
+#include "AssetRegistry/AssetRegistryModule.h"
 #include "Animation/AnimBlueprint.h"
 #include "Animation/AnimInstance.h"
 #include "Animation/AnimSequence.h"
 #include "Animation/BlendSpace.h"
+#include "Animation/BlendSpace1D.h"
 #include "Animation/Skeleton.h"
 #include "EdGraph/EdGraph.h"
 #include "EdGraph/EdGraphPin.h"
@@ -26,6 +33,7 @@
 #include "Misc/PackageName.h"
 #include "SpaceMMOAuthoringLog.h"
 #include "SpaceMMOBodyAnimInstance.h"
+#include "SpaceMMOCharacterPawn.h"
 #include "SpaceMMORifle.h"
 #include "UObject/Package.h"
 #include "UObject/SavePackage.h"
@@ -44,11 +52,42 @@ namespace
 	const TCHAR* const RifleFolder = TEXT("/Game/Characters/Shared/Rifle");
 	const TCHAR* const TemplateRifle = TEXT("/Game/Characters/Mannequins/Anims/Rifle");
 
-	/** What is copied, by name: the aiming idle, the recoil, and the aim offset, whose three poses come with it. */
+	/**
+	 * What is copied, by name: the aiming idle, the recoil, and the aim offset, whose three poses come with it; and
+	 * (task 224 piece 1b) the rifle walk and jog in eight directions each, for the legs while the rifle is up.
+	 */
 	const TCHAR* const Copied[] = {
 		TEXT("MF_Rifle_Idle_ADS"), TEXT("MM_Rifle_Fire"), TEXT("AO_Rifle"),
 		TEXT("MM_Rifle_Idle_ADS_AO_CC"), TEXT("MM_Rifle_Idle_ADS_AO_CU"), TEXT("MM_Rifle_Idle_ADS_AO_CD"),
+		TEXT("MF_Rifle_Walk_Fwd"), TEXT("MF_Rifle_Walk_Fwd_Right"), TEXT("MF_Rifle_Walk_Right"), TEXT("MF_Rifle_Walk_Bwd_Right"),
+		TEXT("MF_Rifle_Walk_Bwd"), TEXT("MF_Rifle_Walk_Bwd_Left"), TEXT("MF_Rifle_Walk_Left"), TEXT("MF_Rifle_Walk_Fwd_Left"),
+		TEXT("MF_Rifle_Jog_Fwd"), TEXT("MF_Rifle_Jog_Fwd_Right"), TEXT("MF_Rifle_Jog_Right"), TEXT("MF_Rifle_Jog_Bwd_Right"),
+		TEXT("MF_Rifle_Jog_Bwd"), TEXT("MF_Rifle_Jog_Bwd_Left"), TEXT("MF_Rifle_Jog_Left"), TEXT("MF_Rifle_Jog_Fwd_Left"),
 	};
+
+	/** The strafe's samples: the eight directions round from ahead, by the clips' names, at their bearing in degrees. */
+	struct FStrafeWay
+	{
+		const TCHAR* Name;
+		double Bearing;
+	};
+
+	const FStrafeWay StrafeWays[] = {
+		{TEXT("Bwd"), -180.0}, {TEXT("Bwd_Left"), -135.0}, {TEXT("Left"), -90.0}, {TEXT("Fwd_Left"), -45.0}, {TEXT("Fwd"), 0.0},
+		{TEXT("Fwd_Right"), 45.0}, {TEXT("Right"), 90.0}, {TEXT("Bwd_Right"), 135.0}, {TEXT("Bwd"), 180.0},
+	};
+
+	/** The strafe's gaits keep step through this group, by the markers MarkSteps puts on them. */
+	const FName StrafeSyncGroup(TEXT("RifleStrafe"));
+
+	/** The steps' sync markers' track, on each walk and jog copy. */
+	const FName StepsTrack(TEXT("Steps"));
+
+	/** The ones copied by asking for them; the aim offset's three poses come with it. */
+	bool IsCopiedByName(const FString& Name)
+	{
+		return !Name.Contains(TEXT("_AO_"));
+	}
 
 	const FName UpperBodyGroup(TEXT("UpperBody"));
 
@@ -59,7 +98,12 @@ namespace
 
 	FString OriginalPath(const FString& Name)
 	{
-		return ObjectPath(Name.Contains(TEXT("AO_")) ? FString(TemplateRifle) + TEXT("/AIM") : FString(TemplateRifle), Name);
+		const FString Folder = Name.Contains(TEXT("AO_")) ? TEXT("/AIM")
+			: Name.Contains(TEXT("_Walk_")) ? TEXT("/Walk")
+			: Name.Contains(TEXT("_Jog_")) ? TEXT("/Jog")
+			: TEXT("");
+
+		return ObjectPath(FString(TemplateRifle) + Folder, Name);
 	}
 
 	struct FRun
@@ -67,6 +111,10 @@ namespace
 		FDateTime StartedAt = FDateTime::UtcNow();
 
 		int32 Problems = 0;
+
+		/** The strafe legs' gaits, once BuildGait has them (task 224 piece 1b). */
+		UBlendSpace* Walk = nullptr;
+		UBlendSpace* Jog = nullptr;
 
 		void Fail(const FString& What)
 		{
@@ -124,8 +172,16 @@ namespace
 			{
 				TArray<TWeakObjectPtr<UObject>> Assets;
 
-				for (const TCHAR* const Name : {TEXT("MF_Rifle_Idle_ADS"), TEXT("MM_Rifle_Fire"), TEXT("AO_Rifle")})
+				// Only what is missing: a clip copied before is left as it is, rather than copied again beside itself.
+				for (const TCHAR* const Name : Copied)
 				{
+					const UAnimationAsset* const Copy = LoadObject<UAnimationAsset>(nullptr, *ObjectPath(RifleFolder, Name));
+
+					if (!IsCopiedByName(Name) || (Copy != nullptr && Copy->GetSkeleton() == Body))
+					{
+						continue;
+					}
+
 					if (UObject* const Original = LoadObject<UObject>(nullptr, *OriginalPath(Name)))
 					{
 						Assets.Add(Original);
@@ -445,6 +501,389 @@ namespace
 			UE_LOG(LogSpaceMMOAuthoring, Display, TEXT("Rifle: the left hand now goes to LeftHandAt, turned by LeftHandTurn."));
 		}
 
+		/**
+		 * When each foot comes down in Sequence, on the Humanoid man's body, 120 frames a second: where the ball of the foot,
+		 * read along the way the clip carries the body (Bearing, clockwise from ahead), stops swinging that way and starts
+		 * going back under it with the ground, past half the clip's speed each way. Named L and R. By height it could not
+		 * be done: a backward step lands on the toe and the ball lifts again before the heel does, one step read as two.
+		 * Epic's own markers put the walks' at the plant and the jogs' a quarter of a stride later, and four of the jogs
+		 * had none; a blend space syncing a walk with a jog by them would mix one leg's plant with the other's push-off.
+		 */
+		TArray<FAnimSyncMarker> Contacts(const UAnimSequence& Sequence, USkeletalMesh* Humanoid, const double Bearing) const
+		{
+			constexpr double Rate = 120.0;
+			const int32 Frames = FMath::Max(2, FMath::FloorToInt32(Sequence.GetPlayLength() * Rate));
+			TArray<double> Left;
+			TArray<double> Right;
+
+			// The body's own space: ahead is +Y, and its right -X.
+			const double Radians = FMath::DegreesToRadians(Bearing);
+			const FVector Along(-FMath::Sin(Radians), FMath::Cos(Radians), 0.0);
+
+			FAnimPoseEvaluationOptions Options;
+			Options.OptionalSkeletalMesh = Humanoid;
+			Options.bEvaluateCurves = false;
+
+			for (int32 Frame = 0; Frame < Frames; ++Frame)
+			{
+				FAnimPose Pose;
+				UAnimPoseExtensions::GetAnimPoseAtTime(&Sequence, Frame / Rate, Options, Pose);
+				// From the root, as the game plays these with the root locked: the clips carry it forward, and read with it a
+				// planted foot stood still while the swinging one went on, and both jumped back at the loop.
+				const FVector Root = UAnimPoseExtensions::GetBonePose(Pose, TEXT("root"), EAnimPoseSpaces::World).GetLocation();
+				Left.Add(FVector::DotProduct(UAnimPoseExtensions::GetBonePose(Pose, TEXT("ball_l"), EAnimPoseSpaces::World).GetLocation() - Root, Along));
+				Right.Add(FVector::DotProduct(UAnimPoseExtensions::GetBonePose(Pose, TEXT("ball_r"), EAnimPoseSpaces::World).GetLocation() - Root, Along));
+			}
+
+			TArray<FAnimSyncMarker> Out;
+
+			for (const TPair<const TArray<double>*, FName> Foot : {TPair<const TArray<double>*, FName>(&Left, TEXT("L")),
+					 TPair<const TArray<double>*, FName>(&Right, TEXT("R"))})
+			{
+				const TArray<double>& At = *Foot.Key;
+				TArray<double> Speed;
+
+				for (int32 Frame = 0; Frame < Frames; ++Frame)
+				{
+					// A loop: the frame before the first is the last.
+					Speed.Add((At[(Frame + 1) % Frames] - At[(Frame + Frames - 1) % Frames]) * Rate * 0.5);
+				}
+
+				// The clip's speed, near enough: a planted foot goes back at it, and a swinging one forward faster.
+				TArray<double> Sizes;
+
+				for (const double Each : Speed)
+				{
+					Sizes.Add(FMath::Abs(Each));
+				}
+
+				Sizes.Sort();
+
+				const double Half = 0.5 * Sizes[Sizes.Num() / 2];
+				const int32 Swinging = Speed.IndexOfByPredicate([Half](const double V) { return V > Half; });
+
+				// Once round the loop from a frame mid-swing, so the first landing is seen whole.
+				bool bDown = false;
+
+				for (int32 Step = 0; Swinging != INDEX_NONE && Step < Frames; ++Step)
+				{
+					const int32 Frame = (Swinging + Step) % Frames;
+
+					if (!bDown && Speed[Frame] < -Half)
+					{
+						bDown = true;
+
+						FAnimSyncMarker Marker;
+						Marker.MarkerName = Foot.Value;
+						Marker.Time = static_cast<float>(Frame / Rate);
+						Marker.TrackIndex = 0;
+						Out.Add(Marker);
+					}
+					else if (bDown && Speed[Frame] > Half)
+					{
+						bDown = false;
+					}
+				}
+			}
+
+			Out.Sort([](const FAnimSyncMarker& A, const FAnimSyncMarker& B) { return A.Time < B.Time; });
+
+			return Out;
+		}
+
+		/** Each walk and jog copy's sync markers, where its feet come down (Contacts). Run twice, it changes nothing. */
+		void MarkSteps()
+		{
+			const TArray<FSpaceMMOCharacterBody>& Bodies = GetDefault<ASpaceMMOCharacterPawn>()->GetRaceBodies();
+			const FSpaceMMOCharacterBody* const Humanoid = ASpaceMMOCharacterPawn::FindBody(Bodies, 0);
+			USkeletalMesh* const Mesh = Humanoid != nullptr ? Cast<USkeletalMesh>(Humanoid->Mesh.TryLoad()) : nullptr;
+
+			if (Mesh == nullptr)
+			{
+				Fail(TEXT("no Humanoid body in DefaultGame.ini's RaceBodies to measure the steps on."));
+
+				return;
+			}
+
+			for (const TCHAR* const Name : Copied)
+			{
+				if (!FString(Name).Contains(TEXT("_Walk_")) && !FString(Name).Contains(TEXT("_Jog_")))
+				{
+					continue;
+				}
+
+				UAnimSequence* const Sequence = LoadObject<UAnimSequence>(nullptr, *ObjectPath(RifleFolder, Name));
+
+				if (Sequence == nullptr)
+				{
+					Fail(FString::Printf(TEXT("no copy of %s to mark."), Name));
+
+					continue;
+				}
+
+				const FString Way = FString(Name).RightChop(FString(Name).Contains(TEXT("_Walk_")) ? 14 : 13);
+				const FStrafeWay* const Bearing = Algo::FindByPredicate(StrafeWays, [&Way](const FStrafeWay& W) { return Way == W.Name; });
+
+				if (Bearing == nullptr)
+				{
+					Fail(FString::Printf(TEXT("%s names no direction the strafe knows."), Name));
+
+					continue;
+				}
+
+				const TArray<FAnimSyncMarker> Wanted = Contacts(*Sequence, Mesh, Bearing->Bearing);
+				FString Listed;
+
+				for (const FAnimSyncMarker& Marker : Wanted)
+				{
+					Listed += FString::Printf(TEXT(" %s@%.3f"), *Marker.MarkerName.ToString(), Marker.Time);
+				}
+
+				const int32 Lefts = Wanted.FilterByPredicate([](const FAnimSyncMarker& M) { return M.MarkerName == TEXT("L"); }).Num();
+
+				bool bAlternate = true;
+
+				for (int32 Index = 1; Index < Wanted.Num(); ++Index)
+				{
+					bAlternate &= Wanted[Index].MarkerName != Wanted[Index - 1].MarkerName
+						&& Wanted[Index].Time - Wanted[Index - 1].Time > 0.1f;
+				}
+
+				if (Lefts < 1 || Lefts != Wanted.Num() - Lefts || !bAlternate)
+				{
+					Fail(FString::Printf(TEXT("%s's feet come down unevenly:%s."), Name, *Listed));
+
+					continue;
+				}
+
+				bool bSame = Sequence->AuthoredSyncMarkers.Num() == Wanted.Num();
+
+				for (int32 Index = 0; bSame && Index < Wanted.Num(); ++Index)
+				{
+					bSame = Sequence->AuthoredSyncMarkers[Index].MarkerName == Wanted[Index].MarkerName
+						&& FMath::IsNearlyEqual(Sequence->AuthoredSyncMarkers[Index].Time, Wanted[Index].Time, 0.001f);
+				}
+
+				if (bSame)
+				{
+					continue;
+				}
+
+				Sequence->Modify();
+				UAnimationBlueprintLibrary::RemoveAllAnimationSyncMarkers(Sequence);
+
+				if (!UAnimationBlueprintLibrary::IsValidAnimNotifyTrackName(Sequence, StepsTrack))
+				{
+					UAnimationBlueprintLibrary::AddAnimationNotifyTrack(Sequence, StepsTrack);
+				}
+
+				for (const FAnimSyncMarker& Marker : Wanted)
+				{
+					UAnimationBlueprintLibrary::AddAnimationSyncMarker(Sequence, Marker.MarkerName, Marker.Time, StepsTrack);
+				}
+
+				UE_LOG(LogSpaceMMOAuthoring, Display, TEXT("Rifle: %s's feet come down at%s."), Name, *Listed);
+				Save(Sequence);
+			}
+		}
+
+		/**
+		 * One gait's legs by direction: its clip for each of the eight directions round from ahead, -180 to 180 and wrapping,
+		 * on the bodies' skeleton. Played at the rate matching the body's speed (SpaceMMO::Rifle::StrafeRate), so it has no
+		 * speed axis. Rebuilt only if anything differs.
+		 */
+		UBlendSpace* BuildGait(USkeleton* Body, const TCHAR* const ObjectPathName, const TCHAR* const Gait)
+		{
+			const FString PackageName = FPackageName::ObjectPathToPackageName(FString(ObjectPathName));
+			const FString AssetName = FPackageName::GetShortName(PackageName);
+			UBlendSpace1D* Space = LoadObject<UBlendSpace1D>(nullptr, ObjectPathName, nullptr, LOAD_NoWarn);
+
+			TArray<TPair<UAnimSequence*, FVector>> Wanted;
+
+			for (const FStrafeWay& Way : StrafeWays)
+			{
+				const FString Name = FString::Printf(TEXT("MF_Rifle_%s_%s"), Gait, Way.Name);
+				Wanted.Add({LoadObject<UAnimSequence>(nullptr, *ObjectPath(RifleFolder, Name)), FVector(Way.Bearing, 0.0, 0.0)});
+
+				if (Wanted.Last().Key == nullptr || Wanted.Last().Key->GetSkeleton() != Body)
+				{
+					Fail(FString::Printf(TEXT("%s has no clip on the bodies' skeleton."), *Name));
+
+					return nullptr;
+				}
+			}
+
+			FBlendParameter Direction;
+			Direction.DisplayName = TEXT("Direction");
+			Direction.Min = -180.0f;
+			Direction.Max = 180.0f;
+			Direction.GridNum = 8;
+			Direction.bSnapToGrid = true;
+			Direction.bWrapInput = true;
+
+			FStructProperty* const Axes = FindFProperty<FStructProperty>(UBlendSpace::StaticClass(), TEXT("BlendParameters"));
+
+			if (Axes == nullptr)
+			{
+				Fail(TEXT("UBlendSpace has no BlendParameters to set."));
+
+				return nullptr;
+			}
+
+			if (Space != nullptr)
+			{
+				const FBlendParameter& Has = *Axes->ContainerPtrToValuePtr<FBlendParameter>(Space, 0);
+				bool bSame = Space->GetSkeleton() == Body && Space->GetNumberOfBlendSamples() == Wanted.Num()
+					&& Has.DisplayName == Direction.DisplayName && Has.Min == Direction.Min && Has.Max == Direction.Max
+					&& Has.GridNum == Direction.GridNum && Has.bWrapInput == Direction.bWrapInput;
+
+				for (int32 Index = 0; bSame && Index < Wanted.Num(); ++Index)
+				{
+					bSame = Space->GetBlendSample(Index).Animation == Wanted[Index].Key
+						&& Space->GetBlendSample(Index).SampleValue.Equals(Wanted[Index].Value, 0.01);
+				}
+
+				if (bSame)
+				{
+					UE_LOG(LogSpaceMMOAuthoring, Display, TEXT("Rifle: %s is built already."), *AssetName);
+
+					return Space;
+				}
+			}
+			else
+			{
+				UPackage* const Package = CreatePackage(*PackageName);
+				Space = NewObject<UBlendSpace1D>(Package, *AssetName, RF_Public | RF_Standalone | RF_Transactional);
+				Space->SetSkeleton(Body);
+				FAssetRegistryModule::AssetCreated(Space);
+			}
+
+			Space->Modify();
+			Space->SetSkeleton(Body);
+			*Axes->ContainerPtrToValuePtr<FBlendParameter>(Space, 0) = Direction;
+
+			while (Space->GetNumberOfBlendSamples() > 0)
+			{
+				Space->DeleteSample(Space->GetNumberOfBlendSamples() - 1);
+			}
+
+			for (const TPair<UAnimSequence*, FVector>& Sample : Wanted)
+			{
+				if (Space->AddSample(Sample.Key, Sample.Value) == INDEX_NONE)
+				{
+					Fail(FString::Printf(TEXT("could not add %s at %s to %s."), *Sample.Key->GetName(), *Sample.Value.ToCompactString(), *AssetName));
+				}
+			}
+
+			Space->ResampleData();
+			Space->PostEditChange();
+
+			UE_LOG(LogSpaceMMOAuthoring, Display, TEXT("Rifle: %s has %d samples, the %s by direction."), *AssetName,
+				Space->GetNumberOfBlendSamples(), Gait);
+
+			return Save(Space) ? Space : nullptr;
+		}
+
+		/** A blend space player for one gait: by StrafeDirection, at Rate, in the strafe's sync group so the gaits keep step. */
+		UAnimGraphNode_BlendSpacePlayer* GaitPlayer(UEdGraph* Graph, UBlendSpace* Space, const TCHAR* const Rate, const int32 X, const int32 Y)
+		{
+			FGraphNodeCreator<UAnimGraphNode_BlendSpacePlayer> Make(*Graph);
+			UAnimGraphNode_BlendSpacePlayer* const Player = Make.CreateNode();
+			Player->NodePosX = X;
+			Player->NodePosY = Y;
+			Player->Node.SetGroupName(StrafeSyncGroup);
+			Player->Node.SetGroupMethod(EAnimSyncMethod::SyncGroup);
+			Make.Finalize();
+			Player->SetAnimationAsset(Space);
+
+			for (int32 Index = 0; Index < Player->ShowPinForProperties.Num(); ++Index)
+			{
+				if (Player->ShowPinForProperties[Index].PropertyName == TEXT("PlayRate"))
+				{
+					Player->SetPinVisibility(true, Index);
+				}
+			}
+
+			Link(Graph, Out(Get(Graph, TEXT("StrafeDirection"), X - 250, Y)), In(Player, TEXT("X")), TEXT("StrafeDirection to a gait"));
+			Link(Graph, Out(Get(Graph, Rate, X - 250, Y + 100)), In(Player, TEXT("PlayRate")), TEXT("a gait's rate to its player"));
+
+			return Player;
+		}
+
+		/**
+		 * Task 224 piece 1b: the legs under the rifle. Between the locomotion and the rifle's upper-body blend, a two-way blend
+		 * to the strafe by StrafeAlpha; the strafe a two-way blend of the walk and the jog by StrafeGait, each by
+		 * StrafeDirection at its own rate. Built before, it stays.
+		 */
+		void FitStrafe(UAnimBlueprint* Human, UEdGraph* Graph)
+		{
+			UAnimGraphNode_LayeredBoneBlend* Layered = nullptr;
+
+			for (UEdGraphNode* const Node : Graph->Nodes)
+			{
+				Layered = Layered != nullptr ? Layered : Cast<UAnimGraphNode_LayeredBoneBlend>(Node);
+			}
+
+			UEdGraphPin* const Base = Layered != nullptr ? In(Layered, TEXT("BasePose")) : nullptr;
+
+			if (Base == nullptr || Base->LinkedTo.Num() != 1)
+			{
+				Fail(TEXT("the rifle's upper-body blend has no single base pose to put the strafe under."));
+
+				return;
+			}
+
+			if (Cast<UAnimGraphNode_TwoWayBlend>(Base->LinkedTo[0]->GetOwningNode()) != nullptr)
+			{
+				UE_LOG(LogSpaceMMOAuthoring, Display, TEXT("Rifle: the strafe legs are in already."));
+
+				return;
+			}
+
+			if (Walk == nullptr || Jog == nullptr)
+			{
+				Fail(TEXT("no walk or jog blend space to play."));
+
+				return;
+			}
+
+			Human->Modify();
+			Graph->Modify();
+
+			UEdGraphPin* const Locomotion = Base->LinkedTo[0];
+			const int32 X = Layered->NodePosX;
+			const int32 Y = Layered->NodePosY;
+
+			Base->BreakAllPinLinks();
+
+			UAnimGraphNode_BlendSpacePlayer* const WalkPlayer = GaitPlayer(Graph, Walk, TEXT("StrafeWalkRate"), X - 900, Y - 450);
+			UAnimGraphNode_BlendSpacePlayer* const JogPlayer = GaitPlayer(Graph, Jog, TEXT("StrafeJogRate"), X - 900, Y - 250);
+
+			FGraphNodeCreator<UAnimGraphNode_TwoWayBlend> MakeGait(*Graph);
+			UAnimGraphNode_TwoWayBlend* const Gait = MakeGait.CreateNode();
+			Gait->NodePosX = X - 550;
+			Gait->NodePosY = Y - 350;
+			MakeGait.Finalize();
+
+			FGraphNodeCreator<UAnimGraphNode_TwoWayBlend> MakeBlend(*Graph);
+			UAnimGraphNode_TwoWayBlend* const Blend = MakeBlend.CreateNode();
+			Blend->NodePosX = X - 250;
+			Blend->NodePosY = Y - 100;
+			MakeBlend.Finalize();
+
+			Link(Graph, Out(WalkPlayer), In(Gait, TEXT("A")), TEXT("the walk to the gaits' blend"));
+			Link(Graph, Out(JogPlayer), In(Gait, TEXT("B")), TEXT("the jog to the gaits' blend"));
+			Link(Graph, Out(Get(Graph, TEXT("StrafeGait"), X - 750, Y - 150)), In(Gait, TEXT("Alpha")), TEXT("StrafeGait to the gaits' blend"));
+			Link(Graph, Locomotion, In(Blend, TEXT("A")), TEXT("locomotion to the strafe's blend"));
+			Link(Graph, Out(Gait), In(Blend, TEXT("B")), TEXT("the strafe to its blend"));
+			Link(Graph, Out(Get(Graph, TEXT("StrafeAlpha"), X - 450, Y + 50)), In(Blend, TEXT("Alpha")), TEXT("StrafeAlpha to the blend"));
+			Link(Graph, Out(Blend), Base, TEXT("the strafe's blend to the rifle's base pose"));
+
+			FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Human);
+
+			UE_LOG(LogSpaceMMOAuthoring, Display, TEXT("Rifle: the strafe legs are in, under the rifle's upper body."));
+		}
+
 		/** Step 4: the rifle chain, between the locomotion and the dodge slot. */
 		void BuildChain(UAnimBlueprint* Human)
 		{
@@ -484,6 +923,7 @@ namespace
 
 				UE_LOG(LogSpaceMMOAuthoring, Display, TEXT("Rifle: ABP_Human already has its rifle chain."));
 				FitLeftHand(Human, Graph);
+				FitStrafe(Human, Graph);
 
 				return;
 			}
@@ -639,6 +1079,7 @@ namespace
 			Link(Graph, Out(ToLocal), DodgeIn, TEXT("local space to the dodge slot"));
 
 			FitLeftHand(Human, Graph);
+			FitStrafe(Human, Graph);
 			FBlueprintEditorUtils::MarkBlueprintAsStructurallyModified(Human);
 
 			UE_LOG(LogSpaceMMOAuthoring, Display, TEXT("Rifle: ABP_Human's rifle chain is in; the aim offset's pitch is its %s."),
@@ -657,8 +1098,10 @@ namespace
 				Node = Cast<UAnimGraphNode_Root>(Each) != nullptr ? Each : Node;
 			}
 
-			// The pose input of each node: Result, Source, ComponentPose, LocalPose; at the blend, BasePose and BlendPoses_0.
-			const TCHAR* const PoseInputs[] = {TEXT("Result"), TEXT("Source"), TEXT("ComponentPose"), TEXT("LocalPose"), TEXT("BasePose")};
+			// The pose input of each node: Result, Source, ComponentPose, LocalPose; at the blend, BasePose and BlendPoses_0;
+			// at the strafe's blend, A, the locomotion.
+			const TCHAR* const PoseInputs[] = {TEXT("Result"), TEXT("Source"), TEXT("ComponentPose"), TEXT("LocalPose"), TEXT("BasePose"),
+				TEXT("A")};
 
 			for (int32 Step = 0; Node != nullptr && Step < 12; ++Step)
 			{
@@ -683,6 +1126,11 @@ namespace
 			{
 				Fail(TEXT("the rifle chain is not between the output and the locomotion."));
 			}
+
+			if (!Read.Contains(TEXT("LayeredBoneBlend <- TwoWayBlend <- StateMachine")))
+			{
+				Fail(TEXT("the strafe's blend is not between the rifle's upper body and the locomotion."));
+			}
 		}
 
 		int32 Run()
@@ -706,6 +1154,9 @@ namespace
 			}
 
 			CopyClips(Body, Template);
+			MarkSteps();
+			Walk = BuildGait(Body, SpaceMMO::Rifle::StrafeWalkSpace, TEXT("Walk"));
+			Jog = BuildGait(Body, SpaceMMO::Rifle::StrafeJogSpace, TEXT("Jog"));
 			RegisterSlot(Body);
 			Reparent(Human);
 

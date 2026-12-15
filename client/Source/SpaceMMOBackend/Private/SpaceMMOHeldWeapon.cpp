@@ -354,11 +354,27 @@ void USpaceMMOHeldWeapon::TickComponent(
 		Anim->RifleAlpha = Raise;
 
 		// This body's own grip on the fore-grip (task 225).
-		if (const FSpaceMMOCharacterBody* const Race = ASpaceMMOCharacterPawn::FindBody(Pawn->GetRaceBodies(), Pawn->GetBodyRace()))
+		const FSpaceMMOCharacterBody* const Race = ASpaceMMOCharacterPawn::FindBody(Pawn->GetRaceBodies(), Pawn->GetBodyRace());
+
+		if (Race != nullptr)
 		{
 			Anim->LeftHandAt = Race->RifleLeftHandAt;
 			Anim->LeftHandTurn = Race->RifleLeftHandTurn;
 		}
+
+		// The legs (task 224 piece 1b): with the body turned to the aim, they step the way it goes against that.
+		const float GroundRate = DeltaTime / static_cast<float>(SpaceMMO::Rifle::StrafeGroundSeconds);
+		const double Ground = Pawn->GetGroundSpeedMetresPerSecond() * 100.0;
+
+		OnGround = FMath::Clamp(OnGround + (Pawn->IsOnGround() ? GroundRate : -GroundRate), 0.0f, 1.0f);
+		Anim->StrafeAlpha = static_cast<float>(SpaceMMO::Rifle::StrafeWeight(Raise, OnGround, Ground));
+		Anim->StrafeDirection = static_cast<float>(Pawn->GetAnimationDirectionDegrees());
+
+		const double Input = SpaceMMO::Rifle::StrafeInputSpeed(Ground, Race != nullptr ? Race->RifleStrideScale : 1.0);
+
+		Anim->StrafeGait = static_cast<float>(SpaceMMO::Rifle::StrafeGait(Input));
+		Anim->StrafeWalkRate = static_cast<float>(SpaceMMO::Rifle::StrafeRate(Input, SpaceMMO::Rifle::StrafeWalkSpeed));
+		Anim->StrafeJogRate = static_cast<float>(SpaceMMO::Rifle::StrafeRate(Input, SpaceMMO::Rifle::StrafeJogSpeed));
 
 		// The owner's rifle follows their view as they look; anyone else's holds the pitch of their last shot.
 		Anim->AimPitchInput = static_cast<float>(SpaceMMO::Rifle::AimOffsetInput(
