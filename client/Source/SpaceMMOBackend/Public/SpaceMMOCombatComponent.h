@@ -141,6 +141,22 @@ public:
 	/** Fires, if the owning player may. Bound to the Fire action; also SpaceMMO.Fire in the console. */
 	void RequestFire();
 
+	/**
+	 * Z (task 230): stows the weapon if it is up, draws it if not, as this player sees it now. Shown at once here and
+	 * sent to the server, which tells everyone. Also SpaceMMO.DrawWeapon in the console.
+	 */
+	void RequestToggleDrawn();
+
+	/** The last draw-or-stow choice, on every machine: whether it was to draw, and seconds since (negative for never). */
+	bool IsDrawnByChoice() const { return bDrawnByChoice; }
+	double SecondsSinceDrawChoice() const;
+
+	/** Which of the owner's choices the server has taken: the owner shows its own until this catches up. */
+	uint8 GetDrawChoiceSerial() const { return DrawChoiceSerial; }
+
+	/** Server: takes a draw-or-stow choice as the owner's client would send it. For tests and the console. */
+	void ChooseDrawnOnServer(bool bDrawn, uint8 Serial);
+
 	/** Asks to come back, from the death panel's button. */
 	void RequestRespawn();
 
@@ -218,6 +234,10 @@ protected:
 
 	UFUNCTION(Server, Reliable)
 	void ServerRespawn();
+
+	/** @param Serial The owner's count of its choices, echoed back so it knows when its own is the server's. */
+	UFUNCTION(Server, Reliable)
+	void ServerChooseDrawn(bool bDrawn, uint8 Serial);
 
 	UFUNCTION(Server, Reliable)
 	void ServerRefreshLoadout();
@@ -301,6 +321,16 @@ protected:
 	/** The last shot's pitch above level, in degrees. */
 	UPROPERTY(Replicated)
 	float ShotAimPitchDegrees = 0.0f;
+
+	/** The owner's last draw-or-stow choice (Z, task 230), its server time (negative for never) and its serial. */
+	UPROPERTY(Replicated)
+	bool bDrawnByChoice = false;
+
+	UPROPERTY(Replicated)
+	double DrawChoiceServerSeconds = -1.0;
+
+	UPROPERTY(Replicated)
+	uint8 DrawChoiceSerial = 0;
 
 	/** The weapon as drawn on this machine; none on a dedicated server, which draws nothing. */
 	UPROPERTY(Transient)

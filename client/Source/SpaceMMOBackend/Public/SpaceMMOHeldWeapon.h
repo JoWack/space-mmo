@@ -11,7 +11,8 @@ class UPointLightComponent;
 
 /**
  * The weapon a character carries, drawn (task 224): on the back until it shoots, in the hands while it is fighting,
- * back again 20 s after its last shot (SpaceMMO::Rifle). Made by the combat component on every machine that draws
+ * back again 20 s after its last shot (SpaceMMO::Rifle); or drawn and stowed with Z (task 230), and lowered for a
+ * sprint. Made by the combat component on every machine that draws
  * anything, never replicated: each machine reads the combat component's replicated weapon and last shot and draws
  * its own. Pushes the body's animation values (USpaceMMOBodyAnimInstance) and turns the body to the aim while up.
  */
@@ -37,6 +38,21 @@ public:
 
 	/** How far the upper body is into the aim, 0 to 1. */
 	float GetRaise() const { return Raise; }
+
+	/** Whether it is up now, drawn or fighting, as this machine sees it: lowered for a sprint still counts. */
+	bool IsUp() const { return bUp; }
+
+	/** How far it is lowered for a sprint, 0 to 1 (task 230). */
+	float GetLowered() const { return Lowered; }
+
+	/** Whether the rifle is up and pointing where the shot goes: raised, and not lowered for a sprint. */
+	bool IsAiming() const { return Raise >= 1.0f && Lowered <= 0.0f; }
+
+	/**
+	 * The owner's draw-or-stow choice (Z, task 230), shown here at once rather than a round trip later; the server's
+	 * word takes over when it has this choice. Returns the choice's serial, for the server to echo.
+	 */
+	uint8 ChooseDrawn(bool bDrawn);
 
 	/** Whether the muzzle flash is showing now, and how bright its light is, in candela: for tests. */
 	bool IsMuzzleFlashing() const;
@@ -82,6 +98,16 @@ private:
 
 	/** How far the feet are on the ground, 0 to 1 over StrafeGroundSeconds: the strafe legs give way to the jump. */
 	float OnGround = 1.0f;
+
+	bool bUp = false;
+
+	/** How far it is lowered for a sprint, 0 to 1 over LoweredSeconds. */
+	float Lowered = 0.0f;
+
+	/** This machine's own last choice, made by its player: whether to draw, its serial, and its real seconds. */
+	bool bOwnChoiceDrawn = false;
+	uint8 OwnChoiceSerial = 0;
+	double OwnChoiceRealSeconds = -1.0;
 
 	/** Real seconds of this machine's last Fired, for the flare and for being up before the server says so. */
 	double FiredRealSeconds = -1.0;

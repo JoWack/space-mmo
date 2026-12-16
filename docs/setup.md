@@ -445,18 +445,22 @@ runs, and with it you get a process and no window.
 | `Mouse` | Pitch and yaw | Turn |
 | `Q` `E` | Roll | — |
 | `Space` | Thrust up | Jump |
-| `Ctrl` | Thrust down | — |
-| `Shift` | Boost | — |
+| `Ctrl` | Thrust down | Dodge |
+| `Shift` | Boost | Sprint (the rifle is carried lowered; a shot ends the sprint) |
 | `C` | Toggle first/third person | Toggle first/third person |
 | `F` | Step out (only when landed) | Board a ship within 50 m |
 | `M` | Release the mouse | Release the mouse |
 
-The rest, read off `Config/DefaultInput.ini` on 3 October 2026 rather than remembered — this table
+The rest, read off `Config/DefaultInput.ini` on 3 October 2026 (and again on 15 December) rather than remembered — this table
 was wrong for long enough that it got guessed at in conversation and guessed wrong (`E`, not `G`, is
 gather), and it still listed keys that no longer existed:
 
 | Key | Does |
 |---|---|
+| `Left mouse` | Fire Weapon 1, on foot; the rifle comes off the back and stays up 20 s |
+| `Z` | Draw or stow Weapon 1: drawn this way it stays up until `Z` again (task 230) |
+| `L` | Equipment |
+| `Alt` (held) | Orbit the camera round the character |
 | `E` | Gather from the deposit you are standing at |
 | `G` | Dock, at a docking station |
 | `Tab` | Open or close the station screen, while docked |
@@ -469,7 +473,8 @@ gather), and it still listed keys that no longer existed:
 
 The station screen is worked with the mouse (task 173): click a market item for its book; on
 Industry, click a recipe, choose how many with − and +, then Start, and Claim a finished job; on
-Quests, Hand in or Accept. The `R` `X` `Z` and `J` keys that used to do the last two were removed.
+Quests, Hand in or Accept. The `R` `X` `Z` and `J` keys that used to do the last two were removed; `Z` now
+draws and stows the weapon.
 
 The ship starts 200 km from the planet, which is a long flight — use `-ShipStartX=178` to begin
 just above the surface instead. Flight assist is on by default, so releasing the stick slows you

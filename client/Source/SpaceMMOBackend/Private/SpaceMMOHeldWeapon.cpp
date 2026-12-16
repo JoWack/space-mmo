@@ -128,6 +128,21 @@ void USpaceMMOHeldWeapon::Hang(const bool bHands)
 		bHands ? TEXT("comes to the hands") : TEXT("goes on the back"));
 }
 
+uint8 USpaceMMOHeldWeapon::ChooseDrawn(const bool bDrawn)
+{
+	const UWorld* const World = GetWorld();
+	const USpaceMMOCombatComponent* const Fighting = Combat();
+
+	// Past whichever is later, this machine's last or the server's, so the server's echo is told from an older one.
+	const uint8 Base = Fighting != nullptr && OwnChoiceRealSeconds < 0.0 ? Fighting->GetDrawChoiceSerial() : OwnChoiceSerial;
+
+	bOwnChoiceDrawn = bDrawn;
+	OwnChoiceSerial = static_cast<uint8>(Base + 1);
+	OwnChoiceRealSeconds = World != nullptr ? World->GetRealTimeSeconds() : 0.0;
+
+	return OwnChoiceSerial;
+}
+
 void USpaceMMOHeldWeapon::Fired()
 {
 	const UWorld* const World = GetWorld();
@@ -146,7 +161,7 @@ void USpaceMMOHeldWeapon::Fired()
 
 	// Flashes only from a rifle already up: those are the shots whose bolt leaves the muzzle (BoltStartKilometres), and
 	// a flash at a muzzle still swinging up from the back would light up a foot from where the bolt starts.
-	bShotFlashes = bInHands && Raise >= 1.0f;
+	bShotFlashes = bInHands && IsAiming();
 
 	if (bShotFlashes)
 	{
@@ -327,17 +342,32 @@ void USpaceMMOHeldWeapon::TickComponent(
 	const double SinceOwnShotReal = FiredRealSeconds >= 0.0 ? Now - FiredRealSeconds : -1.0;
 	const double SinceShot = SinceOwnShot();
 
-	// Up if this machine saw it fire lately, or the server says it fired lately: the first covers the gap before the
+	// The latest shot, as this machine saw it fire or as the server says: the first covers the gap before the
 	// replicated time arrives, the second a machine that joined, or missed the unreliable bolt.
-	const bool bUp = GetStaticMesh() != nullptr && !Fighting->IsDead()
-		&& (SpaceMMO::Rifle::IsDrawn(SinceOwnShotReal) || SpaceMMO::Rifle::IsDrawn(Fighting->SecondsSinceShot()));
+	const double ServerSinceShot = Fighting->SecondsSinceShot();
+	const double LatestShot = SinceOwnShotReal < 0.0 ? ServerSinceShot
+		: ServerSinceShot < 0.0 ? SinceOwnShotReal : FMath::Min(SinceOwnShotReal, ServerSinceShot);
+
+	// The draw-or-stow choice: this player's own until the server has it, then the server's, which everyone has.
+	const bool bOwnPending = OwnChoiceRealSeconds >= 0.0 && OwnChoiceSerial != Fighting->GetDrawChoiceSerial();
+	const bool bChosen = bOwnPending ? bOwnChoiceDrawn : Fighting->IsDrawnByChoice();
+	const double SinceChoice = bOwnPending ? Now - OwnChoiceRealSeconds : Fighting->SecondsSinceDrawChoice();
+
+	bUp = GetStaticMesh() != nullptr && !Fighting->IsDead() && SpaceMMO::Rifle::IsUp(bChosen, SinceChoice, LatestShot);
+
+	// A sprint carries it lowered: the body runs facing where it goes, on its own legs (task 230).
+	const double Ground = Pawn->GetGroundSpeedMetresPerSecond() * 100.0;
+	const bool bLower = bUp && SpaceMMO::Rifle::IsSprintPace(Ground, Pawn->GetWalkConfig().WalkSpeed);
+	const float LowerRate = DeltaTime / static_cast<float>(SpaceMMO::Rifle::LoweredSeconds);
+
+	Lowered = FMath::Clamp(Lowered + (bLower ? LowerRate : -LowerRate), 0.0f, 1.0f);
 
 	if (GetStaticMesh() != nullptr)
 	{
 		Hang(bUp);
 	}
 
-	Pawn->SetFacesAim(bUp);
+	Pawn->SetFacesAim(bUp && !bLower);
 
 	const float Rate = DeltaTime / static_cast<float>(bUp ? SpaceMMO::Rifle::RaiseSeconds : SpaceMMO::Rifle::LowerSeconds);
 
@@ -364,10 +394,9 @@ void USpaceMMOHeldWeapon::TickComponent(
 
 		// The legs (task 224 piece 1b): with the body turned to the aim, they step the way it goes against that.
 		const float GroundRate = DeltaTime / static_cast<float>(SpaceMMO::Rifle::StrafeGroundSeconds);
-		const double Ground = Pawn->GetGroundSpeedMetresPerSecond() * 100.0;
 
 		OnGround = FMath::Clamp(OnGround + (Pawn->IsOnGround() ? GroundRate : -GroundRate), 0.0f, 1.0f);
-		Anim->StrafeAlpha = static_cast<float>(SpaceMMO::Rifle::StrafeWeight(Raise, OnGround, Ground));
+		Anim->StrafeAlpha = static_cast<float>(SpaceMMO::Rifle::StrafeWeight(Raise, OnGround, Ground) * (1.0f - Lowered));
 		Anim->StrafeDirection = static_cast<float>(Pawn->GetAnimationDirectionDegrees());
 
 		const double Input = SpaceMMO::Rifle::StrafeInputSpeed(Ground, Race != nullptr ? Race->RifleStrideScale : 1.0);
@@ -376,9 +405,12 @@ void USpaceMMOHeldWeapon::TickComponent(
 		Anim->StrafeWalkRate = static_cast<float>(SpaceMMO::Rifle::StrafeRate(Input, SpaceMMO::Rifle::StrafeWalkSpeed));
 		Anim->StrafeJogRate = static_cast<float>(SpaceMMO::Rifle::StrafeRate(Input, SpaceMMO::Rifle::StrafeJogSpeed));
 
-		// The owner's rifle follows their view as they look; anyone else's holds the pitch of their last shot.
+		// The owner's rifle follows their view as they look; anyone else's holds the pitch of their last shot. Lowered
+		// for a sprint, it points at the ground ahead.
+		const double Aim = Pawn->IsLocallyControlled() ? Pawn->GetViewPitchDegrees() : Fighting->GetShotAimPitch();
+
 		Anim->AimPitchInput = static_cast<float>(SpaceMMO::Rifle::AimOffsetInput(
-			Pawn->IsLocallyControlled() ? Pawn->GetViewPitchDegrees() : Fighting->GetShotAimPitch()));
+			FMath::Lerp(Aim, SpaceMMO::Rifle::LoweredAimDegrees, static_cast<double>(Lowered))));
 	}
 
 	ShowMuzzleFlash(SinceShot);

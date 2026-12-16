@@ -12421,9 +12421,8 @@ character holds is known only to its own client (`WeaponName`); others would nee
   - *Sabotaged, each turned the tests red:* the Martian's stride scale set to 1 (both tests; its clips measure
     1.350); the direction fed to the blend spaces negated (137 failures, sideways and diagonal; forward and back
     pass, as a sign cannot show there). The commandlet run twice changes nothing the second time.
-  - **Sprinting with the rifle up plays the jog faster** (1.9 times on the Humanoid man), its feet measured planted.
-    Whether a sprint should lower the rifle instead, as most shooters do, is Joe's call: it would change when a
-    character can fire.
+  - **Sprinting with the rifle up played the jog faster** (1.9 times on the Humanoid man), its feet planted. Joe
+    chose on 15 December to lower the rifle instead, as most shooters do: task 230.
   - **Not done:** the rifle-down run beside it still skates (task 229); no turn-in-place, so a standing body turning
     to a new aim swivels on its feet; a jump with the rifle up plays the locomotion's jump under the rifle.
   - Playtest: `scenarios/rifle_strafe.py` (needs `up --players 2 --races X Y`): A sidesteps and backs away with the
@@ -12622,3 +12621,45 @@ fight.
   `BS_Idle_Walk_Run`), placed at their measured speeds and played at speed over speed as the strafe's gaits are; or
   the library clips played at that rate. Either changes how every race runs and wants Joe's eye.
 - Blocked on nothing.
+
+## 230 — Z draws and stows the weapon; a sprint lowers the rifle
+
+**Asked by Joe on 15 December**, choosing for 224 piece 1b's open question: "lower the rifle when sprinting. Can we
+also set the hotkey of 'z' for stowing/unstowing the equipped weapon?"
+
+- **Z** (`DrawWeapon` in `DefaultInput.ini`; `SpaceMMO.DrawWeapon` in the console) stows Weapon 1 if it is up and
+  draws it if not. Drawn with Z it stays up until Z again; a shot still brings it up for 20 s, as Joe set it on 14
+  December, and Z stows a rifle a shot drew. Dying clears the choice. The rule is `SpaceMMO::Rifle::IsUp`: drawn by
+  choice, or a shot since the last choice less than 20 s ago.
+  - *Who knows:* the choice is the server's, replicated on the combat component (`bDrawnByChoice`, its server time,
+    and a serial) so every player sees it. The owner shows its own at once and takes the server's once the server
+    echoes its serial (`USpaceMMOHeldWeapon::ChooseDrawn`).
+  - *A sibling fixed with it:* each machine also remembers the shots it saw, to be up before the server's time
+    arrives, and that memory was OR-ed with the server's state. Put back, a stow a second after a shot left the rifle
+    up on the shooter's and everyone else's screen for the rest of the 20 s (`DrawnByChoice` went red). The latest
+    shot of the two now goes through the one rule.
+- **Sprinting lowers the rifle.** Above 1.08 times the walk speed the rifle stays in the hands with the aim offset
+  pitched 50 degrees down, over 0.2 s; the body turns to where it runs, and the legs are the locomotion's sprint, not
+  the strafe's. Read from the ground speed, which every machine has, so another player's copy lowers with them; the
+  sprint's acceleration crosses the line in a twentieth of a second. A shot from a lowered rifle neither flashes nor
+  leaves the muzzle (it starts where the server's does, as a shot from the back does).
+  - *Firing mid-sprint ends the sprint* (`EndSprintForShot`): held Shift does not restart it; pressing it again does,
+    as after stamina runs out. The shot itself fires at once, as one from the back always has. **Not** enforced by the
+    server: the rifle is presentation, and a refusal there would race the move that ends the sprint.
+  - Epic's template has no rifle sprint or low-ready clip; the lowered pose is the aiming pose pitched down, so the
+    arms do not swing. A carried-rifle sprint clip is the upgrade if it reads stiff.
+- **Measured:** every race sprinting right and back, walker and copy: 1080 cm/s, facing within a degree of where it
+  runs, rifle lowered fully, the barrel drawn 59-60 degrees below level (against within 20 of level while up), strafe
+  weight 0, the planted foot 8-13 cm/s off; and back to the strafe after.
+  `SpaceMMO.Rifle.DrawnByChoice` runs the draw, 25 s held, the stow, a shot, a stow a second after a shot, a shot after
+  that, the 20 s, and the owner's own draw and stow ahead of the server, on the walker and a copy.
+  `SpaceMMO.Rifle.UpRule` holds the rule case by case.
+- **Sabotaged, each red:** the sprint line set at 10 times the walk (48 failures, every race, walker and copy); the old
+  OR of a machine's own shots put back (the stow after a shot, on walker and copy).
+- **Not covered by an automated test:** the Z key and the fire key reaching these (test worlds have no player
+  controller), and the shot ending the sprint. Playtest `scenarios/rifle_draw.py` (needs `up --players 2 --races X
+  Y`) presses Z, waits past 20 s, sprints, fires mid-sprint with Shift held, and stows, checking both clients' logs.
+  Passing, human and orc. *The look is barely pictured:* A's own camera, from behind, shows the rifle at the right hip
+  pointing down (a broad orc hides it); B's side-on pictures come too late, A already far off. The down pose bends the
+  spine forward, so the sprint may read a little hunched: Joe's eye.
+- `docs/setup.md`'s controls tables now list Z, the fire key, sprint, dodge, equipment and orbit.

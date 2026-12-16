@@ -277,6 +277,12 @@ public:
 	UFUNCTION(BlueprintPure, Category = "SpaceMMO|Character")
 	bool IsOnGround() const { return bOnGround; }
 
+	/**
+	 * A shot ends the sprint (task 230): sprinting carries the rifle lowered, and firing brings it up. The sprint key
+	 * held down does not start it again; pressing it does, as after stamina runs out.
+	 */
+	void EndSprintForShot() { PendingInput.bSprint = false; }
+
 	/** Which way is up where the character is standing. */
 	UFUNCTION(BlueprintPure, Category = "SpaceMMO|Character")
 	FVector GetSurfaceNormal() const { return SurfaceNormal; }

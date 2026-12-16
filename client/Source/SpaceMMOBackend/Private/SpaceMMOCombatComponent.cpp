@@ -69,6 +69,27 @@ namespace
 				UE_LOG(LogSpaceMMOBackend, Warning, TEXT("SpaceMMO.Fire: the possessed pawn cannot fire. On foot?"));
 			}));
 
+	/** Z from the console: SpaceMMO.DrawWeapon, the same path the key takes (task 230). */
+	FAutoConsoleCommandWithWorld GDrawWeaponCommand(
+		TEXT("SpaceMMO.DrawWeapon"),
+		TEXT("Stows Weapon 1 if it is up, draws it if not, as if Z were pressed."),
+		FConsoleCommandWithWorldDelegate::CreateLambda(
+			[](UWorld* World)
+			{
+				const APlayerController* Controller = World != nullptr ? World->GetFirstPlayerController() : nullptr;
+				const APawn* Pawn = Controller != nullptr ? Controller->GetPawn() : nullptr;
+
+				if (USpaceMMOCombatComponent* Combat =
+					Pawn != nullptr ? Pawn->FindComponentByClass<USpaceMMOCombatComponent>() : nullptr)
+				{
+					Combat->RequestToggleDrawn();
+
+					return;
+				}
+
+				UE_LOG(LogSpaceMMOBackend, Warning, TEXT("SpaceMMO.DrawWeapon: the possessed pawn carries no weapon. On foot?"));
+			}));
+
 	/**
 	 * Respawns from the console: SpaceMMO.Respawn. What the death panel's button calls, for a playtest whose synthetic
 	 * click does not reach a UMG button (task 205's fight playtest found that) -- so the server's side can be driven.
@@ -147,6 +168,9 @@ void USpaceMMOCombatComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProper
 	DOREPLIFETIME(USpaceMMOCombatComponent, HeldWeaponKey);
 	DOREPLIFETIME(USpaceMMOCombatComponent, LastShotServerSeconds);
 	DOREPLIFETIME(USpaceMMOCombatComponent, ShotAimPitchDegrees);
+	DOREPLIFETIME(USpaceMMOCombatComponent, bDrawnByChoice);
+	DOREPLIFETIME(USpaceMMOCombatComponent, DrawChoiceServerSeconds);
+	DOREPLIFETIME(USpaceMMOCombatComponent, DrawChoiceSerial);
 }
 
 int32 USpaceMMOCombatComponent::HealthAt(
@@ -238,6 +262,11 @@ double USpaceMMOCombatComponent::SecondsSinceShot() const
 	return LastShotServerSeconds < 0.0 ? -1.0 : FMath::Max(0.0, ServerNowSeconds() - LastShotServerSeconds);
 }
 
+double USpaceMMOCombatComponent::SecondsSinceDrawChoice() const
+{
+	return DrawChoiceServerSeconds < 0.0 ? -1.0 : FMath::Max(0.0, ServerNowSeconds() - DrawChoiceServerSeconds);
+}
+
 FVector USpaceMMOCombatComponent::BoltStartKilometres(const FVector& ServerStartKilometres) const
 {
 	const UWorld* const World = GetWorld();
@@ -248,7 +277,7 @@ FVector USpaceMMOCombatComponent::BoltStartKilometres(const FVector& ServerStart
 
 	// Only once the rifle is all the way up: on the first shot it is still coming off the back, and a bolt from
 	// wherever the muzzle is mid-swing looks like a misfire. That shot starts where the server's does.
-	if (HeldWeapon == nullptr || Origin == nullptr || HeldWeapon->GetRaise() < 1.0f || !HeldWeapon->MuzzleLocation(Muzzle))
+	if (HeldWeapon == nullptr || Origin == nullptr || !HeldWeapon->IsAiming() || !HeldWeapon->MuzzleLocation(Muzzle))
 	{
 		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: %s's bolt drawn from the body: the rifle is not up yet."), *GetNameSafe(GetOwner()));
 
@@ -496,10 +525,11 @@ void USpaceMMOCombatComponent::BindInput(UInputComponent* InputComponent)
 	}
 
 	InputComponent->BindAction(TEXT("Fire"), IE_Pressed, this, &USpaceMMOCombatComponent::RequestFire);
+	InputComponent->BindAction(TEXT("DrawWeapon"), IE_Pressed, this, &USpaceMMOCombatComponent::RequestToggleDrawn);
 
 	BoundInput = InputComponent;
 
-	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Fire key bound on %s (input %s)."),
+	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Fire and draw keys bound on %s (input %s)."),
 		*GetNameSafe(GetOwner()), *GetNameSafe(InputComponent));
 }
 
@@ -720,6 +750,12 @@ void USpaceMMOCombatComponent::RequestFire()
 		HeldWeapon->Fired();
 	}
 
+	// A sprint carries the rifle lowered (task 230); a shot ends it, and it comes back when the key is pressed again.
+	if (ASpaceMMOCharacterPawn* const Walker = Cast<ASpaceMMOCharacterPawn>(GetOwner()))
+	{
+		Walker->EndSprintForShot();
+	}
+
 	const int32 Shot = ++ShotsSent;
 
 	ShotSentSeconds.Add(Shot, FPlatformTime::Seconds());
@@ -731,6 +767,51 @@ void USpaceMMOCombatComponent::RequestFire()
 
 	DrawOwnBolt(Aim);
 	ServerFire(Aim, Shot);
+}
+
+void USpaceMMOCombatComponent::RequestToggleDrawn()
+{
+	ASpaceMMOPlayerController* Controller = OwningController();
+
+	if (Controller == nullptr || !Controller->IsLocalController() || Controller->IsAnyScreenOpen() || bDead)
+	{
+		return;
+	}
+
+	if (HeldWeaponKey.IsEmpty())
+	{
+		Controller->ShowTransientMessage(RefusalMessage(TEXT("no_weapon")), ESpaceMMOMessageTone::Warning);
+
+		return;
+	}
+
+	const bool bDraw = HeldWeapon == nullptr || !HeldWeapon->IsUp();
+	const uint8 Serial = HeldWeapon != nullptr ? HeldWeapon->ChooseDrawn(bDraw) : static_cast<uint8>(DrawChoiceSerial + 1);
+
+	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: %s %s (choice %d)."), *GetNameSafe(GetOwner()),
+		bDraw ? TEXT("draws the weapon") : TEXT("stows the weapon"), Serial);
+
+	ServerChooseDrawn(bDraw, Serial);
+}
+
+void USpaceMMOCombatComponent::ServerChooseDrawn_Implementation(const bool bDrawn, const uint8 Serial)
+{
+	ChooseDrawnOnServer(bDrawn, Serial);
+}
+
+void USpaceMMOCombatComponent::ChooseDrawnOnServer(const bool bDrawn, const uint8 Serial)
+{
+	if (GetOwner() == nullptr || !GetOwner()->HasAuthority())
+	{
+		return;
+	}
+
+	bDrawnByChoice = bDrawn && !bDead;
+	DrawChoiceServerSeconds = ServerNowSeconds();
+	DrawChoiceSerial = Serial;
+
+	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: character %d %s (choice %d)."), CharacterId,
+		bDrawnByChoice ? TEXT("draws the weapon") : TEXT("stows the weapon"), Serial);
 }
 
 void USpaceMMOCombatComponent::LogCrosshairMiss(const FVector& BoltEndKilometres) const
@@ -1471,6 +1552,10 @@ void USpaceMMOCombatComponent::Die(const FString& Killer, const int32 KillerChar
 	DeathFall = Fall;
 	DeathVariant = static_cast<uint8>(FMath::RandRange(0, 255));
 	bDead = true;
+
+	// Back from the dead with the rifle where a fresh character keeps it, not drawn as it was when they fell.
+	bDrawnByChoice = false;
+	DrawChoiceServerSeconds = ServerNowSeconds();
 	ShowDeathOnBody();
 
 	if (ASpaceMMOCharacterPawn* Fallen = Cast<ASpaceMMOCharacterPawn>(GetOwner()))

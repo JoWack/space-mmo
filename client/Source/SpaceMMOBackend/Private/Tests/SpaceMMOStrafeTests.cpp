@@ -4,6 +4,7 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "Misc/AutomationTest.h"
+#include "SpaceMMOBodyAnimInstance.h"
 #include "SpaceMMOCharacterPawn.h"
 #include "SpaceMMOCombatComponent.h"
 #include "SpaceMMOHeldWeapon.h"
@@ -193,6 +194,13 @@ namespace SpaceMMOStrafeTests
 
 		double Raise = 0.0;
 
+		/** How far the rifle is lowered for a sprint, and how much of the legs are the strafe's, at the end. */
+		double Lowered = 0.0;
+		double StrafeAlpha = 0.0;
+
+		/** How far above the body's level the barrel points, degrees, as drawn at the end. */
+		double BarrelPitch = 0.0;
+
 		/** How far the planted foot is from keeping up with the body: zero when it slides back exactly as the body goes. */
 		double Miss() const { return (Slide + Moved).Size(); }
 	};
@@ -239,6 +247,16 @@ namespace SpaceMMOStrafeTests
 			Out.Slide = Slide.Key;
 			Out.Planted = Slide.Value;
 			Out.Raise = Rifle->GetRaise();
+			Out.Lowered = Rifle->GetLowered();
+
+			const FVector Barrel = Pawn->GetBodyMesh()->GetComponentTransform().InverseTransformVectorNoScale(
+				Rifle->GetComponentTransform().GetUnitAxis(EAxis::X));
+			Out.BarrelPitch = FMath::RadiansToDegrees(FMath::Asin(FMath::Clamp(Barrel.Z, -1.0, 1.0)));
+
+			if (const USpaceMMOBodyAnimInstance* const Anim = Cast<USpaceMMOBodyAnimInstance>(Pawn->GetBodyMesh()->GetAnimInstance()))
+			{
+				Out.StrafeAlpha = Anim->StrafeAlpha;
+			}
 
 			return Out;
 		}
@@ -516,6 +534,10 @@ bool FSpaceMMOStrafeFeetTest::RunTest(const FString& Parameters)
 				Step.Raise));
 
 			TestTrue(*FString::Printf(TEXT("Race %d's rifle is up, %s"), Race.Race, *What), Step.Raise >= 1.0);
+			TestTrue(*FString::Printf(TEXT("Race %d's barrel is near level, %s: %.0f deg"), Race.Race, *What, Step.BarrelPitch),
+				FMath::Abs(Step.BarrelPitch) <= 20.0);
+			TestTrue(*FString::Printf(TEXT("Race %d's legs are the strafe's, %s"), Race.Race, *What),
+				Step.Lowered <= 0.0 && Step.StrafeAlpha >= 0.99);
 			TestTrue(*FString::Printf(TEXT("Race %d moves, %s"), Race.Race, *What), Speed > 100.0);
 			TestTrue(*FString::Printf(TEXT("Race %d plants a foot, %s"), Race.Race, *What), Step.Planted >= 20);
 
@@ -538,19 +560,207 @@ bool FSpaceMMOStrafeFeetTest::RunTest(const FString& Parameters)
 			}
 		}
 
-		// Sprinting, the jog is played faster still.
+		// Sprinting lowers the rifle (task 230): the body turns to where it runs, on the locomotion's sprint, the rifle in
+		// the hands pointing down. Before, the strafe's jog was played at nearly twice its rate.
 		for (const FStick& Stick : {Sticks[1], Sticks[2]})
 		{
 			const TPair<FStep, FStep> Steps = Strafe(*Scoped.World, *Walker, *Copy, Stick.Way, true);
-			const FString What = FString::Printf(TEXT("%s sprinting"), Stick.Name);
 
-			Check(What, Steps.Key);
-			Check(What + TEXT(", another player's copy"), Steps.Value);
+			for (const TPair<const TCHAR*, const FStep*>& Seen :
+				{TPair<const TCHAR*, const FStep*>(TEXT(""), &Steps.Key), TPair<const TCHAR*, const FStep*>(TEXT(", another player's copy"), &Steps.Value)})
+			{
+				const FStep& Step = *Seen.Value;
+				const FString What = FString::Printf(TEXT("%s sprinting%s"), Stick.Name, Seen.Key);
+				const double Speed = Step.Moved.Size();
+
+				AddInfo(FString::Printf(TEXT("Race %d, %s: moves %.0f cm/s at %.0f deg of its facing, its planted foot %.0f cm/s off "
+						"(%d frames); lowered %.2f, strafe %.2f, the barrel %.0f deg from level."),
+					Race.Race, *What, Speed, Bearing(Step.Moved), Step.Miss(), Step.Planted, Step.Lowered, Step.StrafeAlpha,
+					Step.BarrelPitch));
+
+				TestTrue(*FString::Printf(TEXT("Race %d sprints, %s"), Race.Race, *What), Speed > 900.0);
+				TestTrue(*FString::Printf(TEXT("Race %d's rifle is in the hands, lowered, %s"), Race.Race, *What),
+					Step.Raise >= 1.0 && Step.Lowered >= 1.0);
+				TestTrue(*FString::Printf(TEXT("Race %d's rifle points at the ground, %s: %.0f deg from level"), Race.Race, *What,
+						Step.BarrelPitch),
+					Step.BarrelPitch <= -30.0);
+				TestTrue(*FString::Printf(TEXT("Race %d's legs are the sprint's, not the strafe's, %s"), Race.Race, *What),
+					Step.StrafeAlpha <= 0.0);
+				TestTrue(*FString::Printf(TEXT("Race %d faces where it runs, %s: %.0f deg off"), Race.Race, *What, Bearing(Step.Moved)),
+					FMath::Abs(Bearing(Step.Moved)) <= 10.0);
+				TestTrue(*FString::Printf(TEXT("Race %d's planted foot keeps up with its sprint, %s: %.0f cm/s off its %.0f"),
+						Race.Race, *What, Step.Miss(), Speed),
+					Step.Planted >= 20 && Step.Miss() <= 0.12 * Speed);
+			}
+		}
+
+		// Off the sprint, the rifle comes back up and the strafe's legs with it.
+		{
+			const TPair<FStep, FStep> Steps = Strafe(*Scoped.World, *Walker, *Copy, Sticks[1].Way, false);
+
+			Check(TEXT("right, after sprinting"), Steps.Key);
+			Check(TEXT("right, after sprinting, another player's copy"), Steps.Value);
 		}
 
 		Walker->Destroy();
 		Copy->Destroy();
 	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FSpaceMMORifleDrawnByChoiceTest,
+	"SpaceMMO.Rifle.DrawnByChoice",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/**
+ * Z draws and stows the weapon (task 230), on the walker and on another player's copy handed the server's state: drawn
+ * by choice it stays up past the 20 s a shot gives; stowing puts away a rifle a shot drew, on a copy that saw the shot
+ * too; a shot after the stow draws it again; and the owner sees its own choice before the server has it.
+ */
+bool FSpaceMMORifleDrawnByChoiceTest::RunTest(const FString& Parameters)
+{
+	using namespace SpaceMMOStrafeTests;
+
+	FScopedWorld Scoped;
+	UWorld& World = *Scoped.World;
+	const ASpaceMMOPlanetActor* const Planet = PlanetOf(World);
+
+	if (!TestNotNull(TEXT("The world has its planet"), Planet))
+	{
+		return false;
+	}
+
+	ASpaceMMOCharacterPawn* const WalkerPawn = Spawn(World, *Planet, 0, false);
+	ASpaceMMOCharacterPawn* const CopyPawn = Spawn(World, *Planet, 0, true);
+	FBody Walker(WalkerPawn);
+	FBody Copy(CopyPawn);
+
+	if (!TestTrue(TEXT("Both bodies carry the rifle"), WalkerPawn != nullptr && CopyPawn != nullptr && Walker.IsValid() && Copy.IsValid()))
+	{
+		return false;
+	}
+
+	USpaceMMOCombatComponent* const Server = WalkerPawn->FindComponentByClass<USpaceMMOCombatComponent>();
+	USpaceMMOCombatComponent* const Seen = CopyPawn->FindComponentByClass<USpaceMMOCombatComponent>();
+
+	// The server's state reaching the copy, as replication writes it.
+	const auto Replicate = [Server, Seen]()
+	{
+		for (const TCHAR* const Name : {TEXT("bDrawnByChoice"), TEXT("DrawChoiceServerSeconds"), TEXT("DrawChoiceSerial"),
+				 TEXT("LastShotServerSeconds")})
+		{
+			FindFProperty<FProperty>(USpaceMMOCombatComponent::StaticClass(), Name)->CopyCompleteValue_InContainer(Seen, Server);
+		}
+	};
+
+	// A shot the server took, which every machine also saw as a bolt.
+	const auto Shoot = [&World, &Walker, &Copy, Server, &Replicate]()
+	{
+		FindFProperty<FDoubleProperty>(USpaceMMOCombatComponent::StaticClass(), TEXT("LastShotServerSeconds"))
+			->SetPropertyValue_InContainer(Server, World.GetTimeSeconds());
+		Replicate();
+		Walker.Rifle->Fired();
+		Copy.Rifle->Fired();
+	};
+
+	const auto Run = [&World, &Walker, &Copy](const float Seconds)
+	{
+		for (int32 Frame = 0; Frame < FMath::RoundToInt32(Seconds / TickSeconds); ++Frame)
+		{
+			World.TimeSeconds += TickSeconds;
+			World.RealTimeSeconds += TickSeconds;
+			Walker.Tick(false);
+			Copy.Tick(false);
+		}
+	};
+
+	const auto Expect = [this, &Walker, &Copy](const TCHAR* What, const bool bUp)
+	{
+		for (const TPair<const TCHAR*, const FBody*>& Body :
+			{TPair<const TCHAR*, const FBody*>(TEXT("the walker"), &Walker), TPair<const TCHAR*, const FBody*>(TEXT("the copy"), &Copy)})
+		{
+			const USpaceMMOHeldWeapon& Rifle = *Body.Value->Rifle;
+
+			TestEqual(*FString::Printf(TEXT("%s: %s's rifle is %s"), What, Body.Key, bUp ? TEXT("up") : TEXT("down")),
+				Rifle.IsUp() && Rifle.IsInHands() && Rifle.GetRaise() >= 1.0f, bUp);
+			TestEqual(*FString::Printf(TEXT("%s: %s faces the aim only while it is up"), What, Body.Key), Body.Value->Pawn->FacesAim(), bUp);
+		}
+	};
+
+	Run(0.5f);
+	Expect(TEXT("At first"), false);
+
+	Server->ChooseDrawnOnServer(true, 1);
+	Replicate();
+	Run(0.5f);
+	Expect(TEXT("Drawn with Z"), true);
+
+	Run(25.0f);
+	Expect(TEXT("Drawn with Z, 25 s on"), true);
+
+	Server->ChooseDrawnOnServer(false, 2);
+	Replicate();
+	Run(1.0f);
+	Expect(TEXT("Stowed with Z"), false);
+
+	Shoot();
+	Run(1.0f);
+	Expect(TEXT("A shot from the back"), true);
+
+	Server->ChooseDrawnOnServer(false, 3);
+	Replicate();
+	Run(1.0f);
+	Expect(TEXT("Stowed with Z a second after the shot"), false);
+
+	Shoot();
+	Run(1.0f);
+	Expect(TEXT("A shot after the stow"), true);
+
+	Run(20.0f);
+	Expect(TEXT("21 s after that shot"), false);
+
+	// The owner's own choice, before the server has it, and once it has.
+	const uint8 Serial = Walker.Rifle->ChooseDrawn(true);
+	Run(0.5f);
+	TestTrue(TEXT("The owner sees its own draw before the server has it"), Walker.Rifle->IsUp() && Walker.Rifle->IsInHands());
+	TestFalse(TEXT("Nobody else does"), Copy.Rifle->IsUp());
+
+	Server->ChooseDrawnOnServer(true, Serial);
+	Replicate();
+	Run(0.5f);
+	Expect(TEXT("Once the server has the draw"), true);
+
+	Walker.Rifle->ChooseDrawn(false);
+	Run(0.5f);
+	TestFalse(TEXT("The owner sees its own stow while the server still says drawn"), Walker.Rifle->IsUp() || Walker.Rifle->IsInHands());
+
+	WalkerPawn->Destroy();
+	CopyPawn->Destroy();
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FSpaceMMORifleUpRuleTest,
+	"SpaceMMO.Rifle.UpRule",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/** The rule each machine draws by (task 230), case by case. */
+bool FSpaceMMORifleUpRuleTest::RunTest(const FString& Parameters)
+{
+	using SpaceMMO::Rifle::IsUp;
+
+	TestFalse(TEXT("Never drawn, never fired"), IsUp(false, -1.0, -1.0));
+	TestTrue(TEXT("Fired 5 s ago, no choice yet"), IsUp(false, -1.0, 5.0));
+	TestFalse(TEXT("Fired 21 s ago, no choice yet"), IsUp(false, -1.0, 21.0));
+	TestTrue(TEXT("Drawn by choice an hour ago"), IsUp(true, 3600.0, -1.0));
+	TestFalse(TEXT("Stowed 1 s after a shot"), IsUp(false, 1.0, 2.0));
+	TestTrue(TEXT("Fired 1 s after a stow"), IsUp(false, 2.0, 1.0));
+
+	TestFalse(TEXT("A run is not a sprint"), SpaceMMO::Rifle::IsSprintPace(600.0, 600.0));
+	TestTrue(TEXT("A sprint is"), SpaceMMO::Rifle::IsSprintPace(1080.0, 600.0));
 
 	return true;
 }

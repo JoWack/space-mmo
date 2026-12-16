@@ -71,6 +71,40 @@ namespace SpaceMMO::Rifle
 	}
 
 	/**
+	 * Whether a rifle is up, given the owner's last draw-or-stow choice (Z, task 230) and the last shot:
+	 * drawn by choice, it stays up until stowed; otherwise a shot since that choice brings it up for HolsterAfterSeconds. Seconds are since each happened, negative for never. Stowing puts away a rifle a shot drew.
+	 */
+	inline bool IsUp(const bool bChosenDrawn, const double SinceChoice, const double SinceShot)
+	{
+		if (bChosenDrawn)
+		{
+			return true;
+		}
+
+		const bool bShotSinceChoice = SinceChoice < 0.0 || (SinceShot >= 0.0 && SinceShot < SinceChoice);
+
+		return bShotSinceChoice && IsDrawn(SinceShot);
+	}
+
+	/**
+	 * Sprinting lowers the rifle (Joe, 15 December: "lower the rifle when sprinting"): above this many times the walk
+	 * speed the body runs facing where it goes, on the locomotion's legs, the rifle held pointing down. Read from the
+	 * ground speed, which every machine has, so another player's copy lowers with them; the sprint's ground acceleration
+	 * takes it past this in a twentieth of a second.
+	 */
+	constexpr double SprintPaceOfWalk = 1.08;
+
+	/** How far below level the barrel points while lowered, and how long it takes to go down and come back up. */
+	constexpr double LoweredAimDegrees = -50.0;
+	constexpr double LoweredSeconds = 0.2;
+
+	/** Whether a body moving at GroundCentimetres sprints, for a walk speed of WalkCentimetres. */
+	inline bool IsSprintPace(const double GroundCentimetres, const double WalkCentimetres)
+	{
+		return GroundCentimetres > WalkCentimetres * SprintPaceOfWalk;
+	}
+
+	/**
 	 * The rifle in the right hand: its grip (its origin) on the template's HandGrip_R point, turned so the barrel runs
 	 * level and straight ahead, sight up, in the pose the game draws: Epic's aiming idle with the aim offset on it, which
 	 * holds the hand as the offset's centre pose does, not as the idle alone does. First solved on the idle alone and
