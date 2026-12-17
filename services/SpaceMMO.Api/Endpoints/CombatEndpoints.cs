@@ -3,6 +3,7 @@ using SpaceMMO.Api.Auth;
 using SpaceMMO.Data.Combat;
 using SpaceMMO.Domain.Characters;
 using SpaceMMO.Domain.Combat;
+using SpaceMMO.Domain.Content;
 using SpaceMMO.Domain.Universe;
 
 namespace SpaceMMO.Api.Endpoints;
@@ -107,8 +108,11 @@ public sealed record FighterAfterReportResponse(int CharacterId, int MaxHealth);
 /// <summary>What it earned, and the stamina level and pool it left, which the game server sizes the pool by.</summary>
 public sealed record StaminaSpentResponse(int CharacterId, long XpAwarded, int Level, int MaxStamina);
 
+/// <param name="Heat">How it heats, or null (task 232): the game server holds the heat itself, by these rates.</param>
+/// <param name="Heavy">Its heavy attack, or null (task 232).</param>
 public sealed record WeaponResponse(
-    long ItemInstanceId, string ItemKey, string Name, string SkillKey, int Damage, int CooldownMs, int RangeMetres);
+    long ItemInstanceId, string ItemKey, string Name, string SkillKey, int Damage, int CooldownMs, int RangeMetres,
+    WeaponHeatContent? Heat, WeaponHeavyContent? Heavy);
 
 /// <summary>
 /// Hits, health and respawning (task 194).
@@ -395,7 +399,8 @@ public static class CombatEndpoints
         }
 
         WeaponResponse? weapon = status.Weapon is { } w
-            ? new WeaponResponse(w.ItemInstanceId, w.ItemKey, w.Name, w.SkillKey, w.Damage, w.CooldownMs, w.RangeMetres)
+            ? new WeaponResponse(
+                w.ItemInstanceId, w.ItemKey, w.Name, w.SkillKey, w.Damage, w.CooldownMs, w.RangeMetres, w.Heat, w.Heavy)
             : null;
 
         double? since = status.LastCombatAt is { } at ? Math.Max(0.0, (now - at).TotalSeconds) : null;

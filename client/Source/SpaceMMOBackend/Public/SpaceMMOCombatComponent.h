@@ -99,6 +99,18 @@ public:
 	/** Seconds since the server took this character's last shot, on every machine; negative for never. */
 	double SecondsSinceShot() const;
 
+	/** Whether the weapon in hand heats (task 232); known to its owner and the server. */
+	bool WeaponHeats() const { return HeatRates.Heats(); }
+
+	/**
+	 * Its heat now, out of a hundred (task 232): the server's, on the server; on the owner, the server's last word
+	 * with the owner's own shots since added, so the arc moves on the click rather than a round trip later.
+	 */
+	double HeatNow() const;
+
+	/** Whether it is overheated now, by the same account as HeatNow. */
+	bool IsOverheatedNow() const;
+
 	/** How far above level the last shot went, in degrees: how others draw the rifle raised. */
 	float GetShotAimPitch() const { return ShotAimPitchDegrees; }
 
@@ -269,6 +281,9 @@ protected:
 	UFUNCTION()
 	void OnRep_Dead();
 
+	UFUNCTION()
+	void OnRep_HeatState();
+
 	/** Logs a hit taken on the target's own machine, so its side of the delay can be read (task 198). */
 	UFUNCTION()
 	void OnRep_StoredHealth(int32 Before);
@@ -306,6 +321,20 @@ protected:
 
 	UPROPERTY(Replicated)
 	int32 WeaponRangeMetres = 0;
+
+	/** How Weapon 1 heats (task 232), to its owner, who draws the heat; all zero for a weapon without heat. */
+	UPROPERTY(Replicated)
+	FSpaceMMOHeatRates HeatRates;
+
+	/** Its heat, decided here and sent to the owner after every shot: a curve the owner reads by the server's clock. */
+	UPROPERTY(ReplicatedUsing = OnRep_HeatState)
+	FSpaceMMOHeatState HeatState;
+
+	/**
+	 * The owner's account of its heat: the server's last word, with its own shots since added on the click. Replaced
+	 * by the server's whenever that arrives, so a guess can be wrong for a round trip and no longer.
+	 */
+	FSpaceMMOHeatState PredictedHeat;
 
 	/** Weapon 1's item key, to everyone: what each machine draws in the hands or on the back (task 224). */
 	UPROPERTY(Replicated)

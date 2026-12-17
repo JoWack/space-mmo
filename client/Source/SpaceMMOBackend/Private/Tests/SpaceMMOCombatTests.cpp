@@ -13,13 +13,17 @@
  * Task 194 on the client: the server's words read right, health comes back by the API's rule, a shot meets the
  * person it should, and the HUD's glow follows Joe's rule.
  *
- * <strong>The JSON is the API's own</strong>, captured on 16 October from the endpoint tests: a status, a hit that
+ * <strong>The JSON is the API's own</strong>, captured on 16 October from the endpoint tests (the status again on
+ * 17 December, with heat and the heavy attack, task 232): a status, a hit that
  * landed (a head shot from behind, 99), and one refused. Built by hand, they would only show the client agreeing
  * with itself.
  */
 namespace SpaceMMOCombatTests
 {
-	const TCHAR* RealStatus = TEXT(R"({"characterId":1,"health":1000,"maxHealth":1000,"weapon":{"itemInstanceId":1,"itemKey":"laser_rifle","name":"Laser Rifle","skillKey":"laser_rifle","damage":55,"cooldownMs":500,"rangeMetres":150},"secondsSinceCombat":null})");
+	const TCHAR* RealStatus = TEXT(R"({"characterId":1,"health":1000,"maxHealth":1000,"weapon":{"itemInstanceId":1,"itemKey":"laser_rifle","name":"Laser Rifle","skillKey":"laser_rifle","damage":55,"cooldownMs":500,"rangeMetres":150,"heat":{"perShot":8,"drainPerSecond":20,"drainDelayMs":1000,"overheatMs":2000,"restartAt":50},"heavy":{"chargeMs":1500,"damagePercent":300,"heat":25,"pierces":1}},"secondsSinceCombat":null,"maxStamina":100,"faction":1,"protected":false,"recentAttacks":[]})");
+
+	/** The status as the API wrote it before heat (16 October): a weapon with neither, which must read as none of either. */
+	const TCHAR* StatusBeforeHeat = TEXT(R"({"characterId":1,"health":1000,"maxHealth":1000,"weapon":{"itemInstanceId":1,"itemKey":"laser_rifle","name":"Laser Rifle","skillKey":"laser_rifle","damage":55,"cooldownMs":500,"rangeMetres":150},"secondsSinceCombat":null})");
 	const TCHAR* RealHit = TEXT(R"({"landed":true,"refusal":null,"damage":99,"targetHealth":901,"targetMaxHealth":1000,"killed":false,"weaponSkillKey":"laser_rifle","weaponXp":12})");
 	const TCHAR* RealRefusal = TEXT(R"({"landed":false,"refusal":"not_allowed","damage":0,"targetHealth":0,"targetMaxHealth":0,"killed":false,"weaponSkillKey":null,"weaponXp":0})");
 
@@ -61,6 +65,28 @@ bool FSpaceMMOCombatReadsTheServersWordsTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("Its range"), Status.Weapon.RangeMetres, 150);
 		TestEqual(TEXT("Its name"), Status.Weapon.Name, FString(TEXT("Laser Rifle")));
 		TestTrue(TEXT("Never in a fight reads as negative"), Status.SecondsSinceCombat < 0.0);
+
+		// Task 232: milliseconds on the wire, seconds in the rule.
+		TestTrue(TEXT("It heats"), Status.Weapon.Heat.Heats());
+		TestEqual(TEXT("A bolt's heat"), Status.Weapon.Heat.PerShot, 8.0f);
+		TestEqual(TEXT("The drain"), Status.Weapon.Heat.DrainPerSecond, 20.0f);
+		TestEqual(TEXT("The drain's delay, in seconds"), Status.Weapon.Heat.DrainDelaySeconds, 1.0f);
+		TestEqual(TEXT("The lock, in seconds"), Status.Weapon.Heat.OverheatSeconds, 2.0f);
+		TestEqual(TEXT("Where it restarts"), Status.Weapon.Heat.RestartAt, 50.0f);
+		TestTrue(TEXT("It has a heavy attack"), Status.Weapon.bHasHeavy);
+		TestEqual(TEXT("A full charge's time"), Status.Weapon.HeavyChargeMs, 1500);
+		TestEqual(TEXT("A full charge's damage"), Status.Weapon.HeavyDamagePercent, 300);
+		TestEqual(TEXT("A full charge's heat"), Status.Weapon.HeavyHeat, 25);
+		TestEqual(TEXT("What it pierces"), Status.Weapon.HeavyPierces, 1);
+	}
+
+	FBackendCombatStatus Older;
+
+	if (TestTrue(TEXT("A status from before heat parses"), FSpaceMMOBackendProtocol::ParseCombatStatus(StatusBeforeHeat, Older)))
+	{
+		TestTrue(TEXT("Its weapon is still a weapon"), Older.bHasWeapon);
+		TestFalse(TEXT("but does not heat"), Older.Weapon.Heat.Heats());
+		TestFalse(TEXT("and has no heavy attack"), Older.Weapon.bHasHeavy);
 	}
 
 	FBackendCombatStatus Hurt;

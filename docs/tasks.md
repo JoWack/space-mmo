@@ -12895,3 +12895,60 @@ right as drawn ("yes"); **heat sits at the crosshair**, the orange arc, not a ba
 free at low levels, then costs credits**. Where "low" ends and what the credits are is not decided: Claude's pick, for
 Joe to tune when points are built (step 3), is free through weapon level 20 (about the first five points) and then a
 price rising with the weapon's level. The mock's bar option for heat is dropped.
+
+## 232 — Heat and the heavy attack, decided on the game server
+
+**Begun 17 December.** Belongs to **M6**; step 1 of 231's order, which the actives of step 5 lean on (Vent dumps heat,
+Killshot wants a full charge). The rules are 192's draft ([weapons/laser-rifle.md](weapons/laser-rifle.md)): a bolt
+adds 8 heat; the Focused beam charges for up to 1.5 s, does three bolts' damage at full charge and pierces one target,
+scales with charge if released early, and adds 25 heat at full; heat drains at 20 a second from a second after the last
+shot; at 100 the rifle is overheated for 2 s and starts again at 50. Every number is a first guess.
+
+**The plan:**
+1. *The rates are the weapon's*, in `data/items` beside damage and cooldown, because each Laser weapon has its own
+   (Joe, 15 October): a `heat` block and a `heavy` block on the item's `weapon`, carried as damage and cooldown are,
+   to the game server's status read. A weapon without them has no heat and no heavy attack.
+2. *Heat as a pure rule*, `FSpaceMMOHeat`: what a shot adds, what time drains, when it locks and when it frees. Tested
+   alone, like `FSpaceMMOFight`.
+3. *Held and decided by the game server* (ADR-0018): a shot is refused while overheated, as it is refused during the
+   cooldown, and the heat is replicated to its owner only, for the crosshair. The charge is timed by the server from a
+   "charging" message to the release, never by a number the client sends.
+4. *Click against hold on the same button*, as New World does it and as the design bible asks: a press shorter than
+   0.2 s fires a bolt when it is released, a longer one begins the charge. This puts up to 0.2 s between a tap and its
+   bolt, which is the standard price of sharing a button; firing the bolt on the press instead would make every heavy
+   attack begin with a bolt nobody asked for. Joe's to judge in play.
+5. *The crosshair*, as approved in 231's mock: heat as an orange arc right of the crosshair, hidden at zero,
+   "OVERHEATED" under it; the charge as a ring round the crosshair, ice blue when full.
+6. *Its look*: the Focused beam's effect to be shown to Joe before it is built; until then it draws as the bolt does.
+
+**Split 17 December**, because piercing reworks the trace, which stops at the first person today. **Piece 1, heat**
+(plan 1-3 and 5's arc), built and verified that day; **piece 2, the Focused beam** (plan 1's heavy block is already
+carried; 4, 5's charge ring, 6, and the damage, the scaling and the pierce), not begun.
+
+**Piece 1, built 17 December:**
+- *Data*: `weapon.heat` and `weapon.heavy` on items, validated (a restart heat at or above 100 would never fire again; a
+  heavy attack adding heat to a weapon without heat is refused); nine columns on `item_defs`, migration `WeaponHeat`
+  -- **re-seed to apply it**; carried by `WeaponLoadout` and `WeaponResponse` as objects, null for none.
+- *Rule*: `FSpaceMMOHeat` in `SpaceMMOHeat.h`. The state is a curve on the server's clock -- heat, when it begins to
+  drain, when a lock ends -- so one message after a shot lets the owner draw it draining with nothing more sent.
+- *Server*: `ServerFire` refuses an overheated shot before taking the cooldown (`ClientShotRefused("overheated")`,
+  which shows no message: the crosshair says it) and logs the shot that overheats. Rates and state go to the owner
+  only.
+- *Owner*: drops a click while overheated, and adds its own shot's heat on the click (`PredictedHeat`), replaced by the
+  server's state when that arrives and on any refusal, since a refused shot changes nothing to send.
+- *Crosshair*: the arc and "OVERHEATED", to the mock's measures; the mock's glow round the word is not drawn.
+- *Driver*: the state reports `heats`, `heat` and `overheated` as the player's screen has them.
+
+**Verified 17 December:** Domain 645, Data 365, API 142 (twice; a first run had one failure that did not repeat and was
+not captured, so which test is not known); the loader and wire tests went red with a heat column blanked and the
+heat left off the response. `SpaceMMO.Heat.*` (2) and the parser test with the API's own JSON, captured that day; red
+with "exactly 100" not overheating and the drain's delay left in milliseconds. Full suite 420 of 420. Playtest `heat`:
+six bolts read 48 on the player's screen, it drains to nothing, the thirteenth in a row overheats it on the server
+(shot 19 of the run), a click while locked sends nothing, free after 2 s at 43.6 and draining, and fires again;
+pictures part-way, overheated and cooling match the mock. Its first two runs failed on the scenario, not the game:
+waiting on the log between shots, and a picture mid-burst, each left over a second between bolts, which drains.
+
+**Not covered:** a request reaching the server while overheated (the owner's own check stops every click first, so
+`ClientShotRefused("overheated")` has run only in reasoning); the server's cooldown drop sends nothing, so a guess
+made on a dropped shot stands until the next shot or the lock's end; heat starts cold for a character who rejoins,
+so leaving and coming back ends an overheat early.

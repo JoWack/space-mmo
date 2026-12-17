@@ -1711,6 +1711,36 @@ bool FSpaceMMOBackendProtocol::ParseCombatStatus(const FString& Json, FBackendCo
 		{
 			OutStatus.Weapon.RangeMetres = static_cast<int32>(Number);
 		}
+
+		// Heat and the heavy attack (task 232): objects, or null for a weapon without them, as with the weapon itself.
+		const TSharedPtr<FJsonObject>* HeatObject = nullptr;
+
+		if (W->TryGetObjectField(TEXT("heat"), HeatObject) && HeatObject != nullptr && HeatObject->IsValid())
+		{
+			const TSharedPtr<FJsonObject>& H = *HeatObject;
+			FSpaceMMOHeatRates& Rates = OutStatus.Weapon.Heat;
+
+			Rates.PerShot = ReadInt64(H, TEXT("perShot"), Number) ? static_cast<float>(Number) : 0.0f;
+			Rates.DrainPerSecond = ReadInt64(H, TEXT("drainPerSecond"), Number) ? static_cast<float>(Number) : 0.0f;
+			Rates.DrainDelaySeconds = ReadInt64(H, TEXT("drainDelayMs"), Number) ? Number / 1000.0f : 0.0f;
+			Rates.OverheatSeconds = ReadInt64(H, TEXT("overheatMs"), Number) ? Number / 1000.0f : 0.0f;
+			Rates.RestartAt = ReadInt64(H, TEXT("restartAt"), Number) ? static_cast<float>(Number) : 0.0f;
+		}
+
+		const TSharedPtr<FJsonObject>* HeavyObject = nullptr;
+
+		OutStatus.Weapon.bHasHeavy =
+			W->TryGetObjectField(TEXT("heavy"), HeavyObject) && HeavyObject != nullptr && HeavyObject->IsValid();
+
+		if (OutStatus.Weapon.bHasHeavy)
+		{
+			const TSharedPtr<FJsonObject>& V = *HeavyObject;
+
+			OutStatus.Weapon.HeavyChargeMs = ReadInt64(V, TEXT("chargeMs"), Number) ? static_cast<int32>(Number) : 0;
+			OutStatus.Weapon.HeavyDamagePercent = ReadInt64(V, TEXT("damagePercent"), Number) ? static_cast<int32>(Number) : 0;
+			OutStatus.Weapon.HeavyHeat = ReadInt64(V, TEXT("heat"), Number) ? static_cast<int32>(Number) : 0;
+			OutStatus.Weapon.HeavyPierces = ReadInt64(V, TEXT("pierces"), Number) ? static_cast<int32>(Number) : 0;
+		}
 	}
 
 	// Missing from an API older than task 101: 0, which the caller reads as "leave the pool as it is".

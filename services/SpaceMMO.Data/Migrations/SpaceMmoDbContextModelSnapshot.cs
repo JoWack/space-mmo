@@ -1048,6 +1048,42 @@ namespace SpaceMMO.Data.Migrations
                         .HasColumnType("integer")
                         .HasColumnName("weapon_damage");
 
+                    b.Property<int?>("WeaponHeatDrainDelayMs")
+                        .HasColumnType("integer")
+                        .HasColumnName("weapon_heat_drain_delay_ms");
+
+                    b.Property<int?>("WeaponHeatDrainPerSecond")
+                        .HasColumnType("integer")
+                        .HasColumnName("weapon_heat_drain_per_second");
+
+                    b.Property<int?>("WeaponHeatPerShot")
+                        .HasColumnType("integer")
+                        .HasColumnName("weapon_heat_per_shot");
+
+                    b.Property<int?>("WeaponHeatRestartAt")
+                        .HasColumnType("integer")
+                        .HasColumnName("weapon_heat_restart_at");
+
+                    b.Property<int?>("WeaponHeavyChargeMs")
+                        .HasColumnType("integer")
+                        .HasColumnName("weapon_heavy_charge_ms");
+
+                    b.Property<int?>("WeaponHeavyDamagePercent")
+                        .HasColumnType("integer")
+                        .HasColumnName("weapon_heavy_damage_percent");
+
+                    b.Property<int?>("WeaponHeavyHeat")
+                        .HasColumnType("integer")
+                        .HasColumnName("weapon_heavy_heat");
+
+                    b.Property<int?>("WeaponHeavyPierces")
+                        .HasColumnType("integer")
+                        .HasColumnName("weapon_heavy_pierces");
+
+                    b.Property<int?>("WeaponOverheatMs")
+                        .HasColumnType("integer")
+                        .HasColumnName("weapon_overheat_ms");
+
                     b.Property<int?>("WeaponRangeMetres")
                         .HasColumnType("integer")
                         .HasColumnName("weapon_range_metres");

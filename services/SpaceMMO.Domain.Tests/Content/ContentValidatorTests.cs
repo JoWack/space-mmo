@@ -256,6 +256,63 @@ public sealed class ContentValidatorTests
             ContentValidator.Validate(WeaponPack(Rifle(new WeaponContent("laser_rifle", damage, cooldown, range)))),
             "must all be positive"));
 
+    // ── Heat and the heavy attack (task 232) ─────────────────────────────────
+
+    private static readonly WeaponHeatContent Heat = new(PerShot: 8, DrainPerSecond: 20, DrainDelayMs: 1000,
+        OverheatMs: 2000, RestartAt: 50);
+
+    private static readonly WeaponHeavyContent Beam = new(ChargeMs: 1500, DamagePercent: 300, Heat: 25, Pierces: 1);
+
+    [Fact]
+    public void AWeaponWithHeatAndAHeavyAttack_IsAccepted() =>
+        Assert.Empty(ContentValidator.Validate(WeaponPack(Rifle(new WeaponContent("laser_rifle", 55, 500, 150, Heat, Beam)))));
+
+    [Fact]
+    public void AHeavyAttackWithoutHeat_IsAcceptedWhenItAddsNone() =>
+        Assert.Empty(ContentValidator.Validate(
+            WeaponPack(Rifle(new WeaponContent("laser_rifle", 55, 500, 150, Heavy: Beam with { Heat = 0 })))));
+
+    [Theory]
+    [InlineData(100)]
+    [InlineData(150)]
+    [InlineData(-1)]
+    public void HeatThatRestartsAtTheTopOrOutside_IsRejected(int restartAt)
+    {
+        // At 100 the lock would end overheated, and the weapon would never fire again.
+        Assert.True(HasError(
+            ContentValidator.Validate(
+                WeaponPack(Rifle(new WeaponContent("laser_rifle", 55, 500, 150, Heat with { RestartAt = restartAt })))),
+            "must restart between"));
+    }
+
+    [Theory]
+    [InlineData(0, 20, 1000, 2000)]
+    [InlineData(101, 20, 1000, 2000)]
+    [InlineData(8, 0, 1000, 2000)]
+    [InlineData(8, 20, -1, 2000)]
+    [InlineData(8, 20, 1000, 0)]
+    public void HeatThatCannotWork_IsRejected(int perShot, int drain, int delay, int overheat) =>
+        Assert.True(HasError(
+            ContentValidator.Validate(WeaponPack(Rifle(new WeaponContent("laser_rifle", 55, 500, 150,
+                new WeaponHeatContent(perShot, drain, delay, overheat, 50))))),
+            "heat must add between"));
+
+    [Fact]
+    public void AHeavyAttackAddingHeatToAWeaponWithout_IsRejected() =>
+        Assert.True(HasError(
+            ContentValidator.Validate(WeaponPack(Rifle(new WeaponContent("laser_rifle", 55, 500, 150, Heavy: Beam)))),
+            "adds heat, but the weapon has none"));
+
+    [Theory]
+    [InlineData(0, 300, 1)]
+    [InlineData(1500, 0, 1)]
+    [InlineData(1500, 300, -1)]
+    public void AHeavyAttackThatCannotWork_IsRejected(int chargeMs, int damagePercent, int pierces) =>
+        Assert.True(HasError(
+            ContentValidator.Validate(WeaponPack(Rifle(new WeaponContent("laser_rifle", 55, 500, 150, Heat,
+                new WeaponHeavyContent(chargeMs, damagePercent, 25, pierces))))),
+            "A heavy attack must take time"));
+
     [Fact]
     public void SomethingThatIsNotAWeaponFiring_IsRejected()
     {

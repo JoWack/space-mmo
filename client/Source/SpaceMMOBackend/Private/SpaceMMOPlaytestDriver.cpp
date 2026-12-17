@@ -571,6 +571,11 @@ bool USpaceMMOPlaytestDriver::StepState()
 			Me->SetNumberField(TEXT("health_max"), Combat->GetMaxHealth());
 			Me->SetBoolField(TEXT("dead"), Combat->IsDead());
 			Me->SetStringField(TEXT("weapon"), Combat->GetWeaponName());
+
+			// Heat as this player's own screen has it (task 232): the server's last word and the shots since.
+			Me->SetBoolField(TEXT("heats"), Combat->WeaponHeats());
+			Me->SetNumberField(TEXT("heat"), Combat->HeatNow());
+			Me->SetBoolField(TEXT("overheated"), Combat->IsOverheatedNow());
 		}
 
 		if (const USpaceMMODockingComponent* const Docking = Pawn->FindComponentByClass<USpaceMMODockingComponent>())

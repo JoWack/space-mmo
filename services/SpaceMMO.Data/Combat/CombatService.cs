@@ -6,6 +6,7 @@ using SpaceMMO.Data.Entities;
 using SpaceMMO.Data.Progression;
 using SpaceMMO.Domain.Characters;
 using SpaceMMO.Domain.Combat;
+using SpaceMMO.Domain.Content;
 using SpaceMMO.Domain.Items;
 using SpaceMMO.Domain.Progression;
 using SpaceMMO.Domain.Quests;
@@ -81,8 +82,11 @@ public sealed record HitTiming(
 }
 
 /// <summary>The weapon a character would fire: what is in Weapon 1 (task 194).</summary>
+/// <param name="Heat">How it heats, or null for a weapon without heat (task 232).</param>
+/// <param name="Heavy">Its heavy attack, or null for a weapon without one (task 232).</param>
 public sealed record WeaponLoadout(
-    long ItemInstanceId, string ItemKey, string Name, string SkillKey, int Damage, int CooldownMs, int RangeMetres);
+    long ItemInstanceId, string ItemKey, string Name, string SkillKey, int Damage, int CooldownMs, int RangeMetres,
+    WeaponHeatContent? Heat = null, WeaponHeavyContent? Heavy = null);
 
 /// <summary>A character's health now, what they would fire, and how big their stamina pool is.</summary>
 /// <param name="Faction">Which side they are on, from their race: what the game server judges a hit by (task 205).</param>
@@ -816,7 +820,22 @@ public sealed class CombatService(SpaceMmoDbContext database)
                 i.ItemDef.WeaponSkill!.Key,
                 i.ItemDef.WeaponDamage!.Value,
                 i.ItemDef.WeaponCooldownMs!.Value,
-                i.ItemDef.WeaponRangeMetres!.Value));
+                i.ItemDef.WeaponRangeMetres!.Value,
+                i.ItemDef.WeaponHeatPerShot == null
+                    ? null
+                    : new WeaponHeatContent(
+                        i.ItemDef.WeaponHeatPerShot.Value,
+                        i.ItemDef.WeaponHeatDrainPerSecond!.Value,
+                        i.ItemDef.WeaponHeatDrainDelayMs!.Value,
+                        i.ItemDef.WeaponOverheatMs!.Value,
+                        i.ItemDef.WeaponHeatRestartAt!.Value),
+                i.ItemDef.WeaponHeavyChargeMs == null
+                    ? null
+                    : new WeaponHeavyContent(
+                        i.ItemDef.WeaponHeavyChargeMs.Value,
+                        i.ItemDef.WeaponHeavyDamagePercent!.Value,
+                        i.ItemDef.WeaponHeavyHeat!.Value,
+                        i.ItemDef.WeaponHeavyPierces!.Value)));
 
     /// <summary>Every live main-story quest a character has not completed: protected while there is one.</summary>
     private IQueryable<QuestDef> UnfinishedMainStory(int characterId) =>

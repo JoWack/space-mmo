@@ -53,7 +53,37 @@ public sealed record WeaponSkillContent(
 /// On the item, not the skill, because damage comes from the weapon's tier (ADR-0017): a better-crafted rifle
 /// is another item with bigger numbers, levelling the same skill.
 /// </remarks>
-public sealed record WeaponContent(string Skill, int Damage, int CooldownMs, int RangeMetres);
+public sealed record WeaponContent(
+    string Skill, int Damage, int CooldownMs, int RangeMetres,
+    WeaponHeatContent? Heat = null, WeaponHeavyContent? Heavy = null)
+{
+    /// <summary>Its heat, for a weapon that has it (the Laser family's mechanic); null for one that has none.</summary>
+    public WeaponHeatContent? Heat { get; init; } = Heat;
+
+    /// <summary>Its heavy attack, a click held; null for a weapon with only its basic attack.</summary>
+    public WeaponHeavyContent? Heavy { get; init; } = Heavy;
+}
+
+/// <summary>
+/// How a weapon heats (task 232, weapons/laser-rifle.md): the Laser family's resource, each weapon at its own rates.
+/// Heat runs from 0 to 100; at 100 the weapon is overheated and will not fire.
+/// </summary>
+/// <param name="PerShot">What a basic attack adds.</param>
+/// <param name="DrainPerSecond">What is lost each second once it is draining.</param>
+/// <param name="DrainDelayMs">How long after the last shot draining begins.</param>
+/// <param name="OverheatMs">How long an overheated weapon is locked.</param>
+/// <param name="RestartAt">Where heat stands when the lock ends.</param>
+public sealed record WeaponHeatContent(int PerShot, int DrainPerSecond, int DrainDelayMs, int OverheatMs, int RestartAt);
+
+/// <summary>
+/// A weapon's heavy attack (task 232): the click held to charge and released to fire. For the Laser Rifle, the
+/// Focused beam.
+/// </summary>
+/// <param name="ChargeMs">How long a full charge takes. Released early, it scales with the charge.</param>
+/// <param name="DamagePercent">A full charge's damage, in percent of a basic attack's: 300 is three bolts.</param>
+/// <param name="Heat">What a full charge adds, for a weapon with heat; scaled like the damage.</param>
+/// <param name="Pierces">How many targets a full charge goes through before the one it stops in.</param>
+public sealed record WeaponHeavyContent(int ChargeMs, int DamagePercent, int Heat, int Pierces);
 
 /// <summary>An item definition, as authored in <c>data/items/</c>.</summary>
 /// <param name="FactionBuyPrice">

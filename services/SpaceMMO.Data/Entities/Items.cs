@@ -93,6 +93,37 @@ public class ItemDef : IRetirableContent
     /// <summary>How far a basic attack reaches, in metres.</summary>
     public int? WeaponRangeMetres { get; set; }
 
+    // Heat (task 232): all five or none, as content's heat block. Null for a weapon without heat.
+
+    /// <summary>What a basic attack adds to the weapon's heat, out of a hundred.</summary>
+    public int? WeaponHeatPerShot { get; set; }
+
+    /// <summary>What heat loses each second once it is draining.</summary>
+    public int? WeaponHeatDrainPerSecond { get; set; }
+
+    /// <summary>How long after the last shot heat begins to drain, in milliseconds.</summary>
+    public int? WeaponHeatDrainDelayMs { get; set; }
+
+    /// <summary>How long an overheated weapon is locked, in milliseconds.</summary>
+    public int? WeaponOverheatMs { get; set; }
+
+    /// <summary>Where heat stands when the lock ends.</summary>
+    public int? WeaponHeatRestartAt { get; set; }
+
+    // The heavy attack (task 232): all four or none, as content's heavy block.
+
+    /// <summary>How long a full charge takes, in milliseconds.</summary>
+    public int? WeaponHeavyChargeMs { get; set; }
+
+    /// <summary>A full charge's damage, in percent of a basic attack's.</summary>
+    public int? WeaponHeavyDamagePercent { get; set; }
+
+    /// <summary>What a full charge adds to the heat.</summary>
+    public int? WeaponHeavyHeat { get; set; }
+
+    /// <summary>How many targets a full charge goes through before the one it stops in.</summary>
+    public int? WeaponHeavyPierces { get; set; }
+
     /// <summary>
     /// When content stopped naming this item, or null while it still does (task 188).
     /// </summary>

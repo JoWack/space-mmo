@@ -866,7 +866,43 @@ public static class ContentValidator
             errors.Add(new ContentError(
                 "item", item.Key, "A weapon's damage, cooldown and range must all be positive."));
         }
+
+        if (weapon.Heat is { } heat)
+        {
+            if (heat.PerShot <= 0 || heat.PerShot > MaxHeat || heat.DrainPerSecond <= 0 || heat.DrainDelayMs < 0
+                || heat.OverheatMs <= 0)
+            {
+                errors.Add(new ContentError("item", item.Key,
+                    $"A weapon's heat must add between 1 and {MaxHeat} a shot, drain, and lock for a while when full."));
+            }
+
+            // Below the top, or the lock would end overheated and never fire again.
+            if (heat.RestartAt < 0 || heat.RestartAt >= MaxHeat)
+            {
+                errors.Add(new ContentError("item", item.Key,
+                    $"A weapon's heat must restart between 0 and {MaxHeat - 1}, not {heat.RestartAt}."));
+            }
+        }
+
+        if (weapon.Heavy is { } heavy)
+        {
+            if (heavy.ChargeMs <= 0 || heavy.DamagePercent <= 0 || heavy.Pierces < 0 || heavy.Heat < 0
+                || heavy.Heat > MaxHeat)
+            {
+                errors.Add(new ContentError("item", item.Key,
+                    "A heavy attack must take time to charge, do damage, and pierce and heat by sensible amounts."));
+            }
+
+            // Heat on a heavy attack with no heat to add it to is a number nothing reads.
+            if (heavy.Heat > 0 && weapon.Heat is null)
+            {
+                errors.Add(new ContentError("item", item.Key, "A heavy attack adds heat, but the weapon has none."));
+            }
+        }
     }
+
+    /// <summary>Where a weapon overheats (task 232): heat is out of a hundred for every weapon that has it.</summary>
+    public const int MaxHeat = 100;
 
     /// <summary>
     /// A weapon skill is on foot and Combat, or on a ship and Pilot, and earns something for damage; and where

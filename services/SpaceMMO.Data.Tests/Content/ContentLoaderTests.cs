@@ -398,6 +398,20 @@ public sealed class ContentLoaderTests(DatabaseFixture fixture) : IAsyncLifetime
         Assert.Equal(authored.Weapon.RangeMetres, rifle.WeaponRangeMetres);
         Assert.Equal(authored.Weapon.Skill, rifle.WeaponSkill!.Key);
 
+        // Its heat and Focused beam (task 232), as authored: the rifle has both, so a pack that lost either is caught.
+        WeaponHeatContent heat = Assert.IsType<WeaponHeatContent>(authored.Weapon.Heat);
+        WeaponHeavyContent heavy = Assert.IsType<WeaponHeavyContent>(authored.Weapon.Heavy);
+
+        Assert.Equal(heat.PerShot, rifle.WeaponHeatPerShot);
+        Assert.Equal(heat.DrainPerSecond, rifle.WeaponHeatDrainPerSecond);
+        Assert.Equal(heat.DrainDelayMs, rifle.WeaponHeatDrainDelayMs);
+        Assert.Equal(heat.OverheatMs, rifle.WeaponOverheatMs);
+        Assert.Equal(heat.RestartAt, rifle.WeaponHeatRestartAt);
+        Assert.Equal(heavy.ChargeMs, rifle.WeaponHeavyChargeMs);
+        Assert.Equal(heavy.DamagePercent, rifle.WeaponHeavyDamagePercent);
+        Assert.Equal(heavy.Heat, rifle.WeaponHeavyHeat);
+        Assert.Equal(heavy.Pierces, rifle.WeaponHeavyPierces);
+
         // Its skill is a weapon's, with what ADR-0015 needs to share its XP.
         Assert.NotNull(rifle.WeaponSkill.AsWeapon());
         Assert.Equal(pack.Skills.Single(s => s.Key == "laser_rifle").Weapon!.XpPerHundredDamage, rifle.WeaponSkill.XpPerHundredDamage);

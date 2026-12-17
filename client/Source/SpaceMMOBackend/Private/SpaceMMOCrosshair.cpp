@@ -125,6 +125,10 @@ USpaceMMOCrosshair::USpaceMMOCrosshair(const FObjectInitializer& ObjectInitializ
 	// A font has to come from somewhere, and a default-constructed FSlateFontInfo names none --
 	// which draws nothing at all and looks exactly like a marker that failed to appear.
 	StationFont = FCoreStyle::GetDefaultFontStyle("Regular", 10);
+
+	// The mock's 15 px, 500 weight and 3 px apart, in Slate's points (4/3 px each) and thousandths of an em.
+	OverheatedFont = FCoreStyle::GetDefaultFontStyle("Bold", 11);
+	OverheatedFont.LetterSpacing = 200;
 }
 
 void USpaceMMOCrosshair::NativeTick(const FGeometry& Geometry, const float DeltaSeconds)
@@ -141,6 +145,8 @@ void USpaceMMOCrosshair::NativeTick(const FGeometry& Geometry, const float Delta
 	// pointing at where a station was from where the player used to be.
 	StationMarks.Reset();
 	HitFlash = 0.0f;
+	bHeatShown = false;
+	PulseSeconds = GetWorld() != nullptr ? GetWorld()->GetRealTimeSeconds() : 0.0;
 
 	const APlayerController* const Controller = GetOwningPlayer();
 
@@ -161,6 +167,11 @@ void USpaceMMOCrosshair::NativeTick(const FGeometry& Geometry, const float Delta
 
 		HitFlash = Since < HitFlashSeconds ? 1.0f - static_cast<float>(Since / HitFlashSeconds) : 0.0f;
 		bFlashKill = Combat->LastHitKilled();
+
+		// Heat (task 232), on foot with a weapon that has it; a ship's guns are not this.
+		bHeatShown = Combat->WeaponHeats() && Cast<ASpaceMMOCharacterPawn>(Pawn) != nullptr && !Combat->IsDead();
+		Heat = static_cast<float>(Combat->HeatNow() / FSpaceMMOHeatRates::Max);
+		bOverheated = Combat->IsOverheatedNow();
 	}
 
 	// Faded while the camera is swung, because mid-orbit the view points somewhere the pawn has no
@@ -411,6 +422,67 @@ int32 USpaceMMOCrosshair::NativePaint(
 	if (bMarkerVisible)
 	{
 		Ring(Elements, Base, Paint, Centre + MarkerOffset, MarkerRadius, Line, Outline, Thickness);
+	}
+
+	if (bHeatShown)
+	{
+		// From below, round the right, to above: screen y runs down, so below is the positive angle.
+		const double From = FMath::DegreesToRadians(HeatHalfSpanDegrees);
+		const double Span = -2.0 * From;
+
+		const auto ArcPoints = [&](const double Fraction)
+		{
+			const int32 Segments = FMath::Max(2, FMath::CeilToInt(24.0 * Fraction));
+			TArray<FVector2D> Points;
+			Points.Reserve(Segments + 1);
+
+			for (int32 Index = 0; Index <= Segments; ++Index)
+			{
+				const double Angle = From + Span * Fraction * Index / Segments;
+				Points.Add(Centre + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * HeatRadius);
+			}
+
+			return Points;
+		};
+
+		// The track, faint while cold so the arc's place is known before it is needed.
+		FLinearColor Track = HeatColour;
+		Track.A = 0.22f * (Heat > 0.0f || bOverheated ? 1.0f : 0.35f) * Opacity;
+
+		FSlateDrawElement::MakeLines(
+			Elements, Base, Paint, ArcPoints(1.0), ESlateDrawEffect::None, Track, true, HeatThickness);
+
+		if (Heat > 0.005f || bOverheated)
+		{
+			FLinearColor Fill = bOverheated ? OverheatedColour : HeatColour;
+			Fill.A = (bOverheated ? 0.55f + 0.45f * FMath::Abs(FMath::Sin(PulseSeconds * 9.0)) : 1.0f) * Opacity;
+
+			FSlateDrawElement::MakeLines(
+				Elements, Base + 1, Paint, ArcPoints(FMath::Clamp(Heat, 0.0f, 1.0f)), ESlateDrawEffect::None, Fill, true,
+				HeatThickness);
+		}
+
+		if (bOverheated)
+		{
+			static const FString Overheated(TEXT("OVERHEATED"));
+
+			const FVector2D Extent = FSlateApplication::Get().GetRenderer()->GetFontMeasureService()->Measure(
+				Overheated, OverheatedFont);
+
+			FLinearColor Word = HeatColour;
+			Word.A = Opacity;
+
+			FSlateDrawElement::MakeText(
+				Elements,
+				Base + 1,
+				Geometry.ToPaintGeometry(
+					FVector2D(Extent.X, Extent.Y),
+					FSlateLayoutTransform(FVector2D(Centre.X - Extent.X * 0.5, Centre.Y + OverheatedTextOffset - Extent.Y * 0.5))),
+				Overheated,
+				OverheatedFont,
+				ESlateDrawEffect::None,
+				Word);
+		}
 	}
 
 	return Base + 2;

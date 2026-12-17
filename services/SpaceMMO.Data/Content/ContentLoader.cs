@@ -300,6 +300,21 @@ public sealed class ContentLoader(SpaceMmoDbContext database)
         item.WeaponDamage = weapon?.Damage;
         item.WeaponCooldownMs = weapon?.CooldownMs;
         item.WeaponRangeMetres = weapon?.RangeMetres;
+
+        WeaponHeatContent? heat = weapon?.Heat;
+
+        item.WeaponHeatPerShot = heat?.PerShot;
+        item.WeaponHeatDrainPerSecond = heat?.DrainPerSecond;
+        item.WeaponHeatDrainDelayMs = heat?.DrainDelayMs;
+        item.WeaponOverheatMs = heat?.OverheatMs;
+        item.WeaponHeatRestartAt = heat?.RestartAt;
+
+        WeaponHeavyContent? heavy = weapon?.Heavy;
+
+        item.WeaponHeavyChargeMs = heavy?.ChargeMs;
+        item.WeaponHeavyDamagePercent = heavy?.DamagePercent;
+        item.WeaponHeavyHeat = heavy?.Heat;
+        item.WeaponHeavyPierces = heavy?.Pierces;
     }
 
     private async Task UpsertRecipesAsync(

@@ -134,6 +134,12 @@ namespace
 			return FString();
 		}
 
+		// Already said, at the crosshair, in the arc and the word under it (task 232).
+		if (Refusal == TEXT("overheated"))
+		{
+			return FString();
+		}
+
 		return Refusal.IsEmpty() ? FString(TEXT("That shot was refused")) : Refusal;
 	}
 }
@@ -165,6 +171,8 @@ void USpaceMMOCombatComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProper
 	DOREPLIFETIME_CONDITION(USpaceMMOCombatComponent, WeaponName, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(USpaceMMOCombatComponent, WeaponCooldownMs, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(USpaceMMOCombatComponent, WeaponRangeMetres, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(USpaceMMOCombatComponent, HeatRates, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(USpaceMMOCombatComponent, HeatState, COND_OwnerOnly);
 	DOREPLIFETIME(USpaceMMOCombatComponent, HeldWeaponKey);
 	DOREPLIFETIME(USpaceMMOCombatComponent, LastShotServerSeconds);
 	DOREPLIFETIME(USpaceMMOCombatComponent, ShotAimPitchDegrees);
@@ -637,6 +645,7 @@ void USpaceMMOCombatComponent::FetchStatus()
 		Self->WeaponName = Status.bHasWeapon ? Status.Weapon.Name : FString();
 		Self->WeaponCooldownMs = Status.bHasWeapon ? Status.Weapon.CooldownMs : 0;
 		Self->WeaponRangeMetres = Status.bHasWeapon ? Status.Weapon.RangeMetres : 0;
+		Self->HeatRates = Status.bHasWeapon ? Status.Weapon.Heat : FSpaceMMOHeatRates();
 		Self->WeaponDamage = Status.bHasWeapon ? Status.Weapon.Damage : 0;
 		Self->WeaponSkillKey = Status.bHasWeapon ? Status.Weapon.SkillKey : FString();
 		Self->HeldWeaponKey = Status.bHasWeapon ? Status.Weapon.ItemKey : FString();
@@ -736,6 +745,12 @@ void USpaceMMOCombatComponent::RequestFire()
 		return;
 	}
 
+	// And the same heat (task 232). The arc already says why nothing happened.
+	if (IsOverheatedNow())
+	{
+		return;
+	}
+
 	LastRequestSeconds = Now;
 
 	FVector Aim;
@@ -754,6 +769,12 @@ void USpaceMMOCombatComponent::RequestFire()
 	if (ASpaceMMOCharacterPawn* const Walker = Cast<ASpaceMMOCharacterPawn>(GetOwner()))
 	{
 		Walker->EndSprintForShot();
+	}
+
+	// The heat this shot will add, guessed here so the arc moves on the click; the server's answer replaces it.
+	if (HeatRates.Heats())
+	{
+		PredictedHeat = FSpaceMMOHeat::AfterShot(HeatRates, PredictedHeat, ServerNowSeconds(), HeatRates.PerShot);
 	}
 
 	const int32 Shot = ++ShotsSent;
@@ -976,6 +997,29 @@ void USpaceMMOCombatComponent::ServerFire_Implementation(const FVector AimPointK
 			Shot, CharacterId, (Now - LastShotServerSeconds) * 1000.0);
 
 		return;
+	}
+
+	// Heat (task 232): an overheated weapon does not fire, and the owner is told, since its own screen may have guessed
+	// otherwise for a round trip. Refused before the cooldown is taken, so a refused shot costs nothing.
+	if (HeatRates.Heats())
+	{
+		if (FSpaceMMOHeat::IsOverheated(HeatState, Now))
+		{
+			UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: shot %d from character %d refused, overheated for %.2f s more."),
+				Shot, CharacterId, HeatState.LockedUntilSeconds - Now);
+
+			ClientShotRefused(TEXT("overheated"), Shot);
+
+			return;
+		}
+
+		HeatState = FSpaceMMOHeat::AfterShot(HeatRates, HeatState, Now, HeatRates.PerShot);
+
+		if (FSpaceMMOHeat::IsOverheated(HeatState, Now))
+		{
+			UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: character %d overheated with shot %d, locked %.1f s, then %.0f."),
+				CharacterId, Shot, HeatRates.OverheatSeconds, HeatRates.RestartAt);
+		}
 	}
 
 	LastShotServerSeconds = Now;
@@ -1681,6 +1725,10 @@ void USpaceMMOCombatComponent::ClientHitConfirmed_Implementation(
 
 void USpaceMMOCombatComponent::ClientShotRefused_Implementation(const FString& Refusal, const int32 Shot)
 {
+	// A refused shot added no heat there, so the guess that it did is dropped: the server's state did not change, and
+	// an unchanged state is never sent again to correct it (task 232).
+	PredictedHeat = HeatState;
+
 	const FString Message = RefusalMessage(Refusal);
 
 	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: shot %d refused, %s, %.0f ms after the click."),
@@ -1697,6 +1745,26 @@ void USpaceMMOCombatComponent::ClientKilled_Implementation(const FString& Killer
 	KillerName = Killer;
 
 	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: killed by %s."), *Killer);
+}
+
+void USpaceMMOCombatComponent::OnRep_HeatState()
+{
+	// The server's word replaces the guess, whatever the guess was.
+	PredictedHeat = HeatState;
+}
+
+double USpaceMMOCombatComponent::HeatNow() const
+{
+	const bool bServer = GetOwner() != nullptr && GetOwner()->HasAuthority();
+
+	return FSpaceMMOHeat::At(HeatRates, bServer ? HeatState : PredictedHeat, ServerNowSeconds());
+}
+
+bool USpaceMMOCombatComponent::IsOverheatedNow() const
+{
+	const bool bServer = GetOwner() != nullptr && GetOwner()->HasAuthority();
+
+	return HeatRates.Heats() && FSpaceMMOHeat::IsOverheated(bServer ? HeatState : PredictedHeat, ServerNowSeconds());
 }
 
 void USpaceMMOCombatComponent::OnRep_Dead()

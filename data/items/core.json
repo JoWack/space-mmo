@@ -154,8 +154,12 @@
       "category": "Weapon",
       "volumeM3": 2.0,
       "equipsAs": "Weapon",
-      "weapon": { "skill": "laser_rifle", "damage": 55, "cooldownMs": 500, "rangeMetres": 150 },
-      "$comment": "The first weapon, tier 1 (task 194). A bolt of 55 every half second is 110 damage a second, so 1,000 health falls in about 9 s of hits on the body from the front: ADR-0017's 8-12 s fight. 150 m is a guess at a rifle's reach on a 20 km world; the drafts' basic attack is a semi-automatic bolt (weapons/laser-rifle.md). Heat, the focused beam and the trees come later."
+      "weapon": {
+        "skill": "laser_rifle", "damage": 55, "cooldownMs": 500, "rangeMetres": 150,
+        "heat": { "perShot": 8, "drainPerSecond": 20, "drainDelayMs": 1000, "overheatMs": 2000, "restartAt": 50 },
+        "heavy": { "chargeMs": 1500, "damagePercent": 300, "heat": 25, "pierces": 1 }
+      },
+      "$comment": "The first weapon, tier 1 (task 194). A bolt of 55 every half second is 110 damage a second, so 1,000 health falls in about 9 s of hits on the body from the front: ADR-0017's 8-12 s fight. 150 m is a guess at a rifle's reach on a 20 km world; the drafts' basic attack is a semi-automatic bolt (weapons/laser-rifle.md). Heat and the Focused beam are the draft's numbers (task 232): a bolt adds 8 and nothing drains while it keeps firing, so the thirteenth bolt in a row, 6 s in, overheats it; the beam is three bolts at a full 1.5 s charge and goes through one target. The trees come later."
     }
   ]
 }

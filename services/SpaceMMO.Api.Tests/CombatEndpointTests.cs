@@ -128,6 +128,22 @@ public sealed partial class CombatEndpointTests(ApiDatabaseFixture fixture, ITes
         Assert.Equal("laser_rifle", weapon.GetProperty("skillKey").GetString());
         Assert.Equal(500, weapon.GetProperty("cooldownMs").GetInt32());
         Assert.Equal(150, weapon.GetProperty("rangeMetres").GetInt32());
+
+        // Heat and the heavy attack (task 232), by the names the game server parses: these are the wire.
+        JsonElement heat = weapon.GetProperty("heat");
+
+        Assert.Equal(8, heat.GetProperty("perShot").GetInt32());
+        Assert.Equal(20, heat.GetProperty("drainPerSecond").GetInt32());
+        Assert.Equal(1000, heat.GetProperty("drainDelayMs").GetInt32());
+        Assert.Equal(2000, heat.GetProperty("overheatMs").GetInt32());
+        Assert.Equal(50, heat.GetProperty("restartAt").GetInt32());
+
+        JsonElement heavy = weapon.GetProperty("heavy");
+
+        Assert.Equal(1500, heavy.GetProperty("chargeMs").GetInt32());
+        Assert.Equal(300, heavy.GetProperty("damagePercent").GetInt32());
+        Assert.Equal(25, heavy.GetProperty("heat").GetInt32());
+        Assert.Equal(1, heavy.GetProperty("pierces").GetInt32());
     }
 
     // ── Stamina (task 101) ───────────────────────────────────────────────────
@@ -306,6 +322,9 @@ public sealed partial class CombatEndpointTests(ApiDatabaseFixture fixture, ITes
             Key = "laser_rifle", Name = "Laser Rifle", Category = ItemCategory.Weapon, VolumeM3 = 2,
             EquipsAs = EquipKind.Weapon, WeaponSkillId = rifleSkill.Id, WeaponDamage = 55, WeaponCooldownMs = 500,
             WeaponRangeMetres = 150,
+            WeaponHeatPerShot = 8, WeaponHeatDrainPerSecond = 20, WeaponHeatDrainDelayMs = 1000, WeaponOverheatMs = 2000,
+            WeaponHeatRestartAt = 50,
+            WeaponHeavyChargeMs = 1500, WeaponHeavyDamagePercent = 300, WeaponHeavyHeat = 25, WeaponHeavyPierces = 1,
         };
 
         var local = new Character

@@ -100,6 +100,33 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "SpaceMMO|Crosshair")
 	FSlateFontInfo StationFont;
 
+	/**
+	 * Heat (task 232), as Joe approved in 231's mock on 17 December: an orange arc on the right of the crosshair,
+	 * filling from the bottom, hidden while cold; overheated, it pales and pulses and "OVERHEATED" sits under it.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "SpaceMMO|Crosshair")
+	float HeatRadius = 37.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "SpaceMMO|Crosshair")
+	float HeatThickness = 4.0f;
+
+	/** How far above and below level the arc reaches, in degrees: the mock's arc runs from 66.7 below to 66.7 above. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "SpaceMMO|Crosshair")
+	float HeatHalfSpanDegrees = 66.7f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "SpaceMMO|Crosshair")
+	FLinearColor HeatColour = FLinearColor::FromSRGBColor(FColor(255, 122, 40));
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "SpaceMMO|Crosshair")
+	FLinearColor OverheatedColour = FLinearColor::FromSRGBColor(FColor(255, 170, 90));
+
+	/** How far under the centre "OVERHEATED" sits. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "SpaceMMO|Crosshair")
+	float OverheatedTextOffset = 50.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "SpaceMMO|Crosshair")
+	FSlateFontInfo OverheatedFont;
+
 protected:
 	virtual void NativeTick(const FGeometry& Geometry, float DeltaSeconds) override;
 
@@ -148,6 +175,16 @@ private:
 	float HitFlash = 0.0f;
 
 	bool bFlashKill = false;
+
+	/** Whether the weapon in hand heats, on foot (task 232): the arc is drawn only then. */
+	bool bHeatShown = false;
+
+	/** Its heat now, 0 to 1, and whether it is overheated. */
+	float Heat = 0.0f;
+	bool bOverheated = false;
+
+	/** Real seconds, for the overheated arc's pulse. */
+	double PulseSeconds = 0.0;
 
 public:
 	/** How long a hit's flash lasts. */
