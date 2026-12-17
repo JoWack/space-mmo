@@ -12823,7 +12823,7 @@ also set the hotkey of 'z' for stowing/unstowing the equipped weapon?"
 
 ## 231 — The weapon skill tree screen and the ability bar
 
-**Mocked 17 December, waiting on Joe's yes.** Belongs to **M6**. Joe, 17 December: "I think we'll need a skill tree
+**Both screens approved by Joe, 17 December, as mocked; not built.** Belongs to **M6**. Joe, 17 December: "I think we'll need a skill tree
 UI, and a UI that contains the active abilities we've chosen for that weapon with cooldowns, etc. I'm thinking
 something similar to New World UI for both", and then visuals of the abilities. The trees, the points and the three
 equipped actives are 192's design ([weapons/laser-rifle.md](weapons/laser-rifle.md), ADR-0015); none of it is
@@ -12890,4 +12890,8 @@ no headless test: nothing in the suite yet builds a local controller with a back
 protected B; since task 218 the server passes a shot through anyone the shooter may not hurt and names them instead,
 so the scenario's first two checks failed while the game was right. It now waits for that line.
 
-**Open:** what a reset costs; whether heat sits at the crosshair or in the bar.
+**Decided by Joe, 17 December**, answering the three questions the mock left: the ability bar and the skill tree are
+right as drawn ("yes"); **heat sits at the crosshair**, the orange arc, not a bar beside the abilities; **a reset is
+free at low levels, then costs credits**. Where "low" ends and what the credits are is not decided: Claude's pick, for
+Joe to tune when points are built (step 3), is free through weapon level 20 (about the first five points) and then a
+price rising with the weapon's level. The mock's bar option for heat is dropped.

@@ -144,6 +144,8 @@ which is the reference; in brief:
 - **Two trees per weapon, three actives equipped**, beside the basic and heavy attacks.
 - **Twenty points, evenly from level 4 to level 70** (moved from 50, which is 0.78% of the XP to 99 on
   this curve; 70 is 5.7%). 70 to 99 is titles, skins and the like.
+- **Points can be reset: free at low levels, then for credits** (Joe, 17 December, task 231). The threshold and the
+  price are not set yet.
 - **Weapons are player-made** (§5, `weaponcrafting`), so each is a crafted good with a style (task 187).
 - **Every weapon's trees, the families' mechanics (heat, rounds, charge) and the combat rules** (diminishing
   returns in PvP, hit zones and facing, no stealth, ship systems and hardpoint sizes) are in
