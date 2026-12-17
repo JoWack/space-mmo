@@ -2291,8 +2291,9 @@ void ASpaceMMOCharacterPawn::SetupPlayerInputComponent(UInputComponent* PlayerIn
 	PlayerInputComponent->BindAction(
 		TEXT("ToggleCamera"), IE_Pressed, this, &ASpaceMMOCharacterPawn::ToggleCameraView);
 
-	PlayerInputComponent->BindAction(
-		TEXT("Board"), IE_Pressed, this, &ASpaceMMOCharacterPawn::RequestEmbark);
+	// Boarding is on the interact key, E, with gathering and crates: the nearest thing in reach is what it works, so it
+	// is bound once, by the gathering component (FSpaceMMOInteract, task 231). Bound here too, one press would both
+	// gather and board.
 
 	PlayerInputComponent->BindAction(
 		TEXT("WalkDodge"), IE_Pressed, this, &ASpaceMMOCharacterPawn::PressDodge);

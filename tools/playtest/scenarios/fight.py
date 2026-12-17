@@ -105,9 +105,12 @@ def run(t):
 
     full = t.B.me.get("health")
 
-    # B is protected: a shot that reaches them is refused, here. Facing B puts them behind A's own shoulder, and the
-    # crosshair over it, so A turns left a little after each miss until a shot reaches them.
-    refused = r"Combat: refused here, (\w+)\."
+    # B is protected: a shot that reaches them goes through, decided here. Since task 218 (13 December) the server
+    # asks the rules before the trace and passes through anyone the shooter may not hurt, naming them; until then it
+    # hit them and logged "refused here, not_allowed", which this waited for, and failed on, from that day. Facing B
+    # puts them behind A's own shoulder, and the crosshair over it, so A turns left a little after each miss until a
+    # shot reaches them.
+    refused = rf"Combat: character {a} fired shot \d+;[^\n]*went through character ({b}), whom it may not hurt"
     reached = None
     for attempt in range(20):
         t.A.console("SpaceMMO.Fire")
@@ -117,7 +120,7 @@ def run(t):
         t.A.do("look", x=-1.0)
         t.A.do("wait", seconds=0.3)
     t.check("found B in the crosshair", bool(reached), f"{attempt + 1} shots")
-    t.check("a protected B is refused, by the game server", reached == ["not_allowed"], reached)
+    t.check("a protected B is passed through, by the game server", bool(reached) and reached[-1] == str(b), reached)
     t.check("and B is untouched", t.B.me.get("health") == full, t.B.me.get("health"))
 
     # B's story finished, as handing in its last quest at a station would; B docks and leaves, on foot.

@@ -68,7 +68,13 @@ AUTHORED_ON = {
                      "/Game/Characters/Humanoid/anim_HumanoidMale_Death_Backward",
                      "/Game/Characters/Humanoid/anim_HumanoidMale_Death_Forward",
                      "/Game/Characters/Humanoid/anim_HumanoidMale_Death_ToLeft",
-                     "/Game/Characters/Humanoid/anim_HumanoidMale_Death_ToRight"],
+                     "/Game/Characters/Humanoid/anim_HumanoidMale_Death_ToRight",
+                     # Made on him (195) and imported with him as its source like the rest; missing here, this
+                     # check failed the first run after it (16 December).
+                     "/Game/Characters/Humanoid/anim_HumanoidMale_Dodge_Back",
+                     # The rifle's draw and holster (224), made on him by tools/weapons/rifle_draw.py.
+                     "/Game/Characters/Humanoid/anim_HumanoidMale_RifleDraw",
+                     "/Game/Characters/Humanoid/anim_HumanoidMale_RifleHolster"],
     "MartianMale": ["/Game/Characters/Martian/anim_MartianMale_JumpStart",
                     "/Game/Characters/Martian/anim_MartianMale_Sprint"],
     "SpaceElfMale": ["/Game/Characters/SpaceElf/anim_SpaceElfMale_JumpStart",
@@ -341,18 +347,27 @@ def check_clips(name, mesh):
         if frames == 0:
             fail("%s has no frames to check" % clip_path)
             continue
+        # Only the bones the clip animates. A bone with no track was never authored: it takes the body's rest
+        # pose retargeted and the skeleton's not, so comparing the two measures rest poses, not the clip. The
+        # bodies' unskinned ik_* bones (224) are such bones in every clip imported before them, and failed this
+        # at 5.7-78 cm while every animated bone held (16 December).
+        tracked = {str(t) for t in unreal.AnimationLibrary.get_animation_track_names(clip)}
         worst, at = 0.0, None
         bones = 0
+        untracked = set()
         for f in range(frames + 1):          # frames counts the intervals; the keys are one more
             played, authored = offsets(clip, f, True), offsets(clip, f, False)
-            bones = len(played)
+            bones = len([b for b in played if b in tracked])
             for bone, length in played.items():
+                if bone not in tracked:
+                    untracked.add(bone)
+                    continue
                 if abs(length - authored[bone]) > worst:
                     worst, at = abs(length - authored[bone]), (bone, f, length, authored[bone])
         where = "; worst %s at key %d, %.1f cm from its parent against %.1f authored" % at if at else ""
-        say("%s on %s: %d bones over %d keys move up to %.2f cm when retargeted%s; retarget source %s"
-            % (clip.get_name(), mesh.get_name(), bones, frames + 1, worst, where,
-               clip.get_editor_property("retarget_source_asset")))
+        say("%s on %s: %d animated bones over %d keys move up to %.2f cm when retargeted%s; not animated: %s; "
+            "retarget source %s" % (clip.get_name(), mesh.get_name(), bones, frames + 1, worst, where,
+                                    sorted(untracked), clip.get_editor_property("retarget_source_asset")))
         if bones == 0 or worst > 0.5:
             fail("%s does not play on %s as authored: check its retarget source" % (clip.get_name(), mesh.get_name()))
 

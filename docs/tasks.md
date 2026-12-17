@@ -12429,6 +12429,163 @@ character holds is known only to its own client (`WeaponName`); others would nee
     rifle up while B watches head-on.
 - **Piece 2**: a draw from the back and a holster to it, authored in Blender. Epic's `MM_Rifle_Equip` raises the
   rifle from the chest, not the back, so it is not used; today the rifle moves between back and hands in one frame.
+  **Blocked out, 16 December, awaiting Joe's word on the draw** (`tools/weapons/rifle_draw.py`, scene
+  `D:/Documents/SpaceMMOAssets/Blender/Characters/RifleDraw.blend`):
+  - *The poses are the game's*: `SpaceMMOAuthoring.SpaceMMODumpRiflePoses` stands a body in a test world under its
+    own animation blueprint and writes every bone's component-space transform, rifle on the back and rifle up, with
+    the placements, to `client/Saved/RiflePoses/Race<n>.json`. Put on the Humanoid in Blender they read back to 0.000
+    cm on all 71 bones; the rifle placed from them has its grip 2.1 cm from the right palm and its LeftHand socket
+    5.8 cm from the IK'd left palm. Unreal component space to Blender is (x, -y, z) / 100, a reflection.
+  - **Ruled out: drawing the carry the game has now with the firing grip.** That carry hangs the pistol grip low at
+    the right hip pointing up the back, so the hand holding it as `InHand` does needs the forearm coming from below
+    the grip: swinging the elbow round its whole circle at the grab leaves the wrist bent 116 degrees at best (the
+    game's own aim pose bends it 36). Taking it in a natural grip instead and turning it into the firing grip during
+    the swing needs the rifle to turn 96 degrees or more in the palm, searched over forearm roll, wrist bend up to
+    50 degrees and every elbow. Solving the arms from a blend of key poses also let the rifle cut 13 cm through the
+    back between keys, which is why the blockout drives the arms from the rifle's own path every frame.
+  - *The skeleton has no weapon bone* (no `ik_hand_gun`; the Free Animation Library mannequin's 72 bones), so the
+    standard of animating a weapon bone and attaching the rifle to it is not available without re-importing all four
+    bodies.
+  - **Ruled out: the grip-up carry** (pistol grip by the right shoulder blade, barrel down to the left hip), which
+    shooters commonly use and which let the hand close on the firing grip with a 9-degree wrist. Joe, on the blocked
+    draw: "the character's arm looking super contorted when trying to grab it". Measured after: at the grab the elbow
+    stood 19 cm above the shoulder and 17 cm behind it, the hand behind the neck. A wrist angle alone does not say an
+    arm is natural; `arm_strain` now also scores the elbow's rise and how far back it goes, and the hand reaching
+    inward past the shoulder. Searching grip-up carries against that found none under a 49-degree wrist that still
+    lay on the back; the ones that scored well stood 47 cm off it.
+  - **A hand-off on the carry the game has** (`block_draw_handoff`), as people draw a slung rifle: the right hand
+    reaches back to the hip and takes the pistol grip turned round, pulls the rifle down the right side muzzle up,
+    brings it to port arms, the left hand takes the fore-grip, the right lets go and closes again in the firing grip,
+    and the rifle is pushed out and mounted. The rifle changes hands three times -- back to `hand_r`, to `hand_l`, to
+    `hand_r` -- each keeping its world transform so no body pops, then easing onto `InHand`. Joe, on the first one:
+    "look at how bent and warped the elbow is -- looks like it's bending almost backward". It was:
+    - **The arm solver had no elbow hinge.** It turned each bone by the smallest rotation that pointed it, so the elbow
+      landed in the right place but folded any way: 139 degrees off its hinge, bent 85 degrees backward past straight.
+      `reach` now bends the elbow only about its hinge (the forearm's local Z; the game's idle and aim poses bend
+      about it alone, to 0.1 degrees) and only from straight to 170, rolls the upper arm to put the hinge across the
+      arm's plane, keeps a near-straight arm from flipping over, and puts half the forearm's roll in
+      `lowerarm_twist_01`. Checked: the game's idle and aim poses come back unchanged (the left aim arm to 1.6 cm, it
+      being 1.6 degrees off its own hinge), and 300 random targets never leave the hinge.
+    - *This skeleton's bone Y axis does not run along the limb* (imported as Unreal has it, a child sits along its
+      parent's X), so limb lines are taken from where the child is, and rolls are about X.
+    - *Strain now scores the two rolls*: the forearm's twist and the upper arm's roll, each against a band round what
+      the game's poses use. The upper arm's is tight (-15 to +65 degrees from rest): the only upper-arm twist bone is
+      half way down, so the shoulder's skin takes the whole roll, and 70 degrees past the idle's creased it deeply.
+    - With all that, every arm in every frame is one an arm can make, but frames 12-18 still do not look natural: the
+      rifle held upright like a torch before the face, the left hand on the barrel at the chin. Poses found by scoring
+      measurements come out valid and stiff; the industry's way is an animator keying from reference footage or a
+      captured motion. Joe chose a captured motion.
+  - **The capture: Mixamo "Grab And Put Back Rifle"** (226 frames at 30 fps, draw and holster; kept in
+    `D:/Documents/SpaceMMOAssets/Reference`, outside the repository). `sample_mocap` and `retarget` put it on this
+    skeleton: each bone takes the turn its Mixamo bone made since frame 1 on top of the game's idle (the actor stands
+    arms down there too), the actor's hip turn taken out (they step 33 degrees into a bladed stance), each arm put
+    back through the hinged `reach`. Checked: limbs within 9 degrees of the actor's, no elbow off its hinge, frame 1
+    is the idle. The body's motion reads well: reach over the right shoulder to the back of the head, lift, swing
+    forward, the left hand meeting it low in front at 2.4 s -- slow for a game's draw, which is 0.7-1.2 s.
+  - **Ruled out: riding the rifle on the actor's hand.** The actor held no rifle. No single hold of it in the right
+    hand -- 3,600 tried, by the pistol grip or the barrel at any turn -- both lies along the back at the grab and
+    arrives at the catch pointing ahead by the left hand: the best points 76 degrees off ahead, 23 cm from the left
+    hand. Locked to the hand, the rifle lay flat over the head like a barbell; keyed instead and the hand turned to
+    it, the tip over the shoulder needed the arm straight overhead and cut the right shoulder.
+  - *What the reach fits*: the actor's fist closes at the back of the head, 15 cm short of where the game's rifle
+    hangs; the game's carry (grip at the right hip, muzzle behind the head) puts the barrel there, and a carry
+    mirrored to the muzzle behind the right shoulder fits the reach better (18 degrees of wrist against 43) and
+    clears the back by 2.2 cm (`mirrored_carry(25, -0.08, roll=30, back=0.02)`). Not adopted: it moves the carry
+    Joe approved in task 225.
+  - Also fixed on the way: quaternion angles over 180 degrees were read as large turns (`_degrees`, `_turn`), in
+    `reach`'s choice of roll among others; the solver's checks came back unchanged.
+  - **Joe's choice: the actor's reach, then a quick pull keyed by hand, on the carry the game has**
+    (`build_quick_draw`, 1.03 s). Frames 13-31 of the capture, the right hand eased onto the barrel 10 cm past the
+    fore-grip where the game's rifle hangs (`barrel_grip(0.10, 75)`: 15 cm and 43 degrees off the actor's hand at the
+    grab); then 13 keyed frames (`QUICK_PULL`, as called there): drawn up out of the carry, tipped forward over the
+    right shoulder, level in front where the left hand takes the fore-grip, and into the game's aim, the body easing
+    from the actor's pose into the aim with it and both arms into the aim's own over the last three frames. Each hand
+    rolls round what it holds (the fist round the barrel, the left hand round the fore-grip) and its elbow goes round
+    its circle to whichever strains the arm least, kept near the last frame's (`_easiest_roll`). Measured: wrists
+    within 86 degrees right and 42 left, no elbow off its hinge; the rifle cuts the right shoulder up to 8 cm at
+    frames 39-43 as the right hand slides back to the grip (the game's own aim pose cuts it 3.6).
+    - *Ruled out on the way*: a left hand catching the rifle up over the right shoulder (its wrist 170 degrees: the
+      catch moved to level in front); elbows blended from the actor's toward the aim's (wrist folded back on the
+      forearm: the elbow is searched instead); the upper-arm roll band scoring a raised arm (the actor's overhead
+      reach reads -146 against a band read off arms down and level, and scored against it the elbow jumped 150
+      degrees in a frame: dropped for the right arm through the pull).
+  - Joe, on the GIF: "looks natural enough for now, although ... his shoulder doesn't pivot naturally -- instead of
+    the whole shoulder moving, it looks like it twists it up to a fine point". Measured: overhead, the upper arm was
+    turned 163-180 degrees against the collarbone, which had lifted only 15 with the arm raised 150. The skin at the
+    shoulder joint is weighted about half to `clavicle` and half to `upperarm_twist_01`, barely to `upperarm`, and
+    the draw left the twist bone at rest relative to the upper arm, so the joint took the arm's whole roll.
+    - *First attempt, wrong*: the twist bone set against the roll at -0.80, the game idle's share, judged on one
+      front render of the shoulder. Joe: "the arm is still twisted unnaturally during the sequence, it gets pinched up
+      in a small area". `skin_rings` (each ring of skin along the arm, its distance from the bone line against rest,
+      read off the skinned mesh every frame) showed why: the twist bone sits half way down the upper arm, so the
+      roll it took back was wrung into the middle of the arm instead -- shoulder 0.61 -> 0.76 of its thickness, mid
+      upper arm 0.96 -> 0.41, frames 23-36. One twist bone cannot spread 150-170 degrees of roll without wringing
+      somewhere; the roll itself had to come down.
+    - *Ruled out*: the elbow's position (swept round its circle, the roll stays -157 to -171); the twist bone's share
+      alone (best, 0.5, leaves 0.72); turning the collarbone back about its own length past 45 degrees (60 and 75
+      measure thicker but pull the skin between chest and arm into a fin).
+    - **Fixed, in `quick_draw`**: `roll_collarbone` turns the collarbone back about its own length as the arm goes
+      overhead, none below 90 degrees of raise and 45 from 150 up, as it does in a person (roll at the grab -168 ->
+      -114, wrist 27 -> 10 degrees); `untwist_shoulder` at 0.5; `shrug` lifts the collarbone a third of the raise past
+      30 degrees. All three eased out over the last three frames (the game's aim raises the left arm past 90 to the
+      fore-grip, and without the ease the last frame was 56 degrees off the aim).
+    - Checked: every ring of both arms but the bent elbow keeps 0.78 of its thickness or more in every frame (was
+      0.41); the end is the aim exactly; hands within 0.1 cm of where they were; wrists within 86 right and 38 left;
+      before-and-after renders at 0.33-0.73 s. The rifle now cuts the right shoulder up to 9.2 cm while the hand
+      slides to the grip (was 8). `roll_collarbone`'s direction for the left side is mirrored by reasoning, not
+      measured: no left arm here goes past 90 degrees.
+  - **The draw accepted by Joe** (16 December, after the shoulder fix: "That's much better, I like it").
+  - **The holster, blocked out** (`quick_holster`, 1.33 s): the draw's keyed pull played backward (the right hand
+    sliding up from the pistol grip to the barrel, the left letting go, the rifle back over the right shoulder and down
+    into the carry, 0.43 s), then the capture's own put-back from frame 175 (the actor's hand behind the head) to 202
+    (arm down): the hand eased off the barrel over 5 frames, the body into the game's idle exactly over the last 4,
+    the shoulder passes as in the draw. Frame 175 chosen as the put-back frame nearest the draw's grab (23 cm, 47
+    degrees). Checked: ends on the idle exactly; rings of both arms at 0.78 or more; wrists within the draw's (86, 38);
+    the hand's path smooth across both joins. The capture brings the hand down forward, palm open at head height,
+    which may read as a wave. **Accepted by Joe** (16 December: "Looks good!").
+  - **The weapon bone: the standard.** Confirmed by Joe on 17 December ("Yes to both", asked plainly after his
+    "Looks good!" of the 16th had answered a message asking two things).
+    From the grab to the end the rifle is fixed to neither hand -- each hand rolls round what it holds, and the right
+    slides along it -- so it is animated on `ik_hand_gun`, as Epic's clips do, and the rifle hangs on that bone for
+    the clip. The shared skeleton asset (`FreeAnimationLibrary/.../SK_Mannequin`) always carried `ik_hand_gun` and
+    `ik_hand_root`, but none of the four bodies' meshes did (71 bones, none `ik_*`), and a mesh cannot attach to a
+    bone it lacks. `rig_character.py`'s export now sets Auto-Rig Pro's `arp_ue_ik`, adding the seven unskinned
+    `ik_*` bones under the root.
+    - Checked on all four re-exports against the committed FBXs: the same 71 bones in the same places and parents,
+      vertices within 0.0004 mm, identical weights, the jump clip within 0.0003 degrees; `verify_export.py` OK on
+      each (78 bones, all in SK_Mannequin; heights 1.80/2.15/2.15/2.35 m).
+    - **Found on the way, fixed (a sibling of every future export)**: `export()` baked any control the action does not
+      key in whatever pose was last left on it. The jump keys no fingers, and the Martian, elf and orc men's
+      `.blend`s still held the sprint's loose hand, so a re-export came out with every finger curled 35-105 degrees
+      and the legs 2-13 degrees off the jump that was imported. Shown by exporting with and without the IK bones
+      (identical to each other, both off the committed file) and then with every control reset first (identical to
+      the committed file). `export()` now resets every control before baking.
+    - **Re-imported** (`ue_import_character.py`): heights, LODs, materials and skeleton all as before. Its clip check
+      then failed every body clip at 5.7-78 cm, in each case on an `ik_*` bone: clips imported before the bodies had
+      those bones have no track for them, and an untracked bone takes the body's rest pose retargeted and the
+      skeleton's not. The check now compares only the bones a clip animates, and names the rest. It also failed on
+      `anim_HumanoidMale_Dodge_Back` (195), never added to `AUTHORED_ON` -- added.
+  - **Clips imported** (16 December): `rifle_draw.py`'s `with_gun` keys `ik_hand_gun` every frame so the rifle, hung on
+    it as the game hangs it in `hand_r` (`rifle_in_hand`), is where the draw puts it -- on the back before the grab,
+    in the hands after. At the end of the draw and the start of the holster the bone is on `hand_r` within 0.004 mm,
+    so handing the rifle back to the hand cannot jump. `export_clip` writes the armature alone as `root`, every bone,
+    every frame (`RawContent/Characters/HumanoidMale/HumanoidMale_RifleDraw.fbx`, `_RifleHolster.fbx`); read back
+    in Blender, every bone every frame within 0.002 mm. `SpaceMMOImportClips` brings them in as
+    `anim_HumanoidMale_RifleDraw` and `_RifleHolster` (74 tracks, 0 problems). **Measured in Unreal**, evaluated on
+    `SK_HumanoidMale` with retargeting, every bone every frame against Blender: within 0.008 mm; the rifle hung on the
+    evaluated `ik_hand_gun`: 0 cm, 0 degrees -- so the skeleton's translation retargeting does not touch the bone's
+    track on the body it was made on (other races unmeasured). Holster start and end, and draw end, meet the game's
+    aim and idle within 0.007 mm.
+  - **Found by that measurement: the draw started mid-motion.** Its first frame was 23.5 cm off the game's idle at
+    the right fingertips (the hand 13 cm, moving 5 cm a frame): the capture's reach begins about frame 5, and the
+    clip began at 13. The GIF Joe approved held that first frame for a second, which hid it; in game it would pop.
+    Started at frame 6 instead (`quick_draw(R, start=6)`): 0.65 cm off the idle, the hand gathering speed from 0.3 cm
+    a frame; from the grab on unchanged, every check as before. The draw is 1.27 s, not 1.03. **Adopted by Joe, 17
+    December** ("Yes to both"), exported and re-imported: `anim_HumanoidMale_RifleDraw` has 39 keys, 1.267 s, 74
+    tracks, 0 problems. Measured in Unreal as before: every bone every frame within 0.003 mm of Blender; the first
+    frame 0.65 cm off the idle (the right index fingertip), the last on the aim within 0.003 mm.
+  - Not yet: the swap notifies and their timing, playing the clips in the game (an upper-body slot, and whether it
+    overrides the legs), and every race but the Humanoid man's.
 - **Piece 3**: the shot itself: a flash and a light at the muzzle, a white-hot core in the orange bolt, sparks and a
   flash where it lands, a scorch on the ground fading over a few seconds. Niagara is the standard; the bolt today is
   two meshes and a glow material.
@@ -12663,3 +12820,74 @@ also set the hotkey of 'z' for stowing/unstowing the equipped weapon?"
   pointing down (a broad orc hides it); B's side-on pictures come too late, A already far off. The down pose bends the
   spine forward, so the sprint may read a little hunched: Joe's eye.
 - `docs/setup.md`'s controls tables now list Z, the fire key, sprint, dodge, equipment and orbit.
+
+## 231 — The weapon skill tree screen and the ability bar
+
+**Mocked 17 December, waiting on Joe's yes.** Belongs to **M6**. Joe, 17 December: "I think we'll need a skill tree
+UI, and a UI that contains the active abilities we've chosen for that weapon with cooldowns, etc. I'm thinking
+something similar to New World UI for both", and then visuals of the abilities. The trees, the points and the three
+equipped actives are 192's design ([weapons/laser-rifle.md](weapons/laser-rifle.md), ADR-0015); none of it is
+built: today the rifle has its bolt and nothing else, and the shroud's heat is a glow, not a limit.
+
+**Decided by Joe, 17 December:** the three actives are on **Q, R and F**, as in New World (offered against 1/2/3).
+Start with the mockups, before heat and the heavy attack.
+
+**The order proposed, 17 December** (only the first part chosen so far):
+1. Heat as a limit (overheating locks the rifle) and the heavy attack (hold, 1.5 s, the Focused beam), run by the game
+   server (ADR-0018). The actives lean on both: Vent dumps heat, Killshot wants a full charge.
+2. An ability system: server cooldowns, using and cancelling an ability. Unreal's standard is the Gameplay Ability
+   System; to be checked against the server-run fight of 204-207 before choosing it, and said plainly if not.
+3. Spending points: kept by the API, with a reset. What a reset costs is Joe's (New World's are free at low levels).
+4. These two screens, as approved.
+5. The first actives with their animation and effects, each look shown first. Three, to fill a bar, not all six.
+
+**The mock** (`docs/wip/weapon-ui/mock.html`, git-ignored, over a frame of the game; `?shot#fight`, `#overheat`,
+`#weapon2`, `#tree`, `#tree-tip` freeze a state for a picture), in the game's style (173):
+- *The ability bar*, bottom centre: the two weapons (1, 2), then Q, R, F. Health and stamina move up above it,
+  otherwise as they are. A cooldown is a dark sweep and the seconds left; coming ready flashes ice blue once; an
+  ability with a duration keeps an ice outline and a draining line; while overheated the slots tint orange.
+- *Heat* as an orange arc right of the crosshair, "OVERHEATED" under it; a bar beside the abilities is the other
+  option, toggled in the mock. *The heavy attack's charge* is a ring round the crosshair, ice blue when full.
+- *The skill tree*, reached from the Skills screen (K) by a weapon's row: a tab per weapon, the two trees side by
+  side (circles actives, small circles their upgrades, squares passives, a diamond the capstone with its 10-point
+  count), the three equipped along the bottom, filled by dragging. Points spent are pending until Apply. Back and
+  Reset bottom-left, Apply bottom-right.
+- Icons are placeholders.
+
+**E is the interact key; boarding moved there from F** (Joe, 17 December: "Yes, make E the interact key and move
+boarding there", asked against keeping F for boarding). Built the same day:
+- `FSpaceMMOInteract`: the nearest thing in reach is what E works -- a crate (5 m), a deposit (8 m) or a ship (15 m from
+  its centre, `FBoarding`, measured in system space as `ServerEmbark` measures it), ties to the smaller thing. It
+  generalises the crate-or-deposit rule of 103, which now calls it. Asked on the client by the key and by the deposit
+  prompt, which hides when anything else would take E, so no prompt names a key that does something else. The server
+  still finds its own deposit, crate or ship; this only chooses which request to send.
+- Bound once, by the gathering component (action `Interact`, was `Gather`); the character no longer binds boarding,
+  since two actions on E would both fire. In the ship E is roll, so stepping out is its own action, `Disembark`, still
+  on F. There is no boarding prompt, as there was none for F; one would be new interface, Joe's to approve.
+- `FBoarding`'s comment said a hundred metres and setup.md fifty; the range has been 15 m since commit 5c720ec. Both
+  corrected.
+- Tests `SpaceMMO.Interact.*`: the rule case by case; the real input settings (E is Interact alone, F Disembark alone,
+  no Board or Gather left); a character and a ship in a world, in reach and out of it. Playtest
+  `scenarios/board.py`: walk to a ship, E boards (and the log says E chose the ship), F steps out, F on foot does
+  nothing.
+- Verified 17 December: the three tests pass, and each went red with a Board action put back on E and the ship left
+  out of the rule. Full suite 418 of 418, before and after the cursor fix below. `board` passed from a fresh
+  playtest game, the pictures agreeing (walked to the ship, flying it at 2 m, dropped out beside it); `smoke` passed,
+  E still gathering; `fight` passed, docking and undocking B with G. The server was rebuilt and re-cooked.
+- A new character owns no ship, so `board` docks, puts a shuttle in the hangar by SQL (the playtest database only)
+  and summons it from the Ships tab.
+
+**Found by that playtest: docking opened the station screen without a cursor.** `UpdateHudContext` opens the overlay on
+docking and closes it on undocking, and called nothing that frees or takes the mouse, so with the mouse captured (the
+default) Summon could not be clicked until Tab had closed and reopened the screen, and after undocking the cursor
+stayed free over the ground. So it had been since 13 August (cc0a1a8). The death screen beside it already did this
+right; the overlay now does the same, calling `ApplyMouseCapture` when docking changes it. Checked by `board` ("with
+the cursor to click it", "one click on Summon reaches the API", "undocking takes the cursor back"), which failed
+twice on this before the fix (the click landed on nothing, the state read "no cursor" with the screen up). There is
+no headless test: nothing in the suite yet builds a local controller with a backend client and its screens.
+
+**`fight` had been failing since 13 December, not from this.** It waited for "refused here, not_allowed" when A shot the
+protected B; since task 218 the server passes a shot through anyone the shooter may not hurt and names them instead,
+so the scenario's first two checks failed while the game was right. It now waits for that line.
+
+**Open:** what a reset costs; whether heat sits at the crosshair or in the bar.

@@ -10,6 +10,7 @@
 #include "SpaceMMOBackendLog.h"
 #include "SpaceMMOCharacterPawn.h"
 #include "SpaceMMODepositActor.h"
+#include "SpaceMMOInteract.h"
 #include "SpaceMMOLootComponent.h"
 #include "SpaceMMOLootCrateActor.h"
 #include "SpaceMMOPlayerController.h"
@@ -130,30 +131,44 @@ void USpaceMMOGatheringComponent::BindInput(UInputComponent* InputComponent)
 	}
 
 	InputComponent->BindAction(
-		TEXT("Gather"), IE_Pressed, this, &USpaceMMOGatheringComponent::RequestGather);
+		TEXT("Interact"), IE_Pressed, this, &USpaceMMOGatheringComponent::RequestGather);
 
 	BoundInput = InputComponent;
 
-	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Gather key bound on %s by component %s (input %s)."),
+	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Interact key bound on %s by component %s (input %s)."),
 		*GetNameSafe(GetOwner()), *GetName(), *GetNameSafe(InputComponent));
 }
 
 void USpaceMMOGatheringComponent::RequestGather()
 {
-	// A dropped crate nearer than any deposit takes E (task 103, Joe 19 October): it opens the crate's window beside
-	// the inventory instead of gathering.
-	if (const USpaceMMOLootComponent* Loot =
-		GetOwner() != nullptr ? GetOwner()->FindComponentByClass<USpaceMMOLootComponent>() : nullptr)
-	{
-		if (ASpaceMMOLootCrateActor* Crate = Loot->CrateForE())
-		{
-			if (ASpaceMMOPlayerController* Controller = OwningController())
-			{
-				Controller->OpenLootScreen(Crate);
-			}
+	// E is the interact key, and the nearest thing in reach is what it works (FSpaceMMOInteract): a dropped crate
+	// opens its window beside the inventory (task 103, Joe 19 October); a ship is climbed into (task 231, Joe 17
+	// December, moved from F); a deposit, or nothing, is gathered from, which the server answers either way.
+	ASpaceMMOLootCrateActor* Crate = nullptr;
 
-			return;
+	switch (FSpaceMMOInteract::ForPawn(Cast<APawn>(GetOwner()), &Crate))
+	{
+	case ESpaceMMOInteraction::Crate:
+		if (ASpaceMMOPlayerController* Controller = OwningController())
+		{
+			Controller->OpenLootScreen(Crate);
 		}
+
+		return;
+
+	case ESpaceMMOInteraction::Ship:
+		if (ASpaceMMOCharacterPawn* Character = Cast<ASpaceMMOCharacterPawn>(GetOwner()))
+		{
+			UE_LOG(LogSpaceMMOBackend, Log, TEXT("Interact: a ship is the nearest thing in reach; boarding."));
+
+			Character->RequestEmbark();
+		}
+
+		return;
+
+	case ESpaceMMOInteraction::Deposit:
+	case ESpaceMMOInteraction::Nothing:
+		break;
 	}
 
 	const UWorld* World = GetWorld();

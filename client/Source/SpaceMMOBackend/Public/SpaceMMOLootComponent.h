@@ -15,8 +15,9 @@
  * character, then asks the API, which knows only who and what.
  * </para>
  * <para>
- * <strong>E is shared with gathering</strong> (Joe, 19 October): the nearer of a crate and a deposit in reach is what
- * E works (<see cref="CrateTakesE"/>). On a crate it opens the loot window beside the inventory.
+ * <strong>E is shared with gathering</strong> (Joe, 19 October), and with boarding since 17 December: the nearest of a
+ * crate, a deposit and a ship in reach is what E works (<c>FSpaceMMOInteract</c>). On a crate it opens the loot window
+ * beside the inventory.
  * </para>
  * <para>
  * Attached by <c>USpaceMMOLootSubsystem</c> on the server and replicated, as gathering is.
@@ -42,7 +43,7 @@ public:
 	/** The crate in reach, on any machine, or null. */
 	class ASpaceMMOLootCrateActor* FindCrateInRange(double* OutMetres = nullptr) const;
 
-	/** Whether E means this crate now, given the deposit gathering would work; null when it does not. */
+	/** Whether E means this crate now, given the deposit and the ship also in reach; null when it does not. */
 	class ASpaceMMOLootCrateActor* CrateForE() const;
 
 	/** Owning client: takes these stacks from the crate, or everything that fits when none are named. */

@@ -1118,6 +1118,7 @@ void ASpaceMMOPlayerController::UpdateHudContext()
 	// Undocking closes the station overlay rather than leaving a station's market floating over open
 	// space — and it opens on docking, so arriving somewhere shows you where you have arrived.
 	const int32 Station = DockedStationId();
+	const bool bStationWasOpen = bStationOverlayOpen;
 
 	if (Station == 0)
 	{
@@ -1129,6 +1130,15 @@ void ASpaceMMOPlayerController::UpdateHudContext()
 	}
 
 	LastDockedStationId = Station;
+
+	// The cursor follows, as it does for the death screen above. Opened here and not by Tab, the screen
+	// had no cursor to click it with -- docking showed a market nobody could use until Tab was pressed
+	// twice -- and undocking left the cursor free over open ground (found by the boarding playtest,
+	// 17 December; it had been so since the overlay began opening on docking, 13 August).
+	if (bStationOverlayOpen != bStationWasOpen)
+	{
+		ApplyMouseCapture();
+	}
 
 	// SelfHitTestInvisible for the same reason as the inventory screen: rows, tabs, a search box and
 	// two order buttons are all clicked, but the empty half of a full-screen root must not be.

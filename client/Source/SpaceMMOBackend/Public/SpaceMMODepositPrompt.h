@@ -104,7 +104,7 @@ public:
 		const FString& GatherKey,
 		const FString& EquipKey = FString());
 
-	/** The key bound to the Gather action, or empty if it is unbound. */
+	/** The key bound to the Interact action (E, which gathers), or empty if it is unbound. */
 	static FString FindGatherKey();
 
 	/** The first key bound to an action, or empty if it is unbound. */

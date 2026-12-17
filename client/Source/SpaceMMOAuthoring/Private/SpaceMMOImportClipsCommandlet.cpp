@@ -124,6 +124,15 @@ namespace SpaceMMOImportClips
 			TEXT("anim_HumanoidMale_Dodge_Back"), Mannequin, nullptr, nullptr, 16, 76.0, 119.0, HumanoidMale},
 		{TEXT("RawContent/Characters/HumanoidMale/HumanoidMale_Death_ToRight.fbx"), TEXT("/Game/Characters/Humanoid"),
 			TEXT("anim_HumanoidMale_Death_ToRight"), Mannequin, nullptr, nullptr, 41, 15.0, 94.0, HumanoidMale},
+
+		// The rifle's draw from the back and holster to it (task 224 piece 2), made on the Humanoid man by
+		// tools/weapons/rifle_draw.py from a motion capture: idle to aim in 1.27 s, aim to idle in 1.33 s, the upper
+		// body only -- the pelvis and legs stay the idle's (91.2 to 91.7 cm). ik_hand_gun is keyed every frame where
+		// the rifle is, and the rifle hangs on it for the clip: from the grab to the end it is fixed to neither hand.
+		{TEXT("RawContent/Characters/HumanoidMale/HumanoidMale_RifleDraw.fbx"), TEXT("/Game/Characters/Humanoid"),
+			TEXT("anim_HumanoidMale_RifleDraw"), Mannequin, nullptr, nullptr, 39, 90.0, 93.0, HumanoidMale},
+		{TEXT("RawContent/Characters/HumanoidMale/HumanoidMale_RifleHolster.fbx"), TEXT("/Game/Characters/Humanoid"),
+			TEXT("anim_HumanoidMale_RifleHolster"), Mannequin, nullptr, nullptr, 41, 90.0, 93.0, HumanoidMale},
 	};
 
 	/**

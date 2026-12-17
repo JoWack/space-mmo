@@ -17,8 +17,9 @@ public:
 	/**
 	 * How close a character must be to a ship to climb into it, in kilometres.
 	 *
-	 * A hundred metres. Fifty was tight enough that a few seconds of walking put the ship out of
-	 * range, and with nothing marking where it is, out of range means lost.
+	 * Fifteen metres from the ship's centre, since the step-out offset came off the hull (tasks 133-135):
+	 * a hundred was the same fault as the old thirty-metre step-out, a constant from when a ship was
+	 * a cone of no particular size.
 	 */
 	static constexpr double DefaultBoardingRangeKilometres = 0.015;
 

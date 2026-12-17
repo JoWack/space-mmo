@@ -443,15 +443,16 @@ runs, and with it you get a process and no window.
 | `W` `S` | Thrust forward / back | Walk forward / back |
 | `A` `D` | Thrust left / right | Strafe |
 | `Mouse` | Pitch and yaw | Turn |
-| `Q` `E` | Roll | — |
+| `Q` | Roll (with `E`) | — |
 | `Space` | Thrust up | Jump |
 | `Ctrl` | Thrust down | Dodge |
 | `Shift` | Boost | Sprint (the rifle is carried lowered; a shot ends the sprint) |
 | `C` | Toggle first/third person | Toggle first/third person |
-| `F` | Step out (only when landed) | Board a ship within 50 m |
+| `E` | Roll (with `Q`) | Interact: the nearest in reach of a deposit (gather), a dropped crate, or a ship within 15 m (board) |
+| `F` | Step out (only when landed) | — (the third ability key, task 231) |
 | `M` | Release the mouse | Release the mouse |
 
-The rest, read off `Config/DefaultInput.ini` on 3 October 2026 (and again on 15 December) rather than remembered — this table
+The rest, read off `Config/DefaultInput.ini` on 3 October 2026 (and again on 15 and 17 December) rather than remembered — this table
 was wrong for long enough that it got guessed at in conversation and guessed wrong (`E`, not `G`, is
 gather), and it still listed keys that no longer existed:
 
@@ -461,7 +462,6 @@ gather), and it still listed keys that no longer existed:
 | `Z` | Draw or stow Weapon 1: drawn this way it stays up until `Z` again (task 230) |
 | `L` | Equipment |
 | `Alt` (held) | Orbit the camera round the character |
-| `E` | Gather from the deposit you are standing at |
 | `G` | Dock, at a docking station |
 | `Tab` | Open or close the station screen, while docked |
 | `1`–`5` | Station tabs: Market, Industry, Quests, My orders, Ships |
@@ -542,7 +542,7 @@ Character ready at (179.637, 0.030, 0.002) km, up V(X=-1.00, Y=-0.00, Z=-0.00)
 ```
 
 Thirty metres to the side and two above, which is exactly the step-out offset. In an interactive
-session the key is **F**, for both directions.
+session it is **E** to board and **F** to step out (task 231; until 17 December F did both).
 
 ### Proving the client and server actually talk
 

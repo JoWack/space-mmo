@@ -1291,8 +1291,9 @@ void ASpaceMMOShipPawn::SetupPlayerInputComponent(UInputComponent* PlayerInputCo
 	PlayerInputComponent->BindAction(
 		TEXT("ToggleCamera"), IE_Pressed, this, &ASpaceMMOShipPawn::ToggleCameraView);
 
+	// Its own action, not the interact key the character boards with: E is roll here (task 231).
 	PlayerInputComponent->BindAction(
-		TEXT("Board"), IE_Pressed, this, &ASpaceMMOShipPawn::RequestDisembark);
+		TEXT("Disembark"), IE_Pressed, this, &ASpaceMMOShipPawn::RequestDisembark);
 }
 
 void ASpaceMMOShipPawn::ThrustForward(const float Value) { PendingInput.Thrust.X = Value; }

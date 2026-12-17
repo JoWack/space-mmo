@@ -528,8 +528,13 @@ def frames_sheet(name, marks, out_dir, frames=(0, 3, 7, 13), tag="jumpstart", vi
     return {"sheet": out}
 
 
+# arp_ue_ik adds SK_Mannequin's seven unskinned IK bones (ik_foot_root, ik_foot_l/r, ik_hand_root, ik_hand_gun,
+# ik_hand_l/r) under the root, as Epic's mannequin has them. The rifle draw and holster (224) animate ik_hand_gun and
+# hang the rifle on it, the standard way, because from the grab to the end the rifle is fixed to neither hand. The
+# shared skeleton always had these bones; the bodies did not, and a mesh cannot attach to a bone it lacks. Turning it
+# on changed nothing else in any body (bones, vertices, weights and the jump clip compared, 16 December).
 EXPORT = dict(arp_engine_type="UNREAL", arp_export_rig_type="HUMANOID", arp_ue4=False, arp_rename_for_ue=True,
-              arp_mannequin_axes=True, arp_ue_ik=False, arp_export_twist=True, arp_keep_bend_bones=False,
+              arp_mannequin_axes=True, arp_ue_ik=True, arp_export_twist=True, arp_keep_bend_bones=False,
               arp_full_facial=False, arp_ue_root_motion=False, arp_bake_anim=True, arp_bake_only_active=True,
               arp_units_x100=True, arp_global_scale=1.0, arp_ge_sel_only=False, arp_export_tex=False,
               arp_export_separate_fbx=False, arp_ge_export_metacarp=True, arp_ge_force_rest_pose_export=True)
@@ -544,6 +549,15 @@ def export(name, action="JumpStart", fbx_name=None, maps=True, fps=30):
     scn = bpy.context.scene
     rig, body = bpy.data.objects["rig"], bpy.data.objects[name]
     act = bpy.data.actions[action]
+    # Every control back to rest first: a control the action does not key keeps whatever pose was last left on it,
+    # and is baked so. The jump start keys no fingers, and after the sprint (191) the Martian, elf and orc men's
+    # .blends held its loose hand -- a re-export of their jump came out with every finger curled 35-105 degrees and
+    # the legs 2-13 degrees off what was imported (found re-exporting for 224, 16 December).
+    for pb in rig.pose.bones:
+        pb.location = (0, 0, 0)
+        pb.rotation_quaternion = (1, 0, 0, 0)
+        pb.rotation_euler = (0, 0, 0)
+        pb.scale = (1, 1, 1)
     rig.animation_data.action = act
     scn.frame_start, scn.frame_end = int(act.frame_range[0]), int(act.frame_range[1])
     scn.render.fps, scn.render.fps_base = fps, 1.0

@@ -7,6 +7,7 @@
 #include "SpaceMMOBackendClient.h"
 #include "SpaceMMODepositActor.h"
 #include "SpaceMMOHudPlacement.h"
+#include "SpaceMMOInteract.h"
 #include "SpaceMMOLootComponent.h"
 #include "SpaceMMOGatheringComponent.h"
 
@@ -105,7 +106,7 @@ FSpaceMMODepositPromptText USpaceMMODepositPrompt::Build(
 
 FString USpaceMMODepositPrompt::FindGatherKey()
 {
-	return FindKey(TEXT("Gather"));
+	return FindKey(TEXT("Interact"));
 }
 
 FString USpaceMMODepositPrompt::FindKey(const FName Action)
@@ -170,9 +171,9 @@ void USpaceMMODepositPrompt::NativeTick(const FGeometry& Geometry, const float D
 		}
 
 		// A dropped crate nearer than the rock takes E (task 103), and its own prompt says so; two prompts claiming
-		// one key would leave a player guessing which it works.
-		if (const USpaceMMOLootComponent* Loot = Possessed->FindComponentByClass<USpaceMMOLootComponent>();
-			Loot != nullptr && Loot->CrateForE() != nullptr)
+		// one key would leave a player guessing which it works. A ship nearer than the rock takes it too (task 231),
+		// and a prompt over the rock would then name the key that boards.
+		if (FSpaceMMOInteract::ForPawn(Possessed) != ESpaceMMOInteraction::Deposit)
 		{
 			InReach = nullptr;
 		}

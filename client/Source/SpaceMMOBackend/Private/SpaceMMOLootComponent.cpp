@@ -11,6 +11,7 @@
 #include "SpaceMMOLootSubsystem.h"
 #include "SpaceMMOPlayerController.h"
 #include "SpaceMMODepositActor.h"
+#include "SpaceMMOInteract.h"
 
 USpaceMMOLootComponent::USpaceMMOLootComponent()
 {
@@ -23,7 +24,11 @@ USpaceMMOLootComponent::USpaceMMOLootComponent()
 bool USpaceMMOLootComponent::CrateTakesE(
 	const bool bCrate, const double CrateMetres, const bool bDeposit, const double DepositMetres)
 {
-	return bCrate && (!bDeposit || CrateMetres <= DepositMetres);
+	return FSpaceMMOInteract::Choose(
+			   bCrate ? CrateMetres : FSpaceMMOInteract::NotInReach,
+			   bDeposit ? DepositMetres : FSpaceMMOInteract::NotInReach,
+			   FSpaceMMOInteract::NotInReach)
+		== ESpaceMMOInteraction::Crate;
 }
 
 ASpaceMMOPlayerController* USpaceMMOLootComponent::OwningController() const
@@ -44,19 +49,11 @@ ASpaceMMOLootCrateActor* USpaceMMOLootComponent::FindCrateInRange(double* OutMet
 
 ASpaceMMOLootCrateActor* USpaceMMOLootComponent::CrateForE() const
 {
-	double CrateMetres = 0.0;
-	ASpaceMMOLootCrateActor* Crate = FindCrateInRange(&CrateMetres);
+	// The nearest of a crate, a deposit and a ship in reach is what E works (FSpaceMMOInteract).
+	ASpaceMMOLootCrateActor* Crate = nullptr;
+	FSpaceMMOInteract::ForPawn(Cast<APawn>(GetOwner()), &Crate);
 
-	const ASpaceMMOCharacterPawn* Pawn = Cast<ASpaceMMOCharacterPawn>(GetOwner());
-	const USpaceMMOGatheringComponent* Gathering =
-		GetOwner() != nullptr ? GetOwner()->FindComponentByClass<USpaceMMOGatheringComponent>() : nullptr;
-	const ASpaceMMODepositActor* Deposit = Gathering != nullptr ? Gathering->FindDepositInRange() : nullptr;
-
-	const double DepositMetres = Deposit != nullptr && Pawn != nullptr
-		? FVector::Distance(Deposit->GetSurfacePosition().Kilometres, Pawn->GetSystemPosition().Kilometres) * 1000.0
-		: 0.0;
-
-	return CrateTakesE(Crate != nullptr, CrateMetres, Deposit != nullptr, DepositMetres) ? Crate : nullptr;
+	return Crate;
 }
 
 void USpaceMMOLootComponent::RequestLoot(ASpaceMMOLootCrateActor* Crate, const TArray<FBackendLootItem>& Wanted)
