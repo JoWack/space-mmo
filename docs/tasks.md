@@ -13137,3 +13137,67 @@ going through the same hit judgement as a bolt, and effects that change damage r
 3. Points and the three equipped kept by the API (231 step 3), and the server granting from them.
 
 Played in a fight before the other two actives are begun (231 step 5).
+
+**Step 1 built 18 December.** The `GameplayAbilities` plugin is on and `ASpaceMMOPlayerState` (backend module) holds
+each player's ability system component: Mixed replication, 100 updates a second as Lyra has it (a player state's own
+rate is one a second, which would show a cooldown late). The game mode names the class by path in `InitGame`, as it does
+the controller, so the core module still knows nothing of it. **The avatar follows the engine's own `OnPawnSet`**,
+announced on the server at every possession, so boarding, stepping out and being restored into a ship are one handler:
+the pawn while it is a walking character, nothing otherwise. Clients hear it mostly from GAS, which replicates the avatar
+itself, and drops it when the pawn is destroyed. GAS refuses an ability with no avatar, so a pilot has none without a rule of our own.
+Whatever was under way is cancelled with the old body; cooldowns and effects stay.
+
+Checked by `SpaceMMO.Abilities.TheySurviveBoardingAShip` (boards and steps out through the game's own functions, the
+pawn destroyed between, with a 12 s effect running and an ability asked for throughout) and
+`TheGameModeGivesPlayersThem` (the class is found by path, so a rename would compile and leave everyone without); both
+fail with a ship allowed as the avatar and the path misspelt. The `board` playtest reads the change on the server and on
+every client; its first run failed on the clients, which had it right and said nothing, since the log line was in the one
+handler GAS does not go through. It is said from the component now, whichever way the body changed. GAS's cue folder is set to `/Game/GameplayCues`: unset, it searches all of `/Game` at startup. **Its
+settings class reads the `AbilitySystemGlobals` section, not one under its own name**, which is ignored silently.
+
+Left for later steps: signing in as another
+character on the same connection must clear the last one's effects (step 3, with the grants); reconnecting makes a new
+player state, so it does clear cooldowns.
+
+**Step 2's look, mocked 18 December** (`docs/wip/233-pinpoint/`, not tracked, with the script). On the hit,
+the full-charge beam as built and four ice brackets that snap onto the target and fade. While marked, either A, an ice
+diamond over the head that empties as the 6 s run, seen by everybody; or B, the brackets staying. On the marked player's
+own screen, MARKED and the seconds above their health. Proposed: A, with the brackets only for the hit, since it shows
+the time left, stays clear of the crosshair's ring, and gives Exposed (the upgrade that shows the mark through walls)
+something to show. **Joe chose A, 18 December**: "Yes, build it with the diamond".
+
+**Step 2 built 18 December.** Q fires Pinpoint (`USpaceMMOPinpointAbility`), given by the server to whoever holds a Laser
+Rifle until step 3 has points choose it.
+
+- **One message carries the press and the aim.** GAS lets an ability be activated by an event with target data, and sends
+  that with the activation, so the aim (`FSpaceMMOAimTargetData`, system kilometres in full doubles) needs no second
+  call. The owner's machine starts the cooldown and draws the beam on the press; the server fires the real one through the
+  combat component's own path, so heat, pierce, dodges, cover and reports are the heavy attack's, not copies of it. A
+  refusal there gives the cooldown back and drops the guessed heat.
+- **It marks the first it hits, after its own damage**: the beam that brings a mark does not gain by it. People and
+  creatures both (`USpaceMMOAbilitySystemComponent` on the player state and on the creature). Dying ends a mark; the
+  dead one's own cooldowns run on.
+- **The 15% is in the hit rule**, as ADR-0019 has it: `Hits.Damage` takes what the target takes in percent and rounds
+  once, in C# and C++, with every shared case now worked out at 100 and at 115.
+- **GAS does not send others how long an effect has left**, only its tag, so the component replicates when the mark ends
+  by the server's clock. The diamond empties by that on every screen.
+- **A marked target behind cover shows no diamond**, since seeing it through walls is what Exposed is to buy.
+- Held back by being dead or overheated, as a shot is; a bolt's cooldown does not hold it, so it is not swallowed just
+  after one. It drops a charge in progress. With the API deciding hits (`SpaceMMO.Combat.ServerDecides 0`) it marks nobody.
+- **Until the ability bar is built (231 step 4) the cooldown is words**: pressing Q during it says "Pinpoint ready in 8 s".
+
+Checked by `SpaceMMO.Pinpoint.*` (used through GAS on people and on a Predator in a test world), each seen failing
+against its own planted bug: everyone hit marked, the 15% missing on a person and on a creature, the mark kept after
+death, the ability given twice, the cooldown spent while overheated, the aim rounded to floats, the mark seen through a
+wall, and Q unbound.
+
+Played with three clients (`tools/playtest/scenarios/pinpoint.py`, all passing): the press predicted on A's machine and
+confirmed by the server, B marked and C behind them hit but not marked, the diamond on A's and C's screens, the brackets
+on A's alone, MARKED on B's, the mark gone on all three at its end, a second press refused with the seconds left, ready
+again after twelve, a bolt worth 55 worth 63 on B marked, and the mark gone when B died. The first run's pictures had the
+diamond reading as a ring with a dot in it, its dark edge drawn over its fill; redrawn as mocked.
+
+**Not checked in play**: a refusal by the server (the owner refuses the same things first, so it takes a race between
+the two to happen), a creature marked over the network (headless only), and a mark hidden by a building (the rule is
+tested; nobody has stood behind one). The message during a cooldown sits where every message does, over a target
+straight ahead, until the bar replaces it.

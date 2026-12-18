@@ -7,6 +7,7 @@
 #include "GameFramework/GameStateBase.h"
 #include "GameFramework/Pawn.h"
 #include "Net/UnrealNetwork.h"
+#include "SpaceMMOAbilitySystem.h"
 #include "SpaceMMOBackendClient.h"
 #include "SpaceMMOBackendLog.h"
 #include "SpaceMMOBoltActor.h"
@@ -17,6 +18,7 @@
 #include "SpaceMMOHeldWeapon.h"
 #include "SpaceMMOLootSubsystem.h"
 #include "SpaceMMOPlanetActor.h"
+#include "SpaceMMOPinpointAbility.h"
 #include "SpaceMMOPlanetTerrain.h"
 #include "SpaceMMOPlayerController.h"
 #include "SpaceMMORenderOrigin.h"
@@ -599,10 +601,11 @@ void USpaceMMOCombatComponent::BindInput(UInputComponent* InputComponent)
 	InputComponent->BindAction(TEXT("Fire"), IE_Pressed, this, &USpaceMMOCombatComponent::PressFire);
 	InputComponent->BindAction(TEXT("Fire"), IE_Released, this, &USpaceMMOCombatComponent::ReleaseFire);
 	InputComponent->BindAction(TEXT("DrawWeapon"), IE_Pressed, this, &USpaceMMOCombatComponent::RequestToggleDrawn);
+	InputComponent->BindAction(TEXT("Ability1"), IE_Pressed, this, &USpaceMMOCombatComponent::RequestAbility1);
 
 	BoundInput = InputComponent;
 
-	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Fire and draw keys bound on %s (input %s)."),
+	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Fire, draw and ability keys bound on %s (input %s)."),
 		*GetNameSafe(GetOwner()), *GetNameSafe(InputComponent));
 }
 
@@ -661,6 +664,11 @@ FSpaceMMOFighter USpaceMMOCombatComponent::AsFighter() const
 	Fighter.bHasWeapon = !WeaponName.IsEmpty();
 	Fighter.WeaponDamage = WeaponDamage;
 
+	if (const USpaceMMOAbilitySystemComponent* const Effects = USpaceMMOAbilitySystemComponent::Of(GetOwner()))
+	{
+		Fighter.TakenPercent = Effects->DamageTakenPercent();
+	}
+
 	return Fighter;
 }
 
@@ -717,6 +725,7 @@ void USpaceMMOCombatComponent::FetchStatus()
 		Self->HeldWeaponKey = Status.bHasWeapon ? Status.Weapon.ItemKey : FString();
 		Self->Faction = Status.Faction;
 		Self->bProtected = Status.bProtected;
+		Self->GrantWeaponAbilities();
 
 		// Who they have fought lately, so an answer they are owed is still owed here (ADR-0018).
 		if (USpaceMMOFightSubsystem* Fight =
@@ -967,6 +976,29 @@ void USpaceMMOCombatComponent::RequestShot(const bool bHeavy, const double Charg
 		return;
 	}
 
+	const int32 Shot = NumberShot();
+
+	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: shot %d sent%s."), Shot, bHeavy ? TEXT(", the heavy attack") : TEXT(""));
+
+	ShowOwnShot(Aim, Shot, bHeavy, Charge);
+	ServerFire(Aim, Shot, bHeavy);
+}
+
+int32 USpaceMMOCombatComponent::NumberShot()
+{
+	const int32 Shot = ++ShotsSent;
+
+	ShotSentSeconds.Add(Shot, FPlatformTime::Seconds());
+
+	// A burst, not a history: an answer later than this is lost to the log anyway.
+	ShotSentSeconds.Remove(Shot - 32);
+
+	return Shot;
+}
+
+void USpaceMMOCombatComponent::ShowOwnShot(
+	const FVector& AimPointKilometres, const int32 Shot, const bool bHeavy, const double Charge)
+{
 	if (HeldWeapon != nullptr)
 	{
 		HeldWeapon->Fired();
@@ -986,17 +1018,209 @@ void USpaceMMOCombatComponent::RequestShot(const bool bHeavy, const double Charg
 		PredictedHeat = FSpaceMMOHeat::AfterShot(HeatRates, PredictedHeat, ServerNowSeconds(), Added);
 	}
 
-	const int32 Shot = ++ShotsSent;
+	DrawOwnBolt(AimPointKilometres, bHeavy ? FSpaceMMOCharge::Pierces(HeavyRates, Charge) : 0,
+		ASpaceMMOBoltActor::PackLook(bHeavy, Charge));
+}
 
-	ShotSentSeconds.Add(Shot, FPlatformTime::Seconds());
+// ------------------------------------------------------------------------------------------------
+// Abilities (ADR-0019, task 233)
 
-	// A burst, not a history: an answer later than this is lost to the log anyway.
-	ShotSentSeconds.Remove(Shot - 32);
+void USpaceMMOCombatComponent::GrantWeaponAbilities()
+{
+	USpaceMMOAbilitySystemComponent* const Abilities = USpaceMMOAbilitySystemComponent::Of(GetOwner());
 
-	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: shot %d sent%s."), Shot, bHeavy ? TEXT(", the heavy attack") : TEXT(""));
+	if (Abilities == nullptr || !Abilities->IsOwnerActorAuthoritative())
+	{
+		return;
+	}
 
-	DrawOwnBolt(Aim, bHeavy ? FSpaceMMOCharge::Pierces(HeavyRates, Charge) : 0, ASpaceMMOBoltActor::PackLook(bHeavy, Charge));
-	ServerFire(Aim, Shot, bHeavy);
+	// Any Laser Rifle has Pinpoint until points and the three equipped are kept by the API (task 231 step 3).
+	const bool bWanted = WeaponSkillKey == TEXT("laser_rifle") && HeavyRates.Has();
+	const FGameplayAbilitySpec* const Has = Abilities->FindAbilitySpecFromClass(USpaceMMOPinpointAbility::StaticClass());
+
+	if (bWanted && Has == nullptr)
+	{
+		Abilities->GiveAbility(FGameplayAbilitySpec(USpaceMMOPinpointAbility::StaticClass(), 1));
+		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Abilities: character %d has Pinpoint, with %s."), CharacterId, *WeaponName);
+	}
+	else if (!bWanted && Has != nullptr)
+	{
+		Abilities->ClearAbility(Has->Handle);
+		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Abilities: character %d no longer has Pinpoint."), CharacterId);
+	}
+}
+
+bool USpaceMMOCombatComponent::MayUseFocusedAbility() const
+{
+	return !bDead && !WeaponName.IsEmpty() && HeavyRates.Has() && !IsOverheatedNow();
+}
+
+double USpaceMMOCombatComponent::PinpointCooldownSeconds() const
+{
+	USpaceMMOAbilitySystemComponent* const Abilities = USpaceMMOAbilitySystemComponent::Of(GetOwner());
+	const FGameplayAbilitySpec* const Pinpoint =
+		Abilities != nullptr ? Abilities->FindAbilitySpecFromClass(USpaceMMOPinpointAbility::StaticClass()) : nullptr;
+
+	return Pinpoint != nullptr && Pinpoint->Ability != nullptr
+		? Pinpoint->Ability->GetCooldownTimeRemaining(Abilities->AbilityActorInfo.Get())
+		: -1.0;
+}
+
+void USpaceMMOCombatComponent::RequestAbility1()
+{
+	ASpaceMMOPlayerController* const Controller = OwningController();
+
+	if (Controller == nullptr || !Controller->IsLocalController() || Controller->IsAnyScreenOpen() || bDead)
+	{
+		return;
+	}
+
+	USpaceMMOAbilitySystemComponent* const Abilities = USpaceMMOAbilitySystemComponent::Of(GetOwner());
+	const FGameplayAbilitySpec* const Pinpoint =
+		Abilities != nullptr ? Abilities->FindAbilitySpecFromClass(USpaceMMOPinpointAbility::StaticClass()) : nullptr;
+
+	if (Pinpoint == nullptr)
+	{
+		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Abilities: Q pressed with no ability on it."));
+
+		if (WeaponName.IsEmpty())
+		{
+			Controller->ShowTransientMessage(RefusalMessage(TEXT("no_weapon")), ESpaceMMOMessageTone::Warning);
+		}
+
+		return;
+	}
+
+	// Said until the ability bar shows it (231 step 4): a key that does nothing reads as broken.
+	if (const double Left = PinpointCooldownSeconds(); Left > 0.0)
+	{
+		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Abilities: Pinpoint is %.1f s from ready."), Left);
+		Controller->ShowTransientMessage(
+			FString::Printf(TEXT("Pinpoint ready in %d s"), FMath::CeilToInt32(Left)), ESpaceMMOMessageTone::Warning);
+
+		return;
+	}
+
+	FVector Aim;
+
+	// The arc at the crosshair already says overheated.
+	if (!MayUseFocusedAbility() || !AimPoint(Aim))
+	{
+		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Abilities: Pinpoint cannot be used now%s."), IsOverheatedNow() ? TEXT(", overheated") : TEXT(""));
+
+		return;
+	}
+
+	// Before it is used, so a press held for the heavy attack is not let go as a second beam.
+	CancelCharge(TEXT("Pinpoint took its place"));
+	UsePinpoint(Aim);
+}
+
+bool USpaceMMOCombatComponent::UsePinpoint(const FVector& AimPointKilometres)
+{
+	USpaceMMOAbilitySystemComponent* const Abilities = USpaceMMOAbilitySystemComponent::Of(GetOwner());
+	const FGameplayAbilitySpec* const Pinpoint =
+		Abilities != nullptr ? Abilities->FindAbilitySpecFromClass(USpaceMMOPinpointAbility::StaticClass()) : nullptr;
+
+	if (Pinpoint == nullptr)
+	{
+		return false;
+	}
+
+	const FGameplayEventData Event = FSpaceMMOAimTargetData::Event(AimPointKilometres, NumberShot());
+
+	return Abilities->TriggerAbilityFromGameplayEvent(
+		Pinpoint->Handle, Abilities->AbilityActorInfo.Get(), SpaceMMO::AbilityTags::UsePinpoint, &Event, *Abilities);
+}
+
+void USpaceMMOCombatComponent::PinpointHere(const FVector& AimPointKilometres, const int32 Shot)
+{
+	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Abilities: Pinpoint used, shot %d."), Shot);
+
+	// The bolt waits its cooldown after this as after any shot; the server holds the same.
+	LastRequestSeconds = GetWorld()->GetRealTimeSeconds();
+
+	ShowOwnShot(AimPointKilometres, Shot, true, 1.0);
+}
+
+void USpaceMMOCombatComponent::PinpointRejected(const int32 Shot)
+{
+	// As for a refused shot: the server's heat did not change, so nothing else will correct the guess.
+	PredictedHeat = HeatState;
+
+	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Abilities: the server refused Pinpoint, shot %d, %.0f ms after the press."),
+		Shot, MillisecondsSinceSent(Shot));
+}
+
+void USpaceMMOCombatComponent::PinpointOnServer(const FVector& AimPointKilometres, const int32 Shot)
+{
+	if (GetOwner() == nullptr || !GetOwner()->HasAuthority() || CharacterId == 0 || AimPointKilometres.ContainsNaN())
+	{
+		return;
+	}
+
+	EndServerCharge(TEXT("Pinpoint took its place"));
+
+	const double Now = ServerNowSeconds();
+
+	FShotPower Power = HeavyPower(1.0);
+	Power.bMarks = true;
+
+	double HeatAdded = 0.0;
+
+	if (!TakeHeat(Power, Shot, Now, HeatAdded))
+	{
+		return;
+	}
+
+	UE_LOG(LogSpaceMMOBackend, Log,
+		TEXT("Abilities: character %d used Pinpoint with shot %d: %d weapon damage, %.1f heat, pierces %d."),
+		CharacterId, Shot, Power.WeaponDamage, HeatAdded, Power.Pierces);
+
+	Fire(AimPointKilometres, Shot, FPlatformTime::Seconds(), Power);
+}
+
+void USpaceMMOCombatComponent::MarkReached(const FTracedShot& Traced, const int32 Shot)
+{
+	AActor* const Reached = Traced.Creature != nullptr ? static_cast<AActor*>(Traced.Creature)
+		: Traced.Target != nullptr ? Traced.Target->GetOwner() : nullptr;
+
+	USpaceMMOAbilitySystemComponent* const Theirs = USpaceMMOAbilitySystemComponent::Of(Reached);
+
+	if (Theirs == nullptr)
+	{
+		UE_LOG(LogSpaceMMOBackend, Warning, TEXT("Abilities: shot %d cannot mark %s: nothing there to hold an effect."),
+			Shot, *GetNameSafe(Reached));
+
+		return;
+	}
+
+	Theirs->Mark(USpaceMMOAbilitySystemComponent::Of(GetOwner()));
+
+	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Abilities: character %d marked %s with shot %d for %.1f s; they take %d%%."),
+		CharacterId,
+		Traced.Creature != nullptr ? *Traced.Creature->GetDisplayName() : *FString::Printf(TEXT("character %d"), Traced.Target->CharacterId),
+		Shot, Theirs->MarkSecondsLeft(), Theirs->DamageTakenPercent());
+
+	ClientMarked(Reached, Shot);
+}
+
+void USpaceMMOCombatComponent::ClientMarked_Implementation(AActor* Target, const int32 Shot)
+{
+	LastMarked = Target;
+	LastMarkedSeconds = GetWorld() != nullptr ? GetWorld()->GetRealTimeSeconds() : -1.0;
+
+	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Abilities: shot %d marked %s, %.0f ms after the press."),
+		Shot, *GetNameSafe(Target), MillisecondsSinceSent(Shot));
+}
+
+bool USpaceMMOCombatComponent::IsClearBetween(const FVector& FromKilometres, const FVector& ToKilometres) const
+{
+	const FVector Way = ToKilometres - FromKilometres;
+	const double Metres = Way.Size() * 1000.0;
+
+	// A hand's breadth short, so standing on the ground asked about is not behind it.
+	return Metres < 0.2 || ClearDistanceMetres(FromKilometres, Way.GetSafeNormal(), Metres - 0.1) >= Metres - 0.11;
 }
 
 void USpaceMMOCombatComponent::RequestToggleDrawn()
@@ -1334,16 +1558,43 @@ void USpaceMMOCombatComponent::ServerFire_Implementation(const FVector AimPointK
 
 		ChargedSeconds = FSpaceMMOCharge::ChargedSeconds(ChargeBegan, Ready, Now);
 
-		Power.bHeavy = true;
-		Power.Charge = FSpaceMMOCharge::Fraction(HeavyRates, ChargedSeconds, FSpaceMMOCharge::FullToleranceSeconds);
-		Power.WeaponDamage = FSpaceMMOCharge::Damage(WeaponDamage, HeavyRates, Power.Charge);
-		Power.Pierces = FSpaceMMOCharge::Pierces(HeavyRates, Power.Charge);
+		Power = HeavyPower(FSpaceMMOCharge::Fraction(HeavyRates, ChargedSeconds, FSpaceMMOCharge::FullToleranceSeconds));
 	}
+
+	double HeatAdded = 0.0;
+
+	if (!TakeHeat(Power, Shot, Now, HeatAdded))
+	{
+		return;
+	}
+
+	if (Power.bHeavy)
+	{
+		UE_LOG(LogSpaceMMOBackend, Log,
+			TEXT("Combat: character %d released the heavy attack with shot %d, charged %.2f s (%.0f%%): %d weapon damage, %.1f heat, pierces %d."),
+			CharacterId, Shot, ChargedSeconds, Power.Charge * 100.0, Power.WeaponDamage, HeatAdded, Power.Pierces);
+	}
+
+	Fire(AimPointKilometres, Shot, FPlatformTime::Seconds(), Power);
+}
+
+USpaceMMOCombatComponent::FShotPower USpaceMMOCombatComponent::HeavyPower(const double Charge) const
+{
+	FShotPower Power;
+	Power.bHeavy = true;
+	Power.Charge = Charge;
+	Power.WeaponDamage = FSpaceMMOCharge::Damage(WeaponDamage, HeavyRates, Charge);
+	Power.Pierces = FSpaceMMOCharge::Pierces(HeavyRates, Charge);
+
+	return Power;
+}
+
+bool USpaceMMOCombatComponent::TakeHeat(const FShotPower& Power, const int32 Shot, const double Now, double& OutAdded)
+{
+	OutAdded = 0.0;
 
 	// Heat (task 232): an overheated weapon does not fire, and the owner is told, since its own screen may have guessed
 	// otherwise for a round trip. Refused before the cooldown is taken, so a refused shot costs nothing.
-	double HeatAdded = 0.0;
-
 	if (HeatRates.Heats())
 	{
 		if (FSpaceMMOHeat::IsOverheated(HeatState, Now))
@@ -1353,11 +1604,11 @@ void USpaceMMOCombatComponent::ServerFire_Implementation(const FVector AimPointK
 
 			ClientShotRefused(TEXT("overheated"), Shot);
 
-			return;
+			return false;
 		}
 
-		HeatAdded = Power.bHeavy ? FSpaceMMOCharge::Heat(HeatRates.PerShot, HeavyRates, Power.Charge) : HeatRates.PerShot;
-		HeatState = FSpaceMMOHeat::AfterShot(HeatRates, HeatState, Now, HeatAdded);
+		OutAdded = Power.bHeavy ? FSpaceMMOCharge::Heat(HeatRates.PerShot, HeavyRates, Power.Charge) : HeatRates.PerShot;
+		HeatState = FSpaceMMOHeat::AfterShot(HeatRates, HeatState, Now, OutAdded);
 
 		if (FSpaceMMOHeat::IsOverheated(HeatState, Now))
 		{
@@ -1368,14 +1619,7 @@ void USpaceMMOCombatComponent::ServerFire_Implementation(const FVector AimPointK
 
 	LastShotServerSeconds = Now;
 
-	if (Power.bHeavy)
-	{
-		UE_LOG(LogSpaceMMOBackend, Log,
-			TEXT("Combat: character %d released the heavy attack with shot %d, charged %.2f s (%.0f%%): %d weapon damage, %.1f heat, pierces %d."),
-			CharacterId, Shot, ChargedSeconds, Power.Charge * 100.0, Power.WeaponDamage, HeatAdded, Power.Pierces);
-	}
-
-	Fire(AimPointKilometres, Shot, FPlatformTime::Seconds(), Power);
+	return true;
 }
 
 double USpaceMMOCombatComponent::ClearDistanceMetres(const FVector& FromKilometres, const FVector& Direction,
@@ -1661,6 +1905,22 @@ TArray<const UObject*> USpaceMMOCombatComponent::ReachedForTest(const FVector& A
 
 	return Reached;
 }
+
+void USpaceMMOCombatComponent::ArmForTest(const int32 InCharacterId, const FString& InWeaponSkillKey,
+	const int32 InWeaponDamage, const int32 Health, const FSpaceMMOHeavyRates& Heavy, const FSpaceMMOHeatRates& Heat)
+{
+	CharacterId = InCharacterId;
+	DisplayName = FString::Printf(TEXT("Tester %d"), InCharacterId);
+	WeaponSkillKey = InWeaponSkillKey;
+	WeaponName = InWeaponSkillKey.IsEmpty() ? FString() : FString(TEXT("Test weapon"));
+	WeaponDamage = InWeaponDamage;
+	MaxHealth = Health;
+	StoredHealth = Health;
+	bHealthHeld = true;
+	bDead = false;
+	HeavyRates = Heavy;
+	HeatRates = Heat;
+}
 #endif
 
 bool USpaceMMOCombatComponent::MayHurt(const USpaceMMOCombatComponent& Other, const FVector& FromKilometres) const
@@ -1752,19 +2012,16 @@ void USpaceMMOCombatComponent::FireStretch(const FTracedShot& Traced, const int3
 
 	if (Traced.Creature != nullptr)
 	{
-		HitCreature(Traced, Shot, Dodged, Power.WeaponDamage);
+		if (HitCreature(Traced, Shot, Dodged, Power.WeaponDamage) && Power.bMarks && Index == 0)
+		{
+			MarkReached(Traced, Shot);
+		}
 
 		return;
 	}
 
 	const FSpaceMMOShotHit& Hit = Traced.Hit;
 	USpaceMMOCombatComponent* TargetCombat = Traced.Target;
-	USpaceMMOBackendClient* Client = Backend();
-
-	if (Client == nullptr)
-	{
-		return;
-	}
 
 	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: character %d hit character %d with shot %d, %s from the %s, %.1f m%s."),
 		CharacterId, TargetCombat->CharacterId, Shot,
@@ -1788,13 +2045,23 @@ void USpaceMMOCombatComponent::FireStretch(const FTracedShot& Traced, const int3
 
 	if (ServerDecidesHits())
 	{
-		DecideHit(Traced, Shot, Fall, Power.WeaponDamage);
+		// After the hit: a mark is worth more from everyone who comes next, not from the beam that brought it.
+		if (DecideHit(Traced, Shot, Fall, Power.WeaponDamage) && Power.bMarks && Index == 0)
+		{
+			MarkReached(Traced, Shot);
+		}
 
 		return;
 	}
 
 	// The API's own hit, until task 207 retires it, judges with the weapon's damage as it reads it: a heavy attack does
-	// a basic one's there, and pierces as here.
+	// a basic one's there, pierces as here, and marks nobody (ADR-0019).
+	USpaceMMOBackendClient* const Client = Backend();
+
+	if (Client == nullptr)
+	{
+		return;
+	}
 
 	Client->HitAsServer(
 		CharacterId,
@@ -1854,7 +2121,7 @@ void USpaceMMOCombatComponent::FireStretch(const FTracedShot& Traced, const int3
 		});
 }
 
-void USpaceMMOCombatComponent::DecideHit(
+bool USpaceMMOCombatComponent::DecideHit(
 	const FTracedShot& Traced, const int32 Shot, const ESpaceMMOFall Fall, const int32 ShotWeaponDamage)
 {
 	USpaceMMOCombatComponent* Target = Traced.Target;
@@ -1863,7 +2130,7 @@ void USpaceMMOCombatComponent::DecideHit(
 
 	if (Target == nullptr || Fight == nullptr)
 	{
-		return;
+		return false;
 	}
 
 	const FDateTime UtcNow = FDateTime::UtcNow();
@@ -1889,7 +2156,7 @@ void USpaceMMOCombatComponent::DecideHit(
 
 		ClientShotRefused(Judged.Refusal, Shot);
 
-		return;
+		return false;
 	}
 
 	// Applied before anything is said, as the API's transaction did: the next hit is judged on this one's health.
@@ -1919,6 +2186,8 @@ void USpaceMMOCombatComponent::DecideHit(
 	}
 
 	ClientHitConfirmed(Judged.Damage, Traced.Hit.Zone, Traced.Hit.PointKilometres, Judged.bKilled, Target->GetOwner(), Shot);
+
+	return !Judged.bKilled;
 }
 
 double USpaceMMOCombatComponent::NearestCreature(const FVector& FromKilometres, const FVector& Direction,
@@ -1958,14 +2227,14 @@ double USpaceMMOCombatComponent::NearestCreature(const FVector& FromKilometres, 
 	return Nearest;
 }
 
-void USpaceMMOCombatComponent::HitCreature(
+bool USpaceMMOCombatComponent::HitCreature(
 	const FTracedShot& Traced, const int32 Shot, const FString& Through, const int32 ShotWeaponDamage)
 {
 	ASpaceMMOCreatureActor* const Creature = Traced.Creature;
 
 	if (Creature == nullptr)
 	{
-		return;
+		return false;
 	}
 
 	// The refusals a hit on a character starts with; who may fight whom is no question with a creature.
@@ -1977,15 +2246,17 @@ void USpaceMMOCombatComponent::HitCreature(
 
 		ClientShotRefused(Refusal, Shot);
 
-		return;
+		return false;
 	}
 
-	const int32 Damage = FSpaceMMOHits::Damage(ShotWeaponDamage, Traced.Hit.Zone, Traced.Hit.Facing);
+	const USpaceMMOAbilitySystemComponent* const Effects = USpaceMMOAbilitySystemComponent::Of(Creature);
+	const int32 Damage = FSpaceMMOHits::Damage(ShotWeaponDamage, Traced.Hit.Zone, Traced.Hit.Facing,
+		Effects != nullptr ? Effects->DamageTakenPercent() : FSpaceMMOHits::UnchangedTakenPercent);
 	const FCreatureHitResult Result = Creature->TakeHit(*this, Damage);
 
 	if (Result.Dealt <= 0)
 	{
-		return;
+		return false;
 	}
 
 	MarkInCombat(ServerNowSeconds(), GetHealth());
@@ -1995,6 +2266,8 @@ void USpaceMMOCombatComponent::HitCreature(
 		Creature->GetMaxHealth(), Result.bKilled ? TEXT(", killed") : TEXT(""), *Through);
 
 	ClientHitConfirmed(Result.Dealt, Traced.Hit.Zone, Traced.Hit.PointKilometres, Result.bKilled, Creature, Shot);
+
+	return !Result.bKilled;
 }
 
 void USpaceMMOCombatComponent::TakeCreatureHit(
@@ -2045,6 +2318,13 @@ void USpaceMMOCombatComponent::Die(const FString& Killer, const int32 KillerChar
 	// Back from the dead with the rifle where a fresh character keeps it, not drawn as it was when they fell.
 	bDrawnByChoice = false;
 	DrawChoiceServerSeconds = ServerNowSeconds();
+
+	// A mark ends with them. Their cooldowns do not: dying is not a way to have an ability back.
+	if (USpaceMMOAbilitySystemComponent* const Effects = USpaceMMOAbilitySystemComponent::Of(GetOwner()))
+	{
+		Effects->ClearMarks();
+	}
+
 	ShowDeathOnBody();
 
 	if (ASpaceMMOCharacterPawn* Fallen = Cast<ASpaceMMOCharacterPawn>(GetOwner()))

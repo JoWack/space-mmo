@@ -43,15 +43,30 @@ public static class Hits
         _ => throw new ArgumentOutOfRangeException(nameof(facing), facing, "Unknown hit facing."),
     };
 
-    /// <summary>A hit's damage: the weapon's, times its zone's and its facing's multipliers, rounded half up.</summary>
-    /// <exception cref="ArgumentOutOfRangeException">If the weapon's damage is negative.</exception>
-    public static int Damage(int weaponDamage, HitZone zone, HitFacing facing)
+    /// <summary>What a target takes while nothing on them changes it, in percent.</summary>
+    public const int UnchangedTakenPercent = 100;
+
+    /// <summary>What a target marked by Pinpoint takes, from everyone, in percent (docs/weapons/laser-rifle.md).</summary>
+    public const int MarkedTakenPercent = 115;
+
+    /// <summary>
+    /// A hit's damage: the weapon's, times its zone's and its facing's multipliers and what the target takes, rounded
+    /// half up once, at the end.
+    /// </summary>
+    /// <param name="takenPercent">
+    /// What effects on the target make of every hit (ADR-0019 point 4): the game server's to know, so only it passes
+    /// anything but the default.
+    /// </param>
+    /// <exception cref="ArgumentOutOfRangeException">If the weapon's damage or what is taken is negative.</exception>
+    public static int Damage(
+        int weaponDamage, HitZone zone, HitFacing facing, int takenPercent = UnchangedTakenPercent)
     {
         ArgumentOutOfRangeException.ThrowIfNegative(weaponDamage);
+        ArgumentOutOfRangeException.ThrowIfNegative(takenPercent);
 
-        long scaled = (long)weaponDamage * ZonePercent(zone) * FacingPercent(facing);
+        long scaled = (long)weaponDamage * ZonePercent(zone) * FacingPercent(facing) * takenPercent;
 
-        return (int)((scaled + 5_000) / 10_000);
+        return (int)((scaled + 500_000) / 1_000_000);
     }
 }
 

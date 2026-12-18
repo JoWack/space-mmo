@@ -95,13 +95,19 @@ struct SPACEMMOBACKEND_API FSpaceMMOHits
 	/** A facing's multiplier, in percent: 120 from behind, otherwise 100. */
 	static int32 FacingPercent(EBackendHitFacing Facing);
 
+	/** What a target takes while nothing on them changes it, and while marked by Pinpoint (task 233), in percent. */
+	static constexpr int32 UnchangedTakenPercent = 100;
+	static constexpr int32 MarkedTakenPercent = 115;
+
 	/**
-	 * A hit's damage: the weapon's, times its zone's and its facing's multipliers, rounded half up.
+	 * A hit's damage: the weapon's, times its zone's and its facing's multipliers and what the target takes, rounded
+	 * half up once, at the end.
 	 *
 	 * C# throws on a negative weapon damage; a game server should not fall over on bad content, so this reports it
 	 * and does no damage.
 	 */
-	static int32 Damage(int32 WeaponDamage, EBackendHitZone Zone, EBackendHitFacing Facing);
+	static int32 Damage(
+		int32 WeaponDamage, EBackendHitZone Zone, EBackendHitFacing Facing, int32 TakenPercent = UnchangedTakenPercent);
 };
 
 /** One side of a hit, as the game server holds it while the character is in its world (ADR-0018, task 205). */
@@ -117,6 +123,9 @@ struct FSpaceMMOFighter
 	/** Whether Weapon 1 holds something that fires, and what it does. */
 	bool bHasWeapon = false;
 	int32 WeaponDamage = 0;
+
+	/** What effects on them make of every hit they take (ADR-0019 point 4): 115 while marked. */
+	int32 TakenPercent = FSpaceMMOHits::UnchangedTakenPercent;
 };
 
 /** What the game server decided a hit did. */

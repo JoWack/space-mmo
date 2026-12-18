@@ -76,6 +76,17 @@ def run(t):
     nearer = [n for n in a.near("deposit") + a.near("crate") if n["metres"] < reached.get("metres", 6.0)]
     t.check("nothing nearer than the ship to take E", not nearer, [f"{n['kind']} {n['metres']} m" for n in nearer])
 
+    # Abilities live on the player state and lose their body while its player flies (task 233): said on the server and
+    # on every client, so each is asked. Anybody else up sees A's change too.
+    on = r"Abilities: \w+'s body is SpaceMMOCharacterPawn_\d+"
+    off = r"Abilities: \w+'s body is none, not on foot"
+    logs = {"the server": t.server_logged} | {f"{n}'s machine": getattr(t, n).logged for n in playtest.session()["players"]}
+
+    for where, logged in logs.items():
+        t.check(f"abilities have a body on foot, on {where}", bool(logged(on)), logged(r"Abilities: [^\n]*"))
+
+    grounded = {where: len(logged(off)) for where, logged in logs.items()}
+
     chose = len(a.logged(r"Interact: a ship is the nearest thing in reach; boarding."))
     a.key("E")
     t.check("E boards it", a.until(lambda s: s["me"]["kind"] == "ship", 10), a.me["kind"])
@@ -84,10 +95,20 @@ def run(t):
             bool(a.until(lambda s: len(a.logged(r"Interact: a ship is the nearest thing in reach")) > chose or None, 5)))
     t.shot("A", "boarded")
 
+    for where, logged in logs.items():
+        t.check(f"flying, they have none, on {where}",
+                bool(a.until(lambda s: len(logged(off)) > grounded[where] or None, 5)), logged(r"Abilities: [^\n]*")[-3:])
+
+    stood = {where: len(logged(on)) for where, logged in logs.items()}
+
     # F used to board as well; on foot it must do nothing now, and in the ship it steps out.
     a.key("F")
     t.check("F steps out of the landed ship", a.until(lambda s: s["me"]["kind"] == "on foot", 10), a.me["kind"])
     t.shot("A", "stepped-out")
+
+    for where, logged in logs.items():
+        t.check(f"stepped out, the new character is their body, on {where}",
+                bool(a.until(lambda s: len(logged(on)) > stood[where] or None, 5)), logged(r"Abilities: [^\n]*")[-3:])
 
     a.key("F")
     a.do("wait", seconds=2)

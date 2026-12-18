@@ -21,6 +21,7 @@
 #include "SpaceMMODeathWire.h"
 #include "SpaceMMOHudPlacement.h"
 #include "SpaceMMOLootComponent.h"
+#include "SpaceMMOMarkLayer.h"
 #include "SpaceMMOPanelRow.h"
 #include "SpaceMMOPlayerController.h"
 #include "SpaceMMORenderOrigin.h"
@@ -328,6 +329,20 @@ void USpaceMMOCombatHud::NativeConstruct()
 	{
 		RespawnButton->OnClicked.AddUniqueDynamic(this, &USpaceMMOCombatHud::HandleRespawnClicked);
 	}
+
+	if (MarksCanvas != nullptr && WidgetTree != nullptr && MarkLayer == nullptr)
+	{
+		MarkLayer = WidgetTree->ConstructWidget<USpaceMMOMarkLayer>();
+		MarkLayer->SetVisibility(ESlateVisibility::HitTestInvisible);
+		MarkLayer->StandOn(HealthPanel);
+
+		if (UCanvasPanelSlot* const LayerSlot = MarksCanvas->AddChildToCanvas(MarkLayer))
+		{
+			LayerSlot->SetAnchors(FAnchors(0.0f, 0.0f, 1.0f, 1.0f));
+			LayerSlot->SetOffsets(FMargin(0.0f));
+			LayerSlot->SetZOrder(1);
+		}
+	}
 }
 
 void USpaceMMOCombatHud::HandleRespawnClicked()
@@ -363,6 +378,29 @@ void USpaceMMOCombatHud::StyleBar(UProgressBar* Bar, UImage* Glow, const float F
 		Halo.A = 0.55f * Strength * Beat;
 		Glow->SetColorAndOpacity(Halo);
 	}
+}
+
+bool USpaceMMOCombatHud::BarAnchor(const APlayerController* Controller, const AActor* Target, FVector2D& OutPosition)
+{
+	if (Controller == nullptr || Target == nullptr)
+	{
+		return false;
+	}
+
+	const ASpaceMMOCreatureActor* const Creature = Cast<ASpaceMMOCreatureActor>(Target);
+
+	if (Creature == nullptr)
+	{
+		return SpaceMMO::Hud::ProjectAbove(Controller, Target, 0.95f, OutPosition);
+	}
+
+	FCreatureShotShape Shape;
+	const double TopMetres = ASpaceMMOCreatureActor::ShotShapeOf(Creature->GetKind(), Shape)
+		? Shape.HeightMetres + Shape.RadiusMetres
+		: 1.2;
+
+	return UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(Controller,
+		Target->GetActorLocation() + Target->GetActorUpVector() * (TopMetres + CreatureBarClearanceMetres) * 100.0, OutPosition, false);
 }
 
 bool USpaceMMOCombatHud::ShowsBar(const FSpaceMMOBarFacts& Facts, const bool bAlwaysShowEnemies)
@@ -586,7 +624,7 @@ void USpaceMMOCombatHud::NativeTick(const FGeometry& Geometry, const float Delta
 	const bool bAlwaysShowEnemies = Settings != nullptr && Settings->bAlwaysShowEnemyBars;
 
 	const auto Bar = [&](AActor* Target, FSpaceMMOBarFacts Facts, const FString& Name, const int32 Health,
-		const int32 MaxHealth, const double AboveMetres)
+		const int32 MaxHealth)
 	{
 		const double* Age = HitAges.Find(Target);
 		Facts.bHitLately = Age != nullptr && *Age <= TargetBarSeconds;
@@ -597,15 +635,9 @@ void USpaceMMOCombatHud::NativeTick(const FGeometry& Geometry, const float Delta
 			return;
 		}
 
-		// A person's from what is drawn of them, as before; a creature's from its feet, over the top of its body:
-		// a long body lying across a curved world has a far taller box than it is.
 		FVector2D Above;
-		const bool bPlaced = AboveMetres > 0.0
-			? UWidgetLayoutLibrary::ProjectWorldLocationToWidgetPosition(Controller,
-				Target->GetActorLocation() + Target->GetActorUpVector() * AboveMetres * 100.0, Above, false)
-			: SpaceMMO::Hud::ProjectAbove(Controller, Target, 0.95f, Above);
 
-		if (!bPlaced)
+		if (!BarAnchor(Controller, Target, Above))
 		{
 			return;
 		}
@@ -635,7 +667,7 @@ void USpaceMMOCombatHud::NativeTick(const FGeometry& Geometry, const float Delta
 				Facts.bDead = Theirs->IsDead();
 				Facts.bEnemy = Combat != nullptr && Theirs->GetFaction() != Combat->GetFaction();
 
-				Bar(Other, Facts, Theirs->GetDisplayName(), Theirs->GetHealth(), Theirs->GetMaxHealth(), 0.0);
+				Bar(Other, Facts, Theirs->GetDisplayName(), Theirs->GetHealth(), Theirs->GetMaxHealth());
 			}
 		}
 
@@ -653,13 +685,7 @@ void USpaceMMOCombatHud::NativeTick(const FGeometry& Geometry, const float Delta
 			Facts.bEnemy = true;
 			Facts.bHuntsYou = Pawn != nullptr && Creature->GetQuarry() == Pawn;
 
-			FCreatureShotShape Shape;
-			const double Top = ASpaceMMOCreatureActor::ShotShapeOf(Creature->GetKind(), Shape)
-				? Shape.HeightMetres + Shape.RadiusMetres
-				: 1.2;
-
-			Bar(Creature, Facts, Creature->GetDisplayName(), Creature->GetHealth(), Creature->GetMaxHealth(),
-				Top + CreatureBarClearanceMetres);
+			Bar(Creature, Facts, Creature->GetDisplayName(), Creature->GetHealth(), Creature->GetMaxHealth());
 		}
 	}
 

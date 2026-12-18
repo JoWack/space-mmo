@@ -130,6 +130,13 @@ public:
 	/** How far over the top of a creature's body its bar's name sits, in metres. */
 	static constexpr double CreatureBarClearanceMetres = 0.45;
 
+	/**
+	 * Where a bar over somebody stands, its bottom centre, in widget space: a person's from what is drawn of them; a
+	 * creature's from its feet, over the top of its body, since a long body lying across a curved world has a far taller
+	 * box than it is. False when that is not on screen.
+	 */
+	static bool BarAnchor(const APlayerController* Controller, const AActor* Target, FVector2D& OutPosition);
+
 protected:
 	virtual void NativeConstruct() override;
 	virtual void NativeTick(const FGeometry& Geometry, float DeltaSeconds) override;
@@ -195,6 +202,10 @@ private:
 	FTargetMark& MarkFor(AActor* Target);
 
 	class UTextBlock* NumberAt(int32 Index);
+
+	/** Pinpoint's marks, over the bars (task 233). Made at run time for the reason the death panel's table is. */
+	UPROPERTY()
+	TObjectPtr<class USpaceMMOMarkLayer> MarkLayer;
 
 	void StyleBar(class UProgressBar* Bar, class UImage* Glow, float Fraction, double Now) const;
 

@@ -25,6 +25,7 @@
 #include "Serialization/JsonReader.h"
 #include "Serialization/JsonSerializer.h"
 #include "Serialization/JsonWriter.h"
+#include "SpaceMMOAbilitySystem.h"
 #include "SpaceMMOBackendLog.h"
 #include "SpaceMMOCharacterPawn.h"
 #include "SpaceMMOCombatComponent.h"
@@ -589,6 +590,14 @@ bool USpaceMMOPlaytestDriver::StepState()
 			Me->SetBoolField(TEXT("overheated"), Combat->IsOverheatedNow());
 			Me->SetBoolField(TEXT("hasHeavy"), Combat->HasHeavyAttack());
 			Me->SetNumberField(TEXT("charge"), Combat->ChargeNow());
+
+			// Pinpoint (task 233): seconds until it can be used, negative for not having it; and of a mark on this player.
+			Me->SetNumberField(TEXT("pinpoint"), Combat->PinpointCooldownSeconds());
+
+			if (const USpaceMMOAbilitySystemComponent* const Effects = USpaceMMOAbilitySystemComponent::Of(Pawn))
+			{
+				Me->SetNumberField(TEXT("marked"), Effects->MarkSecondsLeft());
+			}
 		}
 
 		if (const USpaceMMODockingComponent* const Docking = Pawn->FindComponentByClass<USpaceMMODockingComponent>())

@@ -76,6 +76,7 @@ bool FSpaceMMOInteractKeysTest::RunTest(const FString& Parameters)
 	};
 
 	TestEqual(TEXT("E's actions"), ActionsOn(EKeys::E), FString(TEXT("Interact")));
+	TestEqual(TEXT("Q's actions: the first ability, where a ship rolls by an axis of its own"), ActionsOn(EKeys::Q), FString(TEXT("Ability1")));
 	TestEqual(TEXT("F's actions: leaving a ship, where E rolls it"), ActionsOn(EKeys::F), FString(TEXT("Disembark")));
 
 	// One array each: GetActionMappingByName adds to what it is given, so a shared one counted Board's under Gather.

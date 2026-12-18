@@ -169,6 +169,7 @@ bool FSpaceMMOCombatRulesAgreeWithTheServerTest::RunTest(const FString& Paramete
 
 	int32 Hits = 0;
 	int32 WrongDamage = 0;
+	int32 Marked = 0;
 
 	for (const TSharedPtr<FJsonValue>& Value : Root->GetArrayField(TEXT("damage")))
 	{
@@ -183,17 +184,22 @@ bool FSpaceMMOCombatRulesAgreeWithTheServerTest::RunTest(const FString& Paramete
 
 		const int32 Weapon = static_cast<int32>(Case->GetNumberField(TEXT("weapon")));
 		const int32 Expected = static_cast<int32>(Case->GetNumberField(TEXT("damage")));
-		const int32 Actual = FSpaceMMOHits::Damage(Weapon, Zone, Facing);
+		const int32 Taken = static_cast<int32>(Case->GetNumberField(TEXT("takenPercent")));
+		const int32 Actual = FSpaceMMOHits::Damage(Weapon, Zone, Facing, Taken);
 
 		++Hits;
+		Marked += Taken == FSpaceMMOHits::MarkedTakenPercent ? 1 : 0;
 
 		if (Actual != Expected && ++WrongDamage <= 10)
 		{
-			AddError(FString::Printf(TEXT("%d damage to the %s from the %s: the port says %d, C# says %d"),
-				Weapon, *ZoneText, *FacingText, Actual, Expected));
+			AddError(FString::Printf(TEXT("%d damage to the %s from the %s, taken at %d%%: the port says %d, C# says %d"),
+				Weapon, *ZoneText, *FacingText, Taken, Actual, Expected));
 		}
 	}
 
+	TestEqual(TEXT("A marked target takes what C# says they do"), FSpaceMMOHits::MarkedTakenPercent,
+		static_cast<int32>(Root->GetNumberField(TEXT("markedTakenPercent"))));
+	TestTrue(FString::Printf(TEXT("Some cases are on a marked target (%d)"), Marked), Marked > 300);
 	TestTrue(FString::Printf(TEXT("There are damage cases (%d)"), Hits), Hits > 300);
 	TestEqual(FString::Printf(TEXT("The port agrees with C# on all %d hits"), Hits), WrongDamage, 0);
 

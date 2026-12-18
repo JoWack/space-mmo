@@ -26,7 +26,7 @@ public:
 	ASpaceMMOGameMode();
 
 	/**
-	 * Chooses the player controller class before any controller is spawned.
+	 * Chooses the player controller and player state classes before any controller is spawned.
 	 *
 	 * Not the constructor. A game mode's constructor first runs while its class default object is
 	 * being created, which happens as this module loads — before SpaceMMOBackend's classes are

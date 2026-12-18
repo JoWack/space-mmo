@@ -27,6 +27,12 @@ public class SpaceMMOBackend : ModuleRules
 			// FPlanetTerrain where the ground is, and that maths belongs to Core. Core in turn
 			// stays free of any notion that deposits, items, or a server exist.
 			"SpaceMMOCore",
+
+			// Abilities, cooldowns and timed effects (ADR-0019). Public, because the player state's header is an
+			// IAbilitySystemInterface.
+			"GameplayAbilities",
+			"GameplayTags",
+			"GameplayTasks",
 		});
 
 		PrivateDependencyModuleNames.AddRange(new string[]

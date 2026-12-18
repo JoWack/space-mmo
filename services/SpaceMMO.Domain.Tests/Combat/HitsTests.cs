@@ -26,6 +26,19 @@ public sealed class HitsTests
     }
 
     [Fact]
+    public void Somebody_marked_takes_fifteen_percent_more_rounded_once()
+    {
+        // Pinpoint's mark (task 233). The tier-1 rifle's 55, marked: 63.25 in the body, 47.4 in the legs, 113.9 for 99.
+        Assert.Equal(63, Hits.Damage(55, HitZone.Body, HitFacing.Front, Hits.MarkedTakenPercent));
+        Assert.Equal(47, Hits.Damage(55, HitZone.Legs, HitFacing.Front, Hits.MarkedTakenPercent));
+        Assert.Equal(114, Hits.Damage(55, HitZone.Head, HitFacing.Back, Hits.MarkedTakenPercent));
+        Assert.Equal(55, Hits.Damage(55, HitZone.Body, HitFacing.Front));
+
+        // 13 in the legs: 9.75, marked 11.2125. Rounded to 10 first it would be 11.5, and 12.
+        Assert.Equal(11, Hits.Damage(13, HitZone.Legs, HitFacing.Front, Hits.MarkedTakenPercent));
+    }
+
+    [Fact]
     public void A_rifle_kills_in_about_nine_seconds_on_the_body()
     {
         // ADR-0017's 8-12 s fight: 55 every half second against level 1's 1,000.

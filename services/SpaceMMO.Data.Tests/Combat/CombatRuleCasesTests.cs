@@ -95,6 +95,9 @@ public sealed class CombatRuleCasesTests
             .Append("SpaceMMO.Combat.RulesAgreeWithTheServer checks the C++ port against every case (task 204).\",\n");
         text.Append("  \"nowUnixMs\": ").Append(Now.ToUnixTimeMilliseconds().ToString(CultureInfo.InvariantCulture)).Append(",\n");
 
+        text.Append("  \"markedTakenPercent\": ")
+            .Append(Hits.MarkedTakenPercent.ToString(CultureInfo.InvariantCulture)).Append(",\n");
+
         text.Append("  \"spaces\": [\n");
 
         for (int s = 0; s < spaces.Length; s++)
@@ -160,10 +163,14 @@ public sealed class CombatRuleCasesTests
             {
                 foreach (HitFacing facing in Enum.GetValues<HitFacing>())
                 {
-                    damage.Add(
-                        $"    {{\"weapon\": {weapon.ToString(CultureInfo.InvariantCulture)}, \"zone\": \"{zone}\", "
-                        + $"\"facing\": \"{facing}\", \"damage\": "
-                        + $"{Hits.Damage(weapon, zone, facing).ToString(CultureInfo.InvariantCulture)}}}");
+                    // On somebody as they are, and on somebody marked (task 233).
+                    foreach (int taken in new[] { Hits.UnchangedTakenPercent, Hits.MarkedTakenPercent })
+                    {
+                        damage.Add(
+                            $"    {{\"weapon\": {weapon.ToString(CultureInfo.InvariantCulture)}, \"zone\": \"{zone}\", "
+                            + $"\"facing\": \"{facing}\", \"takenPercent\": {taken.ToString(CultureInfo.InvariantCulture)}, "
+                            + $"\"damage\": {Hits.Damage(weapon, zone, facing, taken).ToString(CultureInfo.InvariantCulture)}}}");
+                    }
                 }
             }
         }

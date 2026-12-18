@@ -7,6 +7,7 @@
 #include "Misc/AutomationTest.h"
 #include "SpaceMMOCharacterPawn.h"
 #include "SpaceMMOCharge.h"
+#include "SpaceMMOCombatTestWorld.h"
 #include "SpaceMMOCombatComponent.h"
 #include "SpaceMMOPlanetActor.h"
 #include "SpaceMMOPlanetTerrain.h"
@@ -23,6 +24,8 @@
  */
 namespace SpaceMMOChargeTests
 {
+	using namespace SpaceMMOCombatTestWorld;
+
 	/** The Laser Rifle's, as data/items has them on 17 December. */
 	FSpaceMMOHeavyRates Rifle()
 	{
@@ -33,88 +36,6 @@ namespace SpaceMMOChargeTests
 		Rates.Pierces = 1;
 
 		return Rates;
-	}
-
-	struct FScopedWorld
-	{
-		UWorld* World = nullptr;
-
-		FScopedWorld()
-		{
-			World = UWorld::CreateWorld(EWorldType::Game, false, TEXT("SpaceMMOChargeTest"));
-
-			FWorldContext& Context = GEngine->CreateNewWorldContext(EWorldType::Game);
-			Context.SetCurrentWorld(World);
-
-			World->InitializeActorsForPlay(FURL());
-			World->BeginPlay();
-		}
-
-		~FScopedWorld()
-		{
-			GEngine->DestroyWorldContext(World);
-			World->DestroyWorld(false);
-		}
-
-		const ASpaceMMOPlanetActor* Planet() const
-		{
-			for (TActorIterator<ASpaceMMOPlanetActor> It(World); It; ++It)
-			{
-				return *It;
-			}
-
-			return nullptr;
-		}
-	};
-
-	template <typename T>
-	void SetPrivate(USpaceMMOCombatComponent* Combat, const TCHAR* Name, const T& Value)
-	{
-		FProperty* const Property = FindFProperty<FProperty>(USpaceMMOCombatComponent::StaticClass(), Name);
-
-		check(Property != nullptr && Property->GetElementSize() == sizeof(T));
-
-		*Property->ContainerPtrToValuePtr<T>(Combat) = Value;
-	}
-
-	/** Somebody standing on the planet, Metres along the ground from the spot, on a side, with a 150 m weapon. */
-	ASpaceMMOCharacterPawn* Stand(UWorld& World, const ASpaceMMOPlanetActor& Planet, const FVector& Spot,
-		const FVector& Across, const double Metres, const EBackendFaction Side)
-	{
-		ASpaceMMOCharacterPawn* const Pawn = World.SpawnActorDeferred<ASpaceMMOCharacterPawn>(
-			ASpaceMMOCharacterPawn::StaticClass(), FTransform::Identity, nullptr, nullptr,
-			ESpawnActorCollisionHandlingMethod::AlwaysSpawn);
-
-		if (Pawn == nullptr)
-		{
-			return nullptr;
-		}
-
-		Pawn->FinishSpawning(FTransform::Identity);
-
-		// The server adds it and the API fills it; here, by hand.
-		USpaceMMOCombatComponent* const Combat = NewObject<USpaceMMOCombatComponent>(Pawn, TEXT("Combat"));
-		Combat->RegisterComponent();
-		SetPrivate<EBackendFaction>(Combat, TEXT("Faction"), Side);
-		SetPrivate<int32>(Combat, TEXT("WeaponRangeMetres"), 150);
-
-		// Begun by hand: a world with no game mode begins play for nobody.
-		Pawn->DispatchBeginPlay();
-		Pawn->SetBodyRace(0);
-
-		// Round the planet from its centre, which need not be the system's origin.
-		const FVector Centre = Planet.GetPlanetConfig().Centre.Kilometres;
-		const FVector Direction = (Spot - Centre + Across * Metres / 1000.0).GetSafeNormal();
-		Pawn->ResumeAt(FPlanetTerrain::SurfacePosition(Planet.GetPlanetConfig(), Planet.GetTerrainConfig(), Direction));
-
-		return Pawn;
-	}
-
-	/** Where the muzzle of somebody standing there is: the chest height every shot starts from. */
-	FVector Chest(const ASpaceMMOCharacterPawn& Pawn)
-	{
-		return Pawn.GetSystemPosition().Kilometres + Pawn.GetSurfaceNormal().GetSafeNormal()
-			* (Pawn.GetBodyHeightCentimetres() / 100.0 * SpaceMMO::Shot::MuzzleHeightFraction) / 1000.0;
 	}
 }
 

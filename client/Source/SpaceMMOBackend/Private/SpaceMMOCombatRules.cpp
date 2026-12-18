@@ -115,7 +115,8 @@ int32 FSpaceMMOHits::FacingPercent(const EBackendHitFacing Facing)
 	return 100;
 }
 
-int32 FSpaceMMOHits::Damage(const int32 WeaponDamage, const EBackendHitZone Zone, const EBackendHitFacing Facing)
+int32 FSpaceMMOHits::Damage(
+	const int32 WeaponDamage, const EBackendHitZone Zone, const EBackendHitFacing Facing, const int32 TakenPercent)
 {
 	if (WeaponDamage < 0)
 	{
@@ -124,9 +125,9 @@ int32 FSpaceMMOHits::Damage(const int32 WeaponDamage, const EBackendHitZone Zone
 	}
 
 	// In 64 bits, as C#'s long, then half up by integer division.
-	const int64 Scaled = static_cast<int64>(WeaponDamage) * ZonePercent(Zone) * FacingPercent(Facing);
+	const int64 Scaled = static_cast<int64>(WeaponDamage) * ZonePercent(Zone) * FacingPercent(Facing) * FMath::Max(0, TakenPercent);
 
-	return static_cast<int32>((Scaled + 5'000) / 10'000);
+	return static_cast<int32>((Scaled + 500'000) / 1'000'000);
 }
 
 FSpaceMMOJudgedHit FSpaceMMOFight::Judge(
@@ -179,7 +180,7 @@ FSpaceMMOJudgedHit FSpaceMMOFight::Judge(
 	}
 
 	// XP for the damage that landed, not for overkill, as the API pays it.
-	Out.Damage = FMath::Min(FSpaceMMOHits::Damage(Attacker.WeaponDamage, Zone, Facing), Target.Health);
+	Out.Damage = FMath::Min(FSpaceMMOHits::Damage(Attacker.WeaponDamage, Zone, Facing, Target.TakenPercent), Target.Health);
 	Out.TargetHealthAfter = Target.Health - Out.Damage;
 	Out.bKilled = Out.TargetHealthAfter == 0;
 

@@ -12,6 +12,7 @@ class APawn;
 class ASpaceMMOPlanetActor;
 class UAnimSequence;
 class USkeletalMeshComponent;
+class USpaceMMOAbilitySystemComponent;
 class USpaceMMOCombatComponent;
 
 /**
@@ -222,6 +223,10 @@ private:
 
 	UPROPERTY()
 	TObjectPtr<USkeletalMeshComponent> Body;
+
+	/** The effects on it (ADR-0019): so far only a mark. It has no abilities; its attacks are its brain's. */
+	UPROPERTY()
+	TObjectPtr<USpaceMMOAbilitySystemComponent> Effects;
 
 	UPROPERTY(ReplicatedUsing = OnRep_Asset)
 	FString Asset;

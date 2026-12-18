@@ -197,6 +197,34 @@ public:
 	/** Server: takes a draw-or-stow choice as the owner's client would send it. For tests and the console. */
 	void ChooseDrawnOnServer(bool bDrawn, uint8 Serial);
 
+	/** Q (task 233): the first equipped ability. Pinpoint, until points choose it (231 step 3). */
+	void RequestAbility1();
+
+	/**
+	 * Whether an ability that fires the weapon's focused beam may be used now, by this machine's account: alive, with a
+	 * weapon that has one, and not overheated.
+	 */
+	bool MayUseFocusedAbility() const;
+
+	/** Owner: Pinpoint pressed. The beam, the recoil and the heat at once, as a shot's are on the click. */
+	void PinpointHere(const FVector& AimPointKilometres, int32 Shot);
+
+	/** Server: Pinpoint itself, a full charge's shot whatever was held, marking the first it hits. */
+	void PinpointOnServer(const FVector& AimPointKilometres, int32 Shot);
+
+	/** Owner: the server refused it. Its guessed heat goes; GAS takes back its cooldown. */
+	void PinpointRejected(int32 Shot);
+
+	/** Owner: whom this player's Pinpoint last marked, and when by this machine's clock, for the brackets. */
+	AActor* GetLastMarked() const { return LastMarked.Get(); }
+	double GetLastMarkedSeconds() const { return LastMarkedSeconds; }
+
+	/** Seconds until Pinpoint can be used again; nothing for ready, negative for not having it. Owner and server. */
+	double PinpointCooldownSeconds() const;
+
+	/** Whether a straight line between two places, in system kilometres, meets no building and no ground. */
+	bool IsClearBetween(const FVector& FromKilometres, const FVector& ToKilometres) const;
+
 	/** Asks to come back, from the death panel's button. */
 	void RequestRespawn();
 
@@ -249,6 +277,14 @@ public:
 	/** For the tests (task 232): the Fire key's press arriving at the server, and the server's watch over it. */
 	void BeginChargeForTest() { ServerBeginCharge_Implementation(); }
 	void WatchChargeForTest() { WatchChargeOnServer(); }
+	void GrantWeaponAbilitiesForTest() { GrantWeaponAbilities(); }
+
+	/** What the API says of a character with a Laser Rifle, or with nothing for a skill key of nothing. */
+	void ArmForTest(int32 InCharacterId, const FString& InWeaponSkillKey, int32 InWeaponDamage, int32 Health,
+		const FSpaceMMOHeavyRates& Heavy, const FSpaceMMOHeatRates& Heat);
+	bool IsDeadForTest() const { return bDead; }
+	bool UsePinpointForTest(const FVector& AimPointKilometres) { return UsePinpoint(AimPointKilometres); }
+	const FSpaceMMOHeatState& GetHeatStateForTest() const { return HeatState; }
 	bool IsChargingOnServerForTest() const { return ChargeBeganServerSeconds >= 0.0; }
 	const FSpaceMMOChargeTell& GetChargeTellForTest() const { return ChargeTell; }
 #endif
@@ -319,6 +355,10 @@ protected:
 	UFUNCTION(Client, Reliable)
 	void ClientHitConfirmed(
 		int32 Damage, EBackendHitZone Zone, FVector PointKilometres, bool bKilled, AActor* Target, int32 Shot);
+
+	/** This player's Pinpoint marked somebody: the brackets snap onto them. */
+	UFUNCTION(Client, Reliable)
+	void ClientMarked(AActor* Target, int32 Shot);
 
 	UFUNCTION(Client, Reliable)
 	void ClientShotRefused(const FString& Refusal, int32 Shot);
@@ -490,7 +530,31 @@ private:
 		double Charge = 0.0;
 
 		bool bHeavy = false;
+
+		/** Whether the first it hits is marked (Pinpoint, task 233). */
+		bool bMarks = false;
 	};
+
+	/** Server: the heavy attack at a charge, nothing to one. */
+	FShotPower HeavyPower(double Charge) const;
+
+	/** Server: takes a shot's heat and its cooldown. False, with the owner told, if the weapon is overheated. */
+	bool TakeHeat(const FShotPower& Power, int32 Shot, double Now, double& OutAdded);
+
+	/** Owner: everything a shot shows on the click: its heat, recoil, bolt or beam, and the end of a sprint. */
+	void ShowOwnShot(const FVector& AimPointKilometres, int32 Shot, bool bHeavy, double Charge);
+
+	/** Owner: the next shot's number, with the time it was sent. */
+	int32 NumberShot();
+
+	/** Owner: asks GAS for Pinpoint at a place, which predicts it here and sends it. False if it would not. */
+	bool UsePinpoint(const FVector& AimPointKilometres);
+
+	/** Server: gives the weapon's abilities to its player, and takes back those of one put away. */
+	void GrantWeaponAbilities();
+
+	/** Server: marks whoever a Pinpoint reached, and tells its owner. */
+	void MarkReached(const FTracedShot& Traced, int32 Shot);
 
 	/**
 	 * The shot from the owner's chest towards where they aimed: people first, then buildings and the ground.
@@ -553,9 +617,10 @@ private:
 
 	/**
 	 * Server: decides and applies a traced hit here, by the rules ported from the API, and puts it in the next report
-	 * (ADR-0018, task 205). The shooter sees it in this server's next update rather than after a transaction.
+	 * (ADR-0018, task 205). The shooter sees it in this server's next update rather than after a transaction. True if
+	 * it landed and left them alive.
 	 */
-	void DecideHit(const FTracedShot& Traced, int32 Shot, ESpaceMMOFall Fall, int32 ShotWeaponDamage);
+	bool DecideHit(const FTracedShot& Traced, int32 Shot, ESpaceMMOFall Fall, int32 ShotWeaponDamage);
 
 	/** Server: this character as the rules see them now. */
 	struct FSpaceMMOFighter AsFighter() const;
@@ -568,8 +633,11 @@ private:
 	 */
 	void Die(const FString& Killer, int32 KillerCharacterId, ESpaceMMOFall Fall);
 
-	/** Server: a shot that reached a creature (task 218), judged here whether or not hits on characters are. */
-	void HitCreature(const FTracedShot& Traced, int32 Shot, const FString& Through, int32 ShotWeaponDamage);
+	/**
+	 * Server: a shot that reached a creature (task 218), judged here whether or not hits on characters are. True if it
+	 * landed and left it alive.
+	 */
+	bool HitCreature(const FTracedShot& Traced, int32 Shot, const FString& Through, int32 ShotWeaponDamage);
 
 	/**
 	 * Every creature a shot from here might meet, as a capsule lying along it, nearest first along Direction: the
@@ -639,6 +707,9 @@ private:
 	double LastHitSeconds = -1.0;
 
 	bool bLastHitKilled = false;
+
+	TWeakObjectPtr<AActor> LastMarked;
+	double LastMarkedSeconds = -1.0;
 
 	FString KillerName;
 

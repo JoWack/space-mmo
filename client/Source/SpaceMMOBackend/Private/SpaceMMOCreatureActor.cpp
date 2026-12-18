@@ -8,6 +8,7 @@
 #include "EngineUtils.h"
 #include "Net/UnrealNetwork.h"
 #include "ReferenceSkeleton.h"
+#include "SpaceMMOAbilitySystem.h"
 #include "SpaceMMOBackendLog.h"
 #include "SpaceMMOCharacterPawn.h"
 #include "SpaceMMOCombatComponent.h"
@@ -121,6 +122,11 @@ ASpaceMMOCreatureActor::ASpaceMMOCreatureActor()
 
 	// It animates where nobody is looking too, so a creature turned to in the middle of a clip is in the middle of it.
 	Body->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPose;
+
+	// Nobody owns a creature, so nobody is sent its effects in full: the tags, and when a mark ends (ADR-0019).
+	Effects = CreateDefaultSubobject<USpaceMMOAbilitySystemComponent>(TEXT("Effects"));
+	Effects->SetIsReplicated(true);
+	Effects->SetReplicationMode(EGameplayEffectReplicationMode::Minimal);
 }
 
 void ASpaceMMOCreatureActor::GetLifetimeReplicatedProps(TArray<FLifetimeProperty>& OutLifetimeProps) const
@@ -620,6 +626,9 @@ FCreatureHitResult ASpaceMMOCreatureActor::TakeHit(const USpaceMMOCombatComponen
 	{
 		Fight->NoteCreatureKill(Kill);
 	}
+
+	// Nothing marks a corpse, nor what stands up in its place.
+	Effects->ClearMarks();
 
 	bDead = true;
 	SecondsDead = 0.0;

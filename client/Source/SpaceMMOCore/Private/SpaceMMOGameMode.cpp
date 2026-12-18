@@ -4,6 +4,7 @@
 #include "Engine/SkyLight.h"
 #include "Engine/World.h"
 #include "EngineUtils.h"
+#include "GameFramework/PlayerState.h"
 #include "Components/DirectionalLightComponent.h"
 #include "Components/SkyLightComponent.h"
 #include "SpaceMMOLog.h"
@@ -38,6 +39,16 @@ void ASpaceMMOGameMode::InitGame(
 	{
 		UE_LOG(LogSpaceMMO, Warning,
 			TEXT("SpaceMMOPlayerController not found; connections will have no character."));
+	}
+
+	// The same way, for the same reason: the player state that holds a player's abilities (ADR-0019).
+	if (UClass* Able = LoadClass<APlayerState>(nullptr, TEXT("/Script/SpaceMMOBackend.SpaceMMOPlayerState")))
+	{
+		PlayerStateClass = Able;
+	}
+	else
+	{
+		UE_LOG(LogSpaceMMO, Warning, TEXT("SpaceMMOPlayerState not found; players will have no abilities."));
 	}
 }
 

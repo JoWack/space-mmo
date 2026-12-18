@@ -460,6 +460,7 @@ gather), and it still listed keys that no longer existed:
 |---|---|
 | `Left mouse` | Fire Weapon 1, on foot; the rifle comes off the back and stays up 20 s |
 | `Z` | Draw or stow Weapon 1: drawn this way it stays up until `Z` again (task 230) |
+| `Q` | Pinpoint, with a Laser Rifle: a full-charge beam at once that marks the first it hits for 6 s, who takes 15% more from everyone; ready again after 12 s (task 233). In a ship it still rolls |
 | `L` | Equipment |
 | `Alt` (held) | Orbit the camera round the character |
 | `G` | Dock, at a docking station |

@@ -97,6 +97,11 @@ public:
 	/** Sends whatever is waiting, if nothing is out: the timer's work, and a flush's. */
 	void SendIfDue(bool bNow);
 
+#if WITH_DEV_AUTOMATION_TESTS
+	/** The rules as the API would send them, for a world with no API. */
+	void SetSpaceForTest(const FSpaceMMOFactionSpace& Rules) { Space = Rules; }
+#endif
+
 private:
 	void FetchRules();
 
