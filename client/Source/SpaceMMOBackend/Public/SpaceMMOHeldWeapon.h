@@ -61,6 +61,10 @@ public:
 	/** The flash's parts, the core first, for measuring what is drawn. */
 	const TArray<TObjectPtr<UStaticMeshComponent>>& GetMuzzleFlashParts() const { return FlashParts; }
 
+	/** The charge's light at the muzzle (task 232): the core, the glow and the halo, then the motes; for measuring. */
+	const TArray<TObjectPtr<UStaticMeshComponent>>& GetChargeMuzzleParts() const { return ChargeParts; }
+	const TArray<TObjectPtr<UStaticMeshComponent>>& GetChargeMotes() const { return ChargeMotes; }
+
 	/** The shroud's heat now, 0 to 1, built by steady fire. */
 	double GetHeat() const;
 
@@ -81,6 +85,12 @@ private:
 
 	/** Shows the flash and its light as they are this long after the shot, on the shot's clock. */
 	void ShowMuzzleFlash(double SinceShot);
+
+	/** Makes the charge's light at the muzzle the first time a charge is seen in the hands. */
+	void MakeChargeMuzzle();
+
+	/** Shows the charge's light as SpaceMMO::Rifle::ChargeMuzzle has it, or hides it for no charge (negative). */
+	void ShowChargeMuzzle(double Charge, double Seconds, bool bOwner);
 
 	/** Seconds since this machine's last Fired, on the shot effects' clock; negative before any. */
 	double SinceOwnShot() const;
@@ -139,4 +149,17 @@ private:
 
 	/** What the shroud shows of a charge, for saying so when it changes: 0 none, 1 rising, 2 full. */
 	int32 ShownCharge = 0;
+
+	/** The charge's light, at the muzzle: the core, glow and halo hang from it, and the motes. */
+	UPROPERTY(Transient)
+	TObjectPtr<USceneComponent> ChargeRoot;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UStaticMeshComponent>> ChargeParts;
+
+	UPROPERTY(Transient)
+	TArray<TObjectPtr<UStaticMeshComponent>> ChargeMotes;
+
+	/** What the muzzle shows, for saying so when it changes: 0 nothing, 1 to everyone, 2 dimmed for its owner. */
+	int32 ShownMuzzleCharge = 0;
 };

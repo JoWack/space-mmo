@@ -136,8 +136,9 @@ def run(t):
         t.check("and it hit B", bool(lines(rf"Combat: character {a} hit character {b} with shot {shot},", since)),
                 lines(rf"Combat: character {a} [^\n]*shot {shot}[^\n]*", since))
 
-    held = re.findall(r"Combat: heavy attack released after ([\d.]+) s held, (\d+)% charged\.",
-                      playtest.read_log(CLIENT_LOG))
+    # Waited for, not read once: the client's log reaches the disk after the server's lines can (18 December).
+    held = t.A.until(lambda s: re.findall(r"Combat: heavy attack released after ([\d.]+) s held, (\d+)% charged\.",
+                                          playtest.read_log(CLIENT_LOG)) or None, 3) or []
     t.check("the player's screen held it 0.9 s", bool(held) and abs(float(held[-1][0]) - 0.9) < 0.1, held[-1:])
 
     # A full charge, held long enough to take pictures of the ring on the way: through B and into C.
@@ -235,6 +236,13 @@ def run(t):
     for p in (t.B, t.C):
         t.check(f"{p.name}'s machine shows A's shroud glowing as A charges", bool(shroud(p, drew[p.name], "shroud glows with a charge")),
                 re.findall(r"Held weapon: [^\n]*", client_log(p)[drew[p.name]:])[-3:])
+    # And at the muzzle, the end B faces: full on others' machines, dimmed on A's own.
+    for p in (t.B, t.C):
+        t.check(f"{p.name}'s machine lights A's muzzle as A charges",
+                bool(p.until(lambda s: re.search(r"muzzle gathers a charge\.", client_log(p)[drew[p.name]:]) or None, 4)),
+                re.findall(r"Held weapon: [^\n]*muzzle[^\n]*", client_log(p)[drew[p.name]:])[-3:])
+    t.check("A's own machine lights it dimmed", bool(shroud(t.A, drew["A"], "muzzle gathers a charge, dimmed for its owner")),
+            re.findall(r"Held weapon: [^\n]*muzzle[^\n]*", client_log(t.A)[drew["A"]:])[-3:])
     t.shot("B", "charge-rising-seen-by-B")
     for p in (t.A, t.B, t.C):
         t.check(f"{p.name}'s machine shows it full, in ice", bool(shroud(p, drew[p.name], "shows a full charge, in ice")),
@@ -247,6 +255,8 @@ def run(t):
         t.check(f"{p.name}'s machine stops showing it once it is released",
                 bool(shroud(p, drew[p.name], "shroud shows no charge")),
                 re.findall(r"Held weapon: [^\n]*", client_log(p)[drew[p.name]:])[-3:])
+        t.check(f"and its muzzle goes dark on {p.name}'s machine", bool(shroud(p, drew[p.name], "muzzle shows no charge")),
+                re.findall(r"Held weapon: [^\n]*muzzle[^\n]*", client_log(p)[drew[p.name]:])[-3:])
 
     # A dodge ends a charge: on A's machine at once, on the server from the dodge it steps itself, and so for B.
     t.A.do("wait", seconds=2)
@@ -261,7 +271,8 @@ def run(t):
             re.findall(r"Combat: [^\n]*", client_log(t.A)[drew["A"]:])[-4:])
     ended = t.A.until(lambda s: lines(r"Combat: character \d+'s charge ended without a shot, ([^.\n]+)\.", since) or None, 3)
     t.check("and the server ends its charge", bool(ended), lines(r"Combat: [^\n]*", since)[-4:])
-    t.check("B's machine stops showing it", bool(shroud(t.B, drew["B"], "shroud shows no charge")),
+    t.check("B's machine stops showing it", bool(shroud(t.B, drew["B"], "shroud shows no charge"))
+            and bool(shroud(t.B, drew["B"], "muzzle shows no charge")),
             re.findall(r"Held weapon: [^\n]*", client_log(t.B)[drew["B"]:])[-3:])
     t.A.do("wait", seconds=3.5)
     t.check("and nothing fired when the button came up", not lines(rf"Combat: character {a} (?:fired|hit) [^\n]*", since)

@@ -13084,6 +13084,41 @@ glow grows to 20 cm, turns ice and pulses with the shroud (30 %, 3 Hz). In the s
 the target beside the crosshair, so the mock dims it for its owner: glow at a quarter and half the size, core at half.
 The crosshair ring already tells the shooter the charge.
 
+**Built 18 December** (Joe: "Yes, build it with the dimmed version"). `SpaceMMO::Rifle::ChargeMuzzle` decides it and
+`USpaceMMOHeldWeapon::ShowChargeMuzzle` draws it at the `Muzzle` socket, made the first time a charge is seen in the
+hands. A Gaussian glow has no direct counterpart on a mesh, so the mock's two widths became three nested spheres in the
+prototyping kit's glow, which bloom softens: a core of 3 to 8 cm (9 at full), white two-thirds of the way; a glow of
+twice the mock's width; a halo of four times it. Ice at full, pulsing on the shroud's clock so the two beat together.
+Six 1.5 cm motes come in across the barrel. The owner (`IsLocallyControlled`) gets the dimmed one; first person hides
+it with the rifle. Measured on the drawn parts, not the rule: the halo is 80 cm across at full, and the muzzle is 87 cm
+from the head, so it clears the face it would otherwise cut through.
+
+**The first build drew grey discs.** Its numbers were the mock's, which were screen units. In the playtest's pictures
+the halo was 40 % darker than the sand round it, with no colour; only the core, at 2 to 8, showed. The glow is
+see-through, so a shell dimmer than what is behind it can only darken it, and the exposure is fixed for a 25 lux sun
+(sunlit sand near 5 in the glow's units; the shroud's 8 to 12 were sized against the same scene). Now every shell is
+brighter than that and faint by its opacity: core 14 to 24, glow 15 to 40 at 0.2, halo 12 to 30 at 0.06. The owner is
+dimmed by opacity too, since dimming the colour would turn it grey again. `TheChargeLightsTheMuzzle` asserts every
+shell, for anyone at any charge and either end of the pulse, outshines sunlit ground (the dimmest is 5.35), and fails
+against the first build's halo.
+
+**Tuned by eye with a switch, not a rebuild:** `SpaceMMO.ChargeMuzzle.Gain` multiplies the glow and halo, and is said
+in the log line when it is not 1. Pictures at 1, 2 and 4 (`docs/wip/232-focused-beam/muzzle/gain-1-2-4.png`): at 2 and
+above the halo becomes a pale disc with a hard edge, the outermost sphere showing as a sphere, so others' stays at 1.
+The owner's at a quarter, as mocked, was only a white rim: the mock painted over the rifle, which from behind hides
+the core. At half it is a small light at the muzzle, clear of the target, and that is what is built.
+
+**Playtest, 18 December** (`beam`, three players, staged server re-cooked for the first build; the second build
+changed only drawing): every check passes. On B's and C's machines A's muzzle lights as A charges and goes dark on
+release and on the dodge; on A's it lights dimmed. Pictures in `docs/wip/232-focused-beam/muzzle/built-in-game.png`:
+from 12 m in front, orange rising and an ice ball at full, where the shroud alone showed nothing. The scenario's one
+failure in the second run was its own: it read A's log for the release once, before A's client had written it; it waits
+for the line now.
+
+Not done: no light cast on the shooter's hands or face (the mock had none; the shot's own muzzle light does that for
+0.1 s). The halo is a little smaller and fainter than the mock's: brighter needs a material that fades to its edge
+rather than a sphere, which the prototyping kit does not have.
+
 ## 233 — The ability system: GAS, and Pinpoint first
 
 **Begun 18 December.** Belongs to **M6**; step 2 of 231's order, after 232. Joe, 18 December: "Go with GAS", asked

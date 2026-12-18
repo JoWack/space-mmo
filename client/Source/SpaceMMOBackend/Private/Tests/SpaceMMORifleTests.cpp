@@ -1426,10 +1426,40 @@ bool FSpaceMMORifleAChargeGlowsOnTheShroudTest::RunTest(const FString& Parameter
 		*TellProperty->ContainerPtrToValuePtr<FSpaceMMOChargeTell>(Combat) = Tell;
 	};
 
+	// The muzzle's light as drawn: a part's diameter in the world, its glow colour off its custom primitive data, and
+	// whether any of it shows.
+	const auto Diameter = [](const UStaticMeshComponent* Part) { return Part->GetComponentScale().X * 100.0; };
+	const auto Drawn = [](const UStaticMeshComponent* Part)
+	{
+		const TArray<float>& Data = Part->GetCustomPrimitiveData().Data;
+
+		return Data.Num() >= 5 ? FLinearColor(Data[1], Data[2], Data[3], Data[4]) : FLinearColor(-1, -1, -1, -1);
+	};
+	const auto MuzzleShows = [&Body]()
+	{
+		bool bAny = false;
+
+		for (const UStaticMeshComponent* Part : Body.Rifle->GetChargeMuzzleParts())
+		{
+			bAny |= Part->IsVisible();
+		}
+
+		for (const UStaticMeshComponent* Mote : Body.Rifle->GetChargeMotes())
+		{
+			bAny |= Mote->IsVisible();
+		}
+
+		return bAny;
+	};
+
+	TestTrue(TEXT("The light the muzzle gathers starts as the shroud's own orange"),
+		SpaceMMO::Rifle::ChargeRisingColour().Equals(RestColour, 0.001f));
+
 	AddInfo(FString::Printf(TEXT("At rest, on the back: glow %.2f, colour %s, from %s."), Glow(), *Colour().ToString(),
 		*Body.Rifle->GetAttachSocketName().ToString()));
 	TestEqual(TEXT("At rest the rifle is on the back"), Body.Rifle->GetAttachSocketName(), SpaceMMO::Rifle::BackBone);
 	TestTrue(TEXT("At rest the shroud glows faintly"), FMath::IsNearlyEqual(Glow(), SpaceMMO::Rifle::RestingGlow, 0.01));
+	TestFalse(TEXT("At rest the muzzle shows nothing"), MuzzleShows());
 	TestTrue(TEXT("Its own colour is a warm one"), RestColour.R > RestColour.B);
 
 	FSpaceMMOHeavyRates Rates;
@@ -1441,6 +1471,7 @@ bool FSpaceMMORifleAChargeGlowsOnTheShroudTest::RunTest(const FString& Parameter
 	// A tap's length: nothing yet, for anyone.
 	Body.Frame(*Scoped.World);
 	TestTrue(TEXT("Within a tap's length of the press the shroud shows nothing"), FMath::IsNearlyEqual(Glow(), SpaceMMO::Rifle::RestingGlow, 0.01));
+	TestFalse(TEXT("Within a tap's length the muzzle shows nothing"), MuzzleShows());
 
 	// Half charged: up in the hands, glowing brighter, still its own orange.
 	FBody::Skip(*Scoped.World, static_cast<float>(0.75 - SpaceMMO::Rifle::RaiseSeconds));
@@ -1455,6 +1486,55 @@ bool FSpaceMMORifleAChargeGlowsOnTheShroudTest::RunTest(const FString& Parameter
 	TestEqual(TEXT("A charge brings the rifle to the hands"), Body.Rifle->GetAttachSocketName(), SpaceMMO::Rifle::HandBone);
 	TestTrue(TEXT("Half charged, the shroud glows brighter"), Half > SpaceMMO::Rifle::RestingGlow + 2.5 && Half < SpaceMMO::Rifle::RestingGlow + 6.0);
 	TestTrue(TEXT("Half charged, it is still its own colour"), Colour().Equals(RestColour, 0.001f));
+
+	// The muzzle, half charged: three nested lights on the muzzle itself, in orange, sized as the rule says, with the
+	// motes coming in across the barrel.
+	const TArray<TObjectPtr<UStaticMeshComponent>>& Lights = Body.Rifle->GetChargeMuzzleParts();
+	const TArray<TObjectPtr<UStaticMeshComponent>>& Motes = Body.Rifle->GetChargeMotes();
+
+	if (!TestEqual(TEXT("The muzzle has a core, a glow and a halo"), Lights.Num(), 3)
+		|| !TestEqual(TEXT("And its motes"), Motes.Num(), SpaceMMO::Rifle::ChargeMotes))
+	{
+		return false;
+	}
+
+	const FVector Muzzle = Body.Rifle->GetSocketLocation(SpaceMMO::Rifle::MuzzleSocket);
+	const FVector Barrel = Body.Rifle->GetSocketTransform(SpaceMMO::Rifle::MuzzleSocket).GetUnitAxis(EAxis::X);
+	const double HalfCore = Diameter(Lights[0]);
+	const double HalfHalo = Diameter(Lights[2]);
+	const double Charged = FSpaceMMOCharge::TellFraction(*TellProperty->ContainerPtrToValuePtr<FSpaceMMOChargeTell>(Combat), Scoped.World->GetTimeSeconds());
+	const SpaceMMO::Rifle::FChargeMuzzle Expected = SpaceMMO::Rifle::ChargeMuzzle(Charged, 0.0, false);
+	const USkeletalMeshComponent* const BodyMesh = Body.Pawn->GetBodyMesh();
+	const double ToHead = BodyMesh != nullptr ? FVector::Dist(Muzzle, BodyMesh->GetSocketLocation(TEXT("head"))) : -1.0;
+
+	AddInfo(FString::Printf(TEXT("Half charged (%.2f): core %.1f cm %s, glow %.1f cm %s, halo %.1f cm %s; the muzzle %.0f cm from the head."),
+		Charged, HalfCore, *Drawn(Lights[0]).ToString(), Diameter(Lights[1]), *Drawn(Lights[1]).ToString(), HalfHalo,
+		*Drawn(Lights[2]).ToString(), ToHead));
+
+	for (int32 Index = 0; Index < Lights.Num(); ++Index)
+	{
+		TestTrue(FString::Printf(TEXT("Half charged, muzzle light %d shows"), Index), Lights[Index]->IsVisible());
+		TestTrue(FString::Printf(TEXT("Half charged, muzzle light %d sits on the muzzle"), Index),
+			FVector::Dist(Lights[Index]->GetComponentLocation(), Muzzle) < 0.5);
+	}
+
+	TestTrue(TEXT("Half charged, the core is the size the rule gives (world centimetres)"), FMath::IsNearlyEqual(HalfCore, Expected.CoreCentimetres, 0.3));
+	TestTrue(TEXT("Half charged, the halo is the size the rule gives"), FMath::IsNearlyEqual(HalfHalo, Expected.HaloCentimetres, 1.0));
+	TestTrue(TEXT("Half charged, the glow is orange"), Drawn(Lights[1]).R > 2.0f * Drawn(Lights[1]).B && Drawn(Lights[1]).A > 0.0f);
+	TestTrue(TEXT("Half charged, the halo clears the head"), ToHead < 0.0 || HalfHalo * 0.5 < ToHead);
+
+	int32 MotesShown = 0;
+
+	for (const UStaticMeshComponent* Mote : Motes)
+	{
+		const FVector From = Mote->GetComponentLocation() - Muzzle;
+
+		MotesShown += Mote->IsVisible() ? 1 : 0;
+		TestTrue(TEXT("A mote is within its start of the muzzle"), From.Size() <= SpaceMMO::Rifle::ChargeMoteFromCentimetres + 0.5);
+		TestTrue(TEXT("A mote comes in across the barrel"), FMath::Abs(FVector::DotProduct(From, Barrel)) < 0.5);
+	}
+
+	TestEqual(TEXT("Half charged, every mote shows"), MotesShown, SpaceMMO::Rifle::ChargeMotes);
 
 	// Full: ice, pulsing round its brightness.
 	double Lowest = 1e9;
@@ -1474,6 +1554,21 @@ bool FSpaceMMORifleAChargeGlowsOnTheShroudTest::RunTest(const FString& Parameter
 	TestTrue(TEXT("At full it is brighter than half"), Lowest > Half);
 	TestTrue(TEXT("At full it pulses"), Highest - Lowest > SpaceMMO::Rifle::ChargeGlowFull * SpaceMMO::Rifle::ChargePulse);
 
+	AddInfo(FString::Printf(TEXT("Fully charged at the muzzle: core %.1f cm %s, glow %s, halo %.1f cm."), Diameter(Lights[0]),
+		*Drawn(Lights[0]).ToString(), *Drawn(Lights[1]).ToString(), Diameter(Lights[2])));
+	TestTrue(TEXT("At full the muzzle's glow is ice"), Drawn(Lights[1]).B > Drawn(Lights[1]).R && Drawn(Lights[1]).A > 0.0f);
+	TestTrue(TEXT("At full the muzzle's light is bigger than half"), Diameter(Lights[2]) > HalfHalo && Diameter(Lights[0]) > HalfCore);
+	TestTrue(TEXT("At full the motes stop"), !Motes[0]->IsVisible());
+
+	// Seen from inside its own head -- first person hides the body and the rifle -- the light goes with them.
+	USkeletalMeshComponent* const Hidden = Body.Pawn->GetBodyMesh();
+	Hidden->SetVisibility(false);
+	Body.Frame(*Scoped.World);
+	TestFalse(TEXT("With the body hidden the muzzle shows nothing"), MuzzleShows());
+	Hidden->SetVisibility(true);
+	Body.Frame(*Scoped.World);
+	TestTrue(TEXT("Shown again, so is the light"), Lights[0]->IsVisible());
+
 	// Released, or ended by a dodge: the record clears, and the shroud is its own again at once.
 	Send(FSpaceMMOChargeTell());
 	Body.Frame(*Scoped.World);
@@ -1482,11 +1577,101 @@ bool FSpaceMMORifleAChargeGlowsOnTheShroudTest::RunTest(const FString& Parameter
 		*Body.Rifle->GetAttachSocketName().ToString()));
 	TestTrue(TEXT("Ended, the shroud is back to its resting glow"), FMath::IsNearlyEqual(Glow(), SpaceMMO::Rifle::RestingGlow, 0.01));
 	TestTrue(TEXT("Ended, it is its own colour again"), Colour().Equals(RestColour, 0.001f));
+	TestFalse(TEXT("Ended, the muzzle shows nothing"), MuzzleShows());
 
 	// And the rifle stays up as after a shot, rather than dropping to the back between the charge and its bolt.
 	FBody::Skip(*Scoped.World, 5.0f);
 	Body.Frame(*Scoped.World);
 	TestEqual(TEXT("After a charge the rifle stays in the hands as after a shot"), Body.Rifle->GetAttachSocketName(), SpaceMMO::Rifle::HandBone);
+
+	return true;
+}
+
+/*
+ * Task 232: the charge's light at the muzzle, as a rule. Nothing for no charge; growing with the charge in the shroud's
+ * orange, with motes coming in; ice, bigger and pulsing at full with the motes stopped; and dimmed for its owner, who
+ * would otherwise have it over the target beside the crosshair.
+ */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FSpaceMMORifleTheChargeLightsTheMuzzleTest,
+	"SpaceMMO.Rifle.TheChargeLightsTheMuzzle",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSpaceMMORifleTheChargeLightsTheMuzzleTest::RunTest(const FString& Parameters)
+{
+	using namespace SpaceMMO::Rifle;
+
+	const FChargeMuzzle None = ChargeMuzzle(-1.0, 0.0, false);
+	TestTrue(TEXT("No charge, no light"), None.CoreCentimetres == 0.0 && None.HaloCentimetres == 0.0 && !None.bMotes);
+
+	const FChargeMuzzle Low = ChargeMuzzle(0.4, 0.0, false);
+	const FChargeMuzzle High = ChargeMuzzle(0.8, 0.0, false);
+	AddInfo(FString::Printf(TEXT("40%%: core %.1f cm %s, glow %.1f, halo %.1f. 80%%: core %.1f cm, glow %.1f, halo %.1f."),
+		Low.CoreCentimetres, *Low.Core.ToString(), Low.GlowCentimetres, Low.HaloCentimetres, High.CoreCentimetres,
+		High.GlowCentimetres, High.HaloCentimetres));
+	TestTrue(TEXT("It grows with the charge"), High.CoreCentimetres > Low.CoreCentimetres && High.HaloCentimetres > Low.HaloCentimetres);
+	TestTrue(TEXT("And brightens"), High.Core.G > Low.Core.G && High.Glow.R > Low.Glow.R);
+	TestTrue(TEXT("Rising, it is the shroud's orange"), Low.Glow.R > 5.0f * Low.Glow.B && Low.Glow.A > 0.0f);
+	TestTrue(TEXT("The core is white-hot: every channel bright"), Low.Core.B > 1.0f && Low.Core.A == 1.0f);
+	TestTrue(TEXT("Nested: core inside glow inside halo"), Low.CoreCentimetres < Low.GlowCentimetres && Low.GlowCentimetres < Low.HaloCentimetres);
+	TestTrue(TEXT("Rising, the motes come in"), Low.bMotes);
+
+	// Through one trip a mote comes in from its start to the muzzle, and fades in as it leaves.
+	const FVector3d Start = ChargeMote(0, 0.0, false);
+	const FVector3d Late = ChargeMote(0, ChargeMoteSeconds * 0.9, false);
+	TestTrue(TEXT("A mote starts at its distance, unseen"), FMath::IsNearlyEqual(FVector2d(Start.X, Start.Y).Size(), ChargeMoteFromCentimetres, 0.01) && Start.Z == 0.0);
+	TestTrue(TEXT("And ends near the muzzle, seen"), FVector2d(Late.X, Late.Y).Size() < 0.15 * ChargeMoteFromCentimetres && Late.Z == 1.0);
+	TestTrue(TEXT("The six are spread round"), FVector2d(ChargeMote(0, 0.1, false).X, ChargeMote(0, 0.1, false).Y)
+		.Equals(FVector2d(ChargeMote(3, 0.1, false).X, ChargeMote(3, 0.1, false).Y), 1.0) == false);
+
+	double Smallest = 1e9;
+	double Largest = -1e9;
+
+	for (int32 Step = 0; Step < 40; ++Step)
+	{
+		const FChargeMuzzle Full = ChargeMuzzle(1.0, Step / 120.0, false);
+		Smallest = FMath::Min(Smallest, static_cast<double>(Full.Glow.B));
+		Largest = FMath::Max(Largest, static_cast<double>(Full.Glow.B));
+	}
+
+	const FChargeMuzzle Full = ChargeMuzzle(1.0, 0.0, false);
+	TestTrue(TEXT("At full it is ice"), Full.Glow.B > Full.Glow.R);
+	TestTrue(TEXT("At full it is bigger than nearly full"), Full.HaloCentimetres > ChargeMuzzle(0.99, 0.0, false).HaloCentimetres);
+	TestTrue(TEXT("At full the motes stop"), !Full.bMotes);
+
+	// A see-through shell dimmer than the ground behind it can only darken it: the first build's grey discs. Every
+	// shell, for anyone, at any charge and either end of the pulse, is brighter than sunlit ground.
+	const auto Luminance = [](const FLinearColor& In) { return 0.2126 * In.R + 0.7152 * In.G + 0.0722 * In.B; };
+	double Dimmest = 1e9;
+
+	for (const bool bOwner : {false, true})
+	{
+		for (const double Charge : {0.0, 0.13, 0.5, 0.99, 1.0})
+		{
+			for (const double At : {0.0, 0.25 / ChargePulseHertz, 0.75 / ChargePulseHertz})
+			{
+				const FChargeMuzzle Light = ChargeMuzzle(Charge, At, bOwner);
+				Dimmest = FMath::Min(Dimmest, FMath::Min(Luminance(Light.Core), FMath::Min(Luminance(Light.Glow), Luminance(Light.Halo))));
+			}
+		}
+	}
+
+	AddInfo(FString::Printf(TEXT("The dimmest shell anywhere: %.2f, against sunlit ground's %.1f."), Dimmest, SunlitGroundGlow));
+	TestTrue(TEXT("Every shell is brighter than sunlit ground"), Dimmest > SunlitGroundGlow);
+	TestTrue(TEXT("And faint by its opacity: the halo barely covers what is behind it"), Full.Halo.A < 0.1f && Full.Glow.A < 0.3f);
+	TestTrue(TEXT("At full it pulses with the shroud"), Largest - Smallest > 0.5 * ChargePulse * Full.Glow.B);
+
+	// Its owner's: the glow and halo half the size and half as strong, the core as big and half as bright.
+	const FChargeMuzzle Own = ChargeMuzzle(1.0, 0.0, true);
+	AddInfo(FString::Printf(TEXT("Full, others: core %.1f cm, halo %.1f cm, glow %s. Its owner: core %.1f cm, halo %.1f cm, glow %s."),
+		Full.CoreCentimetres, Full.HaloCentimetres, *Full.Glow.ToString(), Own.CoreCentimetres, Own.HaloCentimetres, *Own.Glow.ToString()));
+	TestTrue(TEXT("Its owner's halo is half the size"), FMath::IsNearlyEqual(Own.HaloCentimetres, Full.HaloCentimetres * ChargeMuzzleOwnerSize, 0.01));
+	TestTrue(TEXT("Its owner's glow is dimmed by its opacity"), FMath::IsNearlyEqual(Own.Glow.A, Full.Glow.A * static_cast<float>(ChargeMuzzleOwnerGlow), 0.001f)
+		&& FMath::IsNearlyEqual(Own.Halo.A, Full.Halo.A * static_cast<float>(ChargeMuzzleOwnerGlow), 0.001f));
+	TestTrue(TEXT("Its owner's core is the same size, half as bright"), Own.CoreCentimetres == Full.CoreCentimetres
+		&& FMath::IsNearlyEqual(Own.Core.G, Full.Core.G * static_cast<float>(ChargeMuzzleOwnerCore), 0.001f));
+	TestTrue(TEXT("Its owner's motes come in from half as far"), FMath::IsNearlyEqual(FVector2d(ChargeMote(0, 0.0, true).X,
+		ChargeMote(0, 0.0, true).Y).Size(), ChargeMoteFromCentimetres * ChargeMuzzleOwnerSize, 0.01));
 
 	return true;
 }

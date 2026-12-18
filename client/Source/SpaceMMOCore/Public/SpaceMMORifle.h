@@ -67,6 +67,110 @@ namespace SpaceMMO::Rifle
 		return ChargeGlowRising * Charge;
 	}
 
+	/**
+	 * The charge's light at the muzzle (task 232), the end every target faces: the shroud's glow is behind the muzzle
+	 * and the hands from the front, and at 12 m half and full charge were the same picture. Joe chose it from a mock
+	 * painted on those pictures (18 December, "build it with the dimmed version"). A core, a glow round it and a faint
+	 * halo round that, nested spheres in the prototyping kit's glow, growing with the charge in the shroud's orange,
+	 * with motes drawn in to it; at full the motes stop, it grows a little, turns ice and pulses with the shroud.
+	 * Its owner sees it dimmed -- the glow and halo half the size and half as strong, the core half as bright --
+	 * because from behind the shoulder the whole light covers the target beside the crosshair, and the ring already
+	 * tells the shooter the charge. The mock had a quarter, but it painted over the rifle, which from behind hides
+	 * the core: at a quarter the playtest showed only a white rim, at twice that a small light like the mock's. Sizes are diameters in centimetres; colours are the glow's, linear, the alpha its
+	 * opacity.
+	 *
+	 * <para>
+	 * <strong>Every shell is brighter than the ground behind it, and faint by its opacity, not its colour.</strong> The
+	 * glow is see-through: it draws its colour at its opacity over whatever is behind, so a shell dimmer than that
+	 * can only darken it. The first build took the mock's numbers, which were screen units, and drew grey discs over
+	 * the sand in the playtest's pictures -- 40 % darker inside the halo than out, no colour at all -- with only the
+	 * core, at 2 to 8, showing. The exposure is fixed for a 25 lux sun (SpaceMMOWorldSubsystem), which puts sunlit
+	 * ground near SunlitGroundGlow; the shroud's 8 to 12 and the bolt's 6 were sized against the same scene.
+	 * </para>
+	 */
+	struct FChargeMuzzle
+	{
+		double CoreCentimetres = 0.0;
+		FLinearColor Core = FLinearColor::Transparent;
+		double GlowCentimetres = 0.0;
+		FLinearColor Glow = FLinearColor::Transparent;
+		double HaloCentimetres = 0.0;
+		FLinearColor Halo = FLinearColor::Transparent;
+		bool bMotes = false;
+	};
+
+	/** The shroud's own orange, MI_LaserRifle's GlowColour: the light's colour while it rises. */
+	inline FLinearColor ChargeRisingColour()
+	{
+		return FLinearColor(1.0f, 0.32f, 0.06f, 1.0f);
+	}
+
+	/** Sunlit ground in the glow's units at the game's exposure: about 30 lux on sand, over pi. An estimate; the
+	 * playtest's pictures are the measurement, the halo brighter than the sand round it. */
+	constexpr double SunlitGroundGlow = 5.0;
+
+	constexpr double ChargeMuzzleOwnerSize = 0.5;
+	constexpr double ChargeMuzzleOwnerGlow = 0.5;
+	constexpr double ChargeMuzzleOwnerCore = 0.5;
+
+	/** Motes: how many, how far out they start, how long each takes to come in, and their size. */
+	constexpr int32 ChargeMotes = 6;
+	constexpr double ChargeMoteFromCentimetres = 30.0;
+	constexpr double ChargeMoteSeconds = 0.35;
+	constexpr double ChargeMoteCentimetres = 1.5;
+
+	/** The light at the muzzle for a charge, Seconds into it on the shroud's clock; none (all zero) for no charge. */
+	inline FChargeMuzzle ChargeMuzzle(const double Charge, const double Seconds, const bool bOwner)
+	{
+		FChargeMuzzle Out;
+
+		if (Charge < 0.0)
+		{
+			return Out;
+		}
+
+		const bool bFull = Charge >= 1.0;
+		const double C = FMath::Min(Charge, 1.0);
+		const FLinearColor Colour = bFull ? ChargeFullColour() : ChargeRisingColour();
+		const double Pulse = bFull ? 1.0 + ChargePulse * FMath::Sin(2.0 * UE_DOUBLE_PI * ChargePulseHertz * Seconds) : 1.0;
+		const double Size = bOwner ? ChargeMuzzleOwnerSize : 1.0;
+		// Dimmed by opacity: a shell made darker than the ground would turn grey, as the first build's did.
+		const double Dim = bOwner ? ChargeMuzzleOwnerGlow : 1.0;
+		const auto Lit = [](const FLinearColor& In, const double Bright, const double Alpha)
+		{
+			return FLinearColor(static_cast<float>(In.R * Bright), static_cast<float>(In.G * Bright),
+				static_cast<float>(In.B * Bright), static_cast<float>(Alpha));
+		};
+
+		// The core white-hot, a third of the way to the colour: the mock's, and the bolt's core over its sheath.
+		const FLinearColor CoreColour = FLinearColor::White * 0.65f + Colour * 0.35f;
+		const double Spread = 5.0 + 12.0 * C + (bFull ? 3.0 : 0.0);
+
+		Out.CoreCentimetres = 3.0 + 5.0 * C + (bFull ? 1.0 : 0.0);
+		Out.Core = Lit(CoreColour, (14.0 + 10.0 * C) * Pulse * (bOwner ? ChargeMuzzleOwnerCore : 1.0), 1.0);
+		Out.GlowCentimetres = 2.0 * Spread * Size;
+		Out.Glow = Lit(Colour, (15.0 + 25.0 * C) * Pulse, 0.2 * Dim);
+		Out.HaloCentimetres = 4.0 * Spread * Size;
+		Out.Halo = Lit(Colour, (12.0 + 18.0 * C) * Pulse, 0.06 * Dim);
+		Out.bMotes = !bFull;
+
+		return Out;
+	}
+
+	/**
+	 * Where a mote is, across the barrel from the muzzle in centimetres (X right, Y up), and how faint (its alpha, 0
+	 * to 1): each comes in from ChargeMoteFromCentimetres over ChargeMoteSeconds, curling as it comes, the six spread
+	 * evenly round and through the trip.
+	 */
+	inline FVector3d ChargeMote(const int32 Index, const double Seconds, const bool bOwner)
+	{
+		const double Phase = FMath::Frac(Seconds / ChargeMoteSeconds + static_cast<double>(Index) / ChargeMotes);
+		const double Out = ChargeMoteFromCentimetres * (1.0 - Phase) * (bOwner ? ChargeMuzzleOwnerSize : 1.0);
+		const double Angle = 2.0 * UE_DOUBLE_PI * Index / ChargeMotes + 1.2 * Phase;
+
+		return FVector3d(Out * FMath::Cos(Angle), Out * FMath::Sin(Angle), FMath::Min(1.0, 3.0 * Phase));
+	}
+
 	/** Heat left after cooling for some seconds. */
 	inline double CooledHeat(const double Heat, const double Seconds)
 	{

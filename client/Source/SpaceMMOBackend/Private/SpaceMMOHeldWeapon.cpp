@@ -2,6 +2,7 @@
 
 #include "Animation/AnimSequenceBase.h"
 #include "Components/PointLightComponent.h"
+#include "HAL/IConsoleManager.h"
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "Materials/MaterialInstanceDynamic.h"
@@ -18,6 +19,14 @@ namespace
 	/** The flash's core and the star's points. Linear, over 1 to glow. */
 	const FLinearColor FlashCore(10.0f, 8.5f, 6.5f, 1.0f);
 	const FLinearColor FlashPoints(8.0f, 3.0f, 0.8f, 1.0f);
+
+	/**
+	 * A switch for tuning the charge's light at the muzzle by eye (task 232): multiplies the glow's and halo's colour.
+	 * 1 is SpaceMMO::Rifle::ChargeMuzzle's own; the value in use is said whenever the muzzle starts showing a charge.
+	 */
+	float GChargeMuzzleGain = 1.0f;
+	FAutoConsoleVariableRef CVarChargeMuzzleGain(TEXT("SpaceMMO.ChargeMuzzle.Gain"), GChargeMuzzleGain,
+		TEXT("Multiplies the brightness of the charge light's glow and halo at the rifle's muzzle. 1 is as designed."));
 
 	/** The engine's sphere is 100 units across. */
 	constexpr double SphereUnits = 100.0;
@@ -317,6 +326,122 @@ void USpaceMMOHeldWeapon::ShowMuzzleFlash(const double SinceShot)
 		: 0.0f);
 }
 
+void USpaceMMOHeldWeapon::MakeChargeMuzzle()
+{
+	if (ChargeRoot != nullptr || GetOwner() == nullptr || !DoesSocketExist(SpaceMMO::Rifle::MuzzleSocket))
+	{
+		return;
+	}
+
+	UStaticMesh* const Sphere = LoadObject<UStaticMesh>(nullptr, TEXT("/Engine/BasicShapes/Sphere.Sphere"));
+
+	ChargeRoot = NewObject<USceneComponent>(GetOwner(), TEXT("ChargeMuzzle"));
+	ChargeRoot->SetupAttachment(this, SpaceMMO::Rifle::MuzzleSocket);
+	ChargeRoot->SetVisibility(false, true);
+	ChargeRoot->RegisterComponent();
+
+	const auto Part = [this, Sphere](const int32 SortPriority)
+	{
+		UStaticMeshComponent* const Made = NewObject<UStaticMeshComponent>(GetOwner());
+		Made->SetStaticMesh(Sphere);
+		Made->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+		Made->SetGenerateOverlapEvents(false);
+		Made->SetCastShadow(false);
+		Made->SetupAttachment(ChargeRoot);
+		Made->SetVisibility(false);
+		Made->RegisterComponent();
+		// The core over the glow over the halo, whichever way they are seen.
+		Made->SetTranslucentSortPriority(SortPriority);
+		SpaceMMO::Glow::Apply(Made, FLinearColor::Transparent);
+
+		return Made;
+	};
+
+	ChargeParts.Add(Part(3));
+	ChargeParts.Add(Part(2));
+	ChargeParts.Add(Part(1));
+
+	for (int32 Index = 0; Index < SpaceMMO::Rifle::ChargeMotes; ++Index)
+	{
+		ChargeMotes.Add(Part(2));
+	}
+}
+
+void USpaceMMOHeldWeapon::ShowChargeMuzzle(const double Charge, const double Seconds, const bool bOwner)
+{
+	// In the hands and drawn, as the flash is: first person hides the rifle, and this with it.
+	const bool bShown = Charge >= 0.0 && bInHands && IsVisible() && GetStaticMesh() != nullptr;
+
+	if (bShown)
+	{
+		MakeChargeMuzzle();
+	}
+
+	const int32 Showing = !bShown || ChargeRoot == nullptr ? 0 : bOwner ? 2 : 1;
+
+	if (Showing != ShownMuzzleCharge)
+	{
+		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Held weapon: %s's muzzle %s%s."), *GetNameSafe(GetOwner()),
+			Showing == 2 ? TEXT("gathers a charge, dimmed for its owner") : Showing == 1 ? TEXT("gathers a charge")
+				: TEXT("shows no charge"),
+			Showing != 0 && GChargeMuzzleGain != 1.0f ? *FString::Printf(TEXT(" (gain %.2f)"), GChargeMuzzleGain) : TEXT(""));
+
+		ShownMuzzleCharge = Showing;
+	}
+
+	if (ChargeRoot == nullptr)
+	{
+		return;
+	}
+
+	ChargeRoot->SetVisibility(Showing != 0);
+
+	const SpaceMMO::Rifle::FChargeMuzzle Light = SpaceMMO::Rifle::ChargeMuzzle(Showing != 0 ? Charge : -1.0, Seconds, bOwner);
+	const double Sizes[] = {Light.CoreCentimetres, Light.GlowCentimetres, Light.HaloCentimetres};
+	const auto Gained = [](const FLinearColor& In)
+	{
+		return FLinearColor(In.R * GChargeMuzzleGain, In.G * GChargeMuzzleGain, In.B * GChargeMuzzleGain, In.A);
+	};
+	const FLinearColor Colours[] = {Light.Core, Gained(Light.Glow), Gained(Light.Halo)};
+
+	for (int32 Index = 0; Index < ChargeParts.Num(); ++Index)
+	{
+		UStaticMeshComponent* const Made = ChargeParts[Index];
+
+		Made->SetVisibility(Showing != 0);
+
+		if (Showing != 0)
+		{
+			// Scaled against the muzzle socket's own scale, so a diameter here is centimetres in the world.
+			Made->SetWorldScale3D(FVector(Sizes[Index] / SphereUnits));
+			SpaceMMO::Glow::SetColour(Made, Colours[Index]);
+		}
+	}
+
+	const FLinearColor MoteColour = Charge >= 1.0 ? SpaceMMO::Rifle::ChargeFullColour() : SpaceMMO::Rifle::ChargeRisingColour();
+
+	for (int32 Index = 0; Index < ChargeMotes.Num(); ++Index)
+	{
+		UStaticMeshComponent* const Mote = ChargeMotes[Index];
+		const bool bMote = Showing != 0 && Light.bMotes;
+
+		Mote->SetVisibility(bMote);
+
+		if (bMote)
+		{
+			const FVector3d At = SpaceMMO::Rifle::ChargeMote(Index, Seconds, bOwner);
+			const double Size = SpaceMMO::Rifle::ChargeMoteCentimetres * (bOwner ? SpaceMMO::Rifle::ChargeMuzzleOwnerSize : 1.0);
+
+			// Across the barrel, which is the socket's X.
+			Mote->SetWorldLocation(ChargeRoot->GetComponentLocation() + ChargeRoot->GetRightVector() * At.X
+				+ ChargeRoot->GetUpVector() * At.Y);
+			Mote->SetWorldScale3D(FVector(Size / SphereUnits));
+			SpaceMMO::Glow::SetColour(Mote, FLinearColor(MoteColour.R * 1.5f, MoteColour.G * 1.5f, MoteColour.B * 1.5f,
+				static_cast<float>(At.Z)));
+		}
+	}
+}
+
 bool USpaceMMOHeldWeapon::MuzzleLocation(FVector& OutWorld) const
 {
 	if (GetStaticMesh() == nullptr || !bInHands || !DoesSocketExist(SpaceMMO::Rifle::MuzzleSocket))
@@ -437,6 +562,9 @@ void USpaceMMOHeldWeapon::TickComponent(
 	}
 
 	ShowMuzzleFlash(SinceShot);
+
+	// And at the muzzle, the end a target faces, on the shroud's clock so the two pulse together.
+	ShowChargeMuzzle(Charge, Now * SpaceMMO::ShotEffects::Speed(), Pawn->IsLocallyControlled());
 
 	// Each shot's flare, over the heat steady fire has built up.
 	if (Heat != nullptr)
