@@ -12923,7 +12923,8 @@ shot; at 100 the rifle is overheated for 2 s and starts again at 50. Every numbe
 
 **Split 17 December**, because piercing reworks the trace, which stops at the first person today. **Piece 1, heat**
 (plan 1-3 and 5's arc), built and verified that day; **piece 2, the Focused beam** (plan 1's heavy block is already
-carried; 4, 5's charge ring, 6, and the damage, the scaling and the pierce), not begun.
+carried; 4, 5's charge ring, 6, and the damage, the scaling and the pierce), built the same day but for 6, its look,
+which waits on Joe's choice.
 
 **Piece 1, built 17 December:**
 - *Data*: `weapon.heat` and `weapon.heavy` on items, validated (a restart heat at or above 100 would never fire again; a
@@ -12952,3 +12953,67 @@ waiting on the log between shots, and a picture mid-burst, each left over a seco
 `ClientShotRefused("overheated")` has run only in reasoning); the server's cooldown drop sends nothing, so a guess
 made on a dropped shot stands until the next shot or the lock's end; heat starts cold for a character who rejoins,
 so leaving and coming back ends an overheat early.
+
+**Piece 2, built 17 December** (Joe: "Looks great! Let's move to piece 2", taking the 0.2 s tap to his play):
+- *Rule*: `FSpaceMMOCharge` in `SpaceMMOCharge.h`, with the heavy block as `FSpaceMMOHeavyRates` (replacing
+  `FBackendWeapon`'s five loose fields). A press under 0.2 s is a bolt, fired on the release; longer is the heavy
+  attack. **The charge counts from the press or from when the weapon is next ready, whichever is later** -- the
+  cooldown's end, or an overheat's -- so holding through a cooldown gains nothing. This was decided here, not in the
+  draft: counted from the press, holding every shot 0.5 s through the cooldown made two thirds more damage than tapping (92 a shot to 55)
+  for nothing. Counted this way, charging never beats tapping for damage over time (165 in 2 s at full against 220 for
+  four bolts); it buys burst and the pierce, and costs time. Damage and heat run evenly from a bolt's (55, 8) to the
+  full charge's (165, 25); the pierce is at full only.
+- *Server*: the Fire key's press sends `ServerBeginCharge`, every press, a tap's too, so the server's clock starts at
+  the press; `ServerFire` carries whether the release was the heavy attack, never a time. The server takes the time
+  from the press's arrival to the release's, from the ready moment as above, and counts within 0.1 s of full as full
+  (`FullToleranceSeconds`), so jitter between the two messages cannot cost a player who waited for the ring the pierce.
+  A heavy release with no press on record fires as a bolt, logged. A hit's damage is judged with the charge's weapon
+  damage (`DecideHit`, `HitCreature`). The old path that asks the API to judge (`ServerDecides 0`, to go with task
+  207) does a bolt's damage for a heavy attack, as the API reads the weapon itself; it pierces as the new one does.
+- *Pierce*: `TraceBeam` traces again along the same line with whoever was reached left out (`TraceShot`'s and
+  `NearestCreature`'s `Through`), up to the pierce count, until it reaches nobody or cover or the ground stops it. Each
+  stretch is judged as a hit of its own and logged "pierced through N before"; one bolt is drawn, to the last end.
+- *Owner*: a weapon without a heavy attack still fires on the press. With one, the press is held (`PressFire`,
+  `ReleaseFire`, both bound to Fire); past 0.2 s it says "charging", ends a sprint as a shot does, and is dropped if the
+  player dies or a screen opens. Heat is guessed at the charge's rate; the own bolt pierces at full.
+- *Crosshair*: the charge ring as the mock has it, inside the heat arc: radius 27, 2.5 thick, white filling clockwise
+  from the top over a faint track, ice blue (143, 216, 255) at full with a wider faint ring under it for the glow. Not
+  drawn for the first 0.2 s, so a tap never flashes one.
+- *Console*: `SpaceMMO.HoldFire <seconds>` presses and releases the key that far apart. The driver's state gives
+  `hasHeavy` and `charge`.
+- *Look (plan 6)*: shown to Joe as `docs/wip/232-focused-beam/beam-mock.html` (not committed: `docs/wip` is ignored), over
+  the playtest's side-on capture, with three looks: A an orange beam whose width says the charge; B the same, white and
+  ice blue at full, the ring's colour (Claude's pick); C a fatter bolt until full, a beam only then. Each has a charge
+  tell others see (vents lighting, light gathering at the muzzle), which would need the charge sent to everyone. **Not
+  built until Joe chooses**; the heavy attack draws as a bolt meanwhile.
+
+**Verified 17 December:** `SpaceMMO.Charge.Rule` (the counting, the tolerance, damage and heat along the charge, the
+pierce at full only, and charging never out-damaging tapping, at every 0.05 s of hold) and
+`SpaceMMO.Charge.PierceReachesTheNextInLine` (three people on the test world's planet at 0, 5 and 10 m: a bolt reaches
+the near one, a full charge both, a second pierce nobody more, and a wall between them stops it after the near one).
+Red with the trace no longer leaving out whom it went through, and with the charge counted from the press; the
+parser test reads the heavy block from the API's own JSON. The pierce test's first version stood its people 0.8 m apart,
+not 5 m, by taking the planet to sit at the origin: its wall then stood beyond both and it failed; it measures the
+distances now. Full suite 422 of 422. Playtest `beam` (`--players 3 --races 0 3 3`), with the fire key's own binding
+pressed and released: a tap is a bolt; a 0.9 s hold was timed 0.93 s by the server, 62%, 123 weapon damage and 18.6
+heat, no pierce, hitting B; the ring half full and then full and ice blue in the pictures; a full charge (100%, 165,
+25 heat, pierce 1) hit B and then C 1.4 m behind, one shot, both decided on the server; a 0.6 s hold begun at once after a
+bolt was charged 0.17 s, from the cooldown's end. `fight` and `heat` pass again.
+**The playtest found a fault in the harness**: the driver's `face` aimed at the middle of the target's whole box, which
+for an unarmed character took in its empty held-weapon part, left 54 m off where it was made, and an editor build's
+camera frustum (20 m across, hidden in game). Facing B looked at the sky. Found by having `face` name every part over
+3 m or off-centre (`odd_parts`, kept); the middle is now of drawn parts with size. The fight scenario's armed B had
+hidden it. Also: the driver's `fire` moves the pointer to the screen's centre, which a captured mouse reads as a look;
+`key LeftMouseButton` presses the button with no movement and is what `beam` uses.
+**And its sibling in the game, fixed the same day**: the bar over a person's head and the messages over your own are
+placed by `SpaceMMO::Hud::VisibleBounds`, which skipped the camera's parts but took in the same empty weapon, so the
+bar over any unarmed character was pulled tens of metres off. Two fixes: the held weapon is attached to the body when
+it is made (only hanging a model attached it before), and `VisibleBounds` leaves out parts with nothing in them.
+`SpaceMMO.Hud.AnUnarmedCharactersBoxIsTheirOwn` puts an unarmed character on the test world's planet, moves them 50 m,
+and measures both; with both fixes taken out it read the empty weapon 68 km off and failed all four checks. The beam
+playtest's picture after hitting the unarmed B shows B's name and bar over B's head. Full suite 423 of 423.
+
+**Not covered:** others see nothing of a charge until the release; the charge tell, if chosen, needs it sent. The ring
+on the owner and the server's timing can disagree by the jitter between the two messages (the tolerance covers the
+pierce, not the in-between damage). A dodge does not cancel a charge. A part that is not drawn but has size still counts in `VisibleBounds` (hidden ones were
+left in on purpose: first person hides your own body, and the messages over you are placed by it).

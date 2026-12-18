@@ -69,6 +69,32 @@ namespace
 				UE_LOG(LogSpaceMMOBackend, Warning, TEXT("SpaceMMO.Fire: the possessed pawn cannot fire. On foot?"));
 			}));
 
+	/**
+	 * Holds the fire key from the console: SpaceMMO.HoldFire <seconds> (task 232). The press and the release the key
+	 * makes, the given time apart, so a playtest can charge the heavy attack to a known point.
+	 */
+	FAutoConsoleCommandWithWorldAndArgs GHoldFireCommand(
+		TEXT("SpaceMMO.HoldFire"),
+		TEXT("Presses the fire key and lets it go the given seconds later: a tap under 0.2 s, a charged heavy attack above."),
+		FConsoleCommandWithWorldAndArgsDelegate::CreateLambda(
+			[](const TArray<FString>& Args, UWorld* World)
+			{
+				const APlayerController* Controller = World != nullptr ? World->GetFirstPlayerController() : nullptr;
+				const APawn* Pawn = Controller != nullptr ? Controller->GetPawn() : nullptr;
+				const double Seconds = Args.Num() > 0 ? FCString::Atod(*Args[0]) : 0.0;
+
+				if (USpaceMMOCombatComponent* Combat =
+					Pawn != nullptr ? Pawn->FindComponentByClass<USpaceMMOCombatComponent>() : nullptr)
+				{
+					UE_LOG(LogSpaceMMOBackend, Log, TEXT("SpaceMMO.HoldFire: holding the fire key %.2f s."), Seconds);
+					Combat->HoldFireFor(Seconds);
+
+					return;
+				}
+
+				UE_LOG(LogSpaceMMOBackend, Warning, TEXT("SpaceMMO.HoldFire: the possessed pawn cannot fire. On foot?"));
+			}));
+
 	/** Z from the console: SpaceMMO.DrawWeapon, the same path the key takes (task 230). */
 	FAutoConsoleCommandWithWorld GDrawWeaponCommand(
 		TEXT("SpaceMMO.DrawWeapon"),
@@ -173,6 +199,7 @@ void USpaceMMOCombatComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProper
 	DOREPLIFETIME_CONDITION(USpaceMMOCombatComponent, WeaponRangeMetres, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(USpaceMMOCombatComponent, HeatRates, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(USpaceMMOCombatComponent, HeatState, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(USpaceMMOCombatComponent, HeavyRates, COND_OwnerOnly);
 	DOREPLIFETIME(USpaceMMOCombatComponent, HeldWeaponKey);
 	DOREPLIFETIME(USpaceMMOCombatComponent, LastShotServerSeconds);
 	DOREPLIFETIME(USpaceMMOCombatComponent, ShotAimPitchDegrees);
@@ -261,6 +288,11 @@ void USpaceMMOCombatComponent::BeginPlay()
 	if (World != nullptr && World->GetNetMode() != NM_DedicatedServer && HeldWeapon == nullptr && GetOwner() != nullptr)
 	{
 		HeldWeapon = NewObject<USpaceMMOHeldWeapon>(GetOwner(), TEXT("HeldWeapon"));
+
+		// On the body from the start, as the rifle's own hanging moves it to a bone later: left unattached, an unarmed
+		// character's empty weapon stayed where it was made, and anything measuring the whole character -- the bar
+		// over their head, the playtest's aim -- took in a point 54 m away (task 232).
+		HeldWeapon->SetupAttachment(GetOwner()->GetRootComponent());
 		HeldWeapon->RegisterComponent();
 	}
 }
@@ -378,6 +410,29 @@ void USpaceMMOCombatComponent::TickComponent(
 			{
 				SeenWeaponInstanceId = InWeaponOne;
 				RequestLoadoutRefresh();
+			}
+		}
+	}
+
+	// A press becoming a charge (task 232): said once, and a sprint ends, as a shot ends one. Dropped if the player
+	// dies, or opens a screen, while holding: the click is not the world's any more.
+	if (FirePressedSeconds >= 0.0)
+	{
+		const ASpaceMMOPlayerController* const Controller = OwningController();
+
+		if (bDead || Controller == nullptr || Controller->IsAnyScreenOpen() || !HeavyRates.Has())
+		{
+			CancelCharge(bDead ? TEXT("dead") : TEXT("a screen opened or the weapon changed"));
+		}
+		else if (!bChargeShown && GetWorld()->GetRealTimeSeconds() - FirePressedSeconds >= FSpaceMMOCharge::TapSeconds)
+		{
+			bChargeShown = true;
+
+			UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: charging the heavy attack."));
+
+			if (ASpaceMMOCharacterPawn* const Walker = Cast<ASpaceMMOCharacterPawn>(GetOwner()))
+			{
+				Walker->EndSprintForShot();
 			}
 		}
 	}
@@ -532,7 +587,8 @@ void USpaceMMOCombatComponent::BindInput(UInputComponent* InputComponent)
 		return;
 	}
 
-	InputComponent->BindAction(TEXT("Fire"), IE_Pressed, this, &USpaceMMOCombatComponent::RequestFire);
+	InputComponent->BindAction(TEXT("Fire"), IE_Pressed, this, &USpaceMMOCombatComponent::PressFire);
+	InputComponent->BindAction(TEXT("Fire"), IE_Released, this, &USpaceMMOCombatComponent::ReleaseFire);
 	InputComponent->BindAction(TEXT("DrawWeapon"), IE_Pressed, this, &USpaceMMOCombatComponent::RequestToggleDrawn);
 
 	BoundInput = InputComponent;
@@ -646,6 +702,7 @@ void USpaceMMOCombatComponent::FetchStatus()
 		Self->WeaponCooldownMs = Status.bHasWeapon ? Status.Weapon.CooldownMs : 0;
 		Self->WeaponRangeMetres = Status.bHasWeapon ? Status.Weapon.RangeMetres : 0;
 		Self->HeatRates = Status.bHasWeapon ? Status.Weapon.Heat : FSpaceMMOHeatRates();
+		Self->HeavyRates = Status.bHasWeapon ? Status.Weapon.Heavy : FSpaceMMOHeavyRates();
 		Self->WeaponDamage = Status.bHasWeapon ? Status.Weapon.Damage : 0;
 		Self->WeaponSkillKey = Status.bHasWeapon ? Status.Weapon.SkillKey : FString();
 		Self->HeldWeaponKey = Status.bHasWeapon ? Status.Weapon.ItemKey : FString();
@@ -716,6 +773,124 @@ void USpaceMMOCombatComponent::MarkInCombat(const double ServerNow, const int32 
 
 void USpaceMMOCombatComponent::RequestFire()
 {
+	RequestShot(false, 0.0);
+}
+
+void USpaceMMOCombatComponent::PressFire()
+{
+	const ASpaceMMOPlayerController* const Controller = OwningController();
+
+	// A weapon without a heavy attack fires on the press, as every weapon did before task 232: nothing to wait for.
+	if (!HeavyRates.Has())
+	{
+		RequestFire();
+
+		return;
+	}
+
+	if (Controller == nullptr || !Controller->IsLocalController() || Controller->IsAnyScreenOpen() || bDead)
+	{
+		return;
+	}
+
+	FirePressedSeconds = GetWorld()->GetRealTimeSeconds();
+	bChargeShown = false;
+
+	// Every press, a tap's too: the server's clock for the charge has to start at the press, and a tap's release
+	// clears it again. One small reliable message a click.
+	ServerBeginCharge();
+}
+
+void USpaceMMOCombatComponent::ReleaseFire()
+{
+	if (FirePressedSeconds < 0.0)
+	{
+		return;
+	}
+
+	const double Now = GetWorld()->GetRealTimeSeconds();
+	const double Held = Now - FirePressedSeconds;
+	const double Charge = FSpaceMMOCharge::Fraction(
+		HeavyRates, FSpaceMMOCharge::ChargedSeconds(FirePressedSeconds, ReadyRealSeconds(), Now));
+
+	FirePressedSeconds = -1.0;
+	bChargeShown = false;
+
+	if (Held < FSpaceMMOCharge::TapSeconds)
+	{
+		RequestShot(false, 0.0);
+
+		return;
+	}
+
+	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: heavy attack released after %.2f s held, %.0f%% charged."), Held, Charge * 100.0);
+
+	RequestShot(true, Charge);
+}
+
+void USpaceMMOCombatComponent::HoldFireFor(const double Seconds)
+{
+	UWorld* const World = GetWorld();
+
+	if (World == nullptr)
+	{
+		return;
+	}
+
+	PressFire();
+
+	World->GetTimerManager().SetTimer(HoldFireTimer, this, &USpaceMMOCombatComponent::ReleaseFire,
+		static_cast<float>(FMath::Max(0.01, Seconds)), false);
+}
+
+void USpaceMMOCombatComponent::CancelCharge(const TCHAR* Why)
+{
+	if (FirePressedSeconds >= 0.0)
+	{
+		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: the press was dropped, %s."), Why);
+	}
+
+	FirePressedSeconds = -1.0;
+	bChargeShown = false;
+}
+
+double USpaceMMOCombatComponent::ReadyRealSeconds() const
+{
+	const UWorld* const World = GetWorld();
+	const double Now = World != nullptr ? World->GetRealTimeSeconds() : 0.0;
+
+	double Ready = LastRequestSeconds >= 0.0 ? LastRequestSeconds + WeaponCooldownMs / 1000.0 : -1.0;
+
+	// The lock is on the server's clock; what is left of it is the same on either.
+	if (IsOverheatedNow())
+	{
+		Ready = FMath::Max(Ready, Now + (PredictedHeat.LockedUntilSeconds - ServerNowSeconds()));
+	}
+
+	return Ready;
+}
+
+double USpaceMMOCombatComponent::ChargeNow() const
+{
+	const UWorld* const World = GetWorld();
+
+	if (FirePressedSeconds < 0.0 || World == nullptr || !HeavyRates.Has())
+	{
+		return -1.0;
+	}
+
+	const double Now = World->GetRealTimeSeconds();
+
+	if (Now - FirePressedSeconds < FSpaceMMOCharge::TapSeconds)
+	{
+		return -1.0;
+	}
+
+	return FSpaceMMOCharge::Fraction(HeavyRates, FSpaceMMOCharge::ChargedSeconds(FirePressedSeconds, ReadyRealSeconds(), Now));
+}
+
+void USpaceMMOCombatComponent::RequestShot(const bool bHeavy, const double Charge)
+{
 	ASpaceMMOPlayerController* Controller = OwningController();
 
 	// Never through an open screen: a click on the inventory is a click on the inventory.
@@ -774,7 +949,9 @@ void USpaceMMOCombatComponent::RequestFire()
 	// The heat this shot will add, guessed here so the arc moves on the click; the server's answer replaces it.
 	if (HeatRates.Heats())
 	{
-		PredictedHeat = FSpaceMMOHeat::AfterShot(HeatRates, PredictedHeat, ServerNowSeconds(), HeatRates.PerShot);
+		const double Added = bHeavy ? FSpaceMMOCharge::Heat(HeatRates.PerShot, HeavyRates, Charge) : HeatRates.PerShot;
+
+		PredictedHeat = FSpaceMMOHeat::AfterShot(HeatRates, PredictedHeat, ServerNowSeconds(), Added);
 	}
 
 	const int32 Shot = ++ShotsSent;
@@ -784,10 +961,10 @@ void USpaceMMOCombatComponent::RequestFire()
 	// A burst, not a history: an answer later than this is lost to the log anyway.
 	ShotSentSeconds.Remove(Shot - 32);
 
-	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: shot %d sent."), Shot);
+	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: shot %d sent%s."), Shot, bHeavy ? TEXT(", the heavy attack") : TEXT(""));
 
-	DrawOwnBolt(Aim);
-	ServerFire(Aim, Shot);
+	DrawOwnBolt(Aim, bHeavy ? FSpaceMMOCharge::Pierces(HeavyRates, Charge) : 0);
+	ServerFire(Aim, Shot, bHeavy);
 }
 
 void USpaceMMOCombatComponent::RequestToggleDrawn()
@@ -875,16 +1052,19 @@ double USpaceMMOCombatComponent::MillisecondsSinceSent(const int32 Shot) const
 	return Sent != nullptr ? (FPlatformTime::Seconds() - *Sent) * 1000.0 : -1.0;
 }
 
-void USpaceMMOCombatComponent::DrawOwnBolt(const FVector& AimPointKilometres)
+void USpaceMMOCombatComponent::DrawOwnBolt(const FVector& AimPointKilometres, const int32 Pierces)
 {
 	UWorld* World = GetWorld();
 
-	FTracedShot Traced;
+	TArray<FTracedShot> Stretches;
 
-	if (World == nullptr || !TraceShot(AimPointKilometres, false, Traced))
+	if (World == nullptr || !TraceBeam(AimPointKilometres, false, Pierces, Stretches) || Stretches.IsEmpty())
 	{
 		return;
 	}
+
+	// Drawn as a bolt to wherever it ended, through anyone it pierced, until the beam's own look is approved.
+	const FTracedShot& Traced = Stretches.Last();
 
 	LogCrosshairMiss(Traced.EndKilometres);
 
@@ -976,8 +1156,22 @@ bool USpaceMMOCombatComponent::AimPoint(FVector& OutKilometres) const
 	return true;
 }
 
-void USpaceMMOCombatComponent::ServerFire_Implementation(const FVector AimPointKilometres, const int32 Shot)
+void USpaceMMOCombatComponent::ServerBeginCharge_Implementation()
 {
+	if (GetOwner() == nullptr || !GetOwner()->HasAuthority() || bDead || !HeavyRates.Has())
+	{
+		return;
+	}
+
+	ChargeBeganServerSeconds = ServerNowSeconds();
+}
+
+void USpaceMMOCombatComponent::ServerFire_Implementation(const FVector AimPointKilometres, const int32 Shot, const bool bHeavyAsked)
+{
+	// Whatever this shot was, the press it came from is over (task 232).
+	const double ChargeBegan = ChargeBeganServerSeconds;
+	ChargeBeganServerSeconds = -1.0;
+
 	if (!GetOwner() || !GetOwner()->HasAuthority() || bDead || CharacterId == 0 || WeaponName.IsEmpty())
 	{
 		return;
@@ -999,8 +1193,40 @@ void USpaceMMOCombatComponent::ServerFire_Implementation(const FVector AimPointK
 		return;
 	}
 
+	// The heavy attack's charge (task 232), timed here from the press's message: from the press, or from when the
+	// weapon was next ready -- the cooldown's end, or an overheat's -- if that was later. Measured before this shot
+	// takes the cooldown. A release with no press on record is a basic attack.
+	FShotPower Power;
+	Power.WeaponDamage = WeaponDamage;
+
+	const bool bHeavy = bHeavyAsked && HeavyRates.Has() && ChargeBegan >= 0.0;
+
+	if (bHeavyAsked && !bHeavy)
+	{
+		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: shot %d from character %d came as a heavy attack with no charge begun; fired as a basic one."),
+			Shot, CharacterId);
+	}
+
+	double ChargedSeconds = 0.0;
+
+	if (bHeavy)
+	{
+		const double Ready = FMath::Max(
+			LastShotServerSeconds >= 0.0 ? LastShotServerSeconds + WeaponCooldownMs / 1000.0 : -1.0,
+			HeatState.LockedUntilSeconds);
+
+		ChargedSeconds = FSpaceMMOCharge::ChargedSeconds(ChargeBegan, Ready, Now);
+
+		Power.bHeavy = true;
+		Power.Charge = FSpaceMMOCharge::Fraction(HeavyRates, ChargedSeconds, FSpaceMMOCharge::FullToleranceSeconds);
+		Power.WeaponDamage = FSpaceMMOCharge::Damage(WeaponDamage, HeavyRates, Power.Charge);
+		Power.Pierces = FSpaceMMOCharge::Pierces(HeavyRates, Power.Charge);
+	}
+
 	// Heat (task 232): an overheated weapon does not fire, and the owner is told, since its own screen may have guessed
 	// otherwise for a round trip. Refused before the cooldown is taken, so a refused shot costs nothing.
+	double HeatAdded = 0.0;
+
 	if (HeatRates.Heats())
 	{
 		if (FSpaceMMOHeat::IsOverheated(HeatState, Now))
@@ -1013,7 +1239,8 @@ void USpaceMMOCombatComponent::ServerFire_Implementation(const FVector AimPointK
 			return;
 		}
 
-		HeatState = FSpaceMMOHeat::AfterShot(HeatRates, HeatState, Now, HeatRates.PerShot);
+		HeatAdded = Power.bHeavy ? FSpaceMMOCharge::Heat(HeatRates.PerShot, HeavyRates, Power.Charge) : HeatRates.PerShot;
+		HeatState = FSpaceMMOHeat::AfterShot(HeatRates, HeatState, Now, HeatAdded);
 
 		if (FSpaceMMOHeat::IsOverheated(HeatState, Now))
 		{
@@ -1024,7 +1251,14 @@ void USpaceMMOCombatComponent::ServerFire_Implementation(const FVector AimPointK
 
 	LastShotServerSeconds = Now;
 
-	Fire(AimPointKilometres, Shot, FPlatformTime::Seconds());
+	if (Power.bHeavy)
+	{
+		UE_LOG(LogSpaceMMOBackend, Log,
+			TEXT("Combat: character %d released the heavy attack with shot %d, charged %.2f s (%.0f%%): %d weapon damage, %.1f heat, pierces %d."),
+			CharacterId, Shot, ChargedSeconds, Power.Charge * 100.0, Power.WeaponDamage, HeatAdded, Power.Pierces);
+	}
+
+	Fire(AimPointKilometres, Shot, FPlatformTime::Seconds(), Power);
 }
 
 double USpaceMMOCombatComponent::ClearDistanceMetres(const FVector& FromKilometres, const FVector& Direction,
@@ -1126,8 +1360,8 @@ double USpaceMMOCombatComponent::ClearDistanceMetres(const FVector& FromKilometr
 	return Clear;
 }
 
-bool USpaceMMOCombatComponent::TraceShot(
-	const FVector& AimPointKilometres, const bool bIdentifiedOnly, FTracedShot& Out) const
+bool USpaceMMOCombatComponent::TraceShot(const FVector& AimPointKilometres, const bool bIdentifiedOnly, FTracedShot& Out,
+	const TArray<const UObject*>& Through) const
 {
 	const ASpaceMMOCharacterPawn* Pawn = Cast<ASpaceMMOCharacterPawn>(GetOwner());
 	UWorld* World = GetWorld();
@@ -1172,7 +1406,8 @@ bool USpaceMMOCombatComponent::TraceShot(
 		USpaceMMOCombatComponent* Combat =
 			Other != nullptr && Other != Pawn ? Other->FindComponentByClass<USpaceMMOCombatComponent>() : nullptr;
 
-		if (Combat == nullptr || Combat->bDead || (bIdentifiedOnly && Combat->CharacterId == 0))
+		// Those a piercing shot has already gone through are not in its way again (task 232).
+		if (Combat == nullptr || Combat->bDead || (bIdentifiedOnly && Combat->CharacterId == 0) || Through.Contains(Combat))
 		{
 			continue;
 		}
@@ -1219,7 +1454,7 @@ bool USpaceMMOCombatComponent::TraceShot(
 	// A creature nearer than any person is what it meets (task 218): its body, from the front, as it has no other
 	// zones yet. The weak point is 218's second piece.
 	ASpaceMMOCreatureActor* Creature = nullptr;
-	const double CreatureMetres = NearestCreature(Muzzle, Direction, Range, Creature);
+	const double CreatureMetres = NearestCreature(Muzzle, Direction, Range, Creature, Through);
 	const bool bCreature = CreatureMetres >= 0.0 && (!bMetSomebody || CreatureMetres < Hit.DistanceMetres);
 
 	if (bCreature)
@@ -1253,11 +1488,63 @@ bool USpaceMMOCombatComponent::TraceShot(
 	const int32 Dodged = SpaceMMO::Shot::DodgedBy(Muzzle, Direction, bLanded ? Hit.DistanceMetres : Clear, Dodgers);
 	Out.DodgedByCharacterId = Dodged != INDEX_NONE ? DodgerIds[Dodged] : 0;
 
-	const int32 Through = SpaceMMO::Shot::DodgedBy(Muzzle, Direction, bLanded ? Hit.DistanceMetres : Clear, Spared);
-	Out.SparedCharacterId = Through != INDEX_NONE ? SparedIds[Through] : 0;
+	const int32 SparedIndex = SpaceMMO::Shot::DodgedBy(Muzzle, Direction, bLanded ? Hit.DistanceMetres : Clear, Spared);
+	Out.SparedCharacterId = SparedIndex != INDEX_NONE ? SparedIds[SparedIndex] : 0;
 
 	return true;
 }
+
+const UObject* USpaceMMOCombatComponent::FTracedShot::Reached() const
+{
+	return Target != nullptr ? static_cast<const UObject*>(Target) : static_cast<const UObject*>(Creature);
+}
+
+bool USpaceMMOCombatComponent::TraceBeam(const FVector& AimPointKilometres, const bool bIdentifiedOnly, const int32 Pierces,
+	TArray<FTracedShot>& Out) const
+{
+	TArray<const UObject*> Through;
+
+	for (int32 Stretch = 0; Stretch <= Pierces; ++Stretch)
+	{
+		FTracedShot Traced;
+
+		if (!TraceShot(AimPointKilometres, bIdentifiedOnly, Traced, Through))
+		{
+			break;
+		}
+
+		Out.Add(Traced);
+
+		if (!Traced.bLanded || Traced.Reached() == nullptr)
+		{
+			break;
+		}
+
+		Through.Add(Traced.Reached());
+	}
+
+	return !Out.IsEmpty();
+}
+
+#if WITH_DEV_AUTOMATION_TESTS
+TArray<const UObject*> USpaceMMOCombatComponent::ReachedForTest(const FVector& AimPointKilometres, const int32 Pierces) const
+{
+	TArray<FTracedShot> Stretches;
+	TArray<const UObject*> Reached;
+
+	TraceBeam(AimPointKilometres, false, Pierces, Stretches);
+
+	for (const FTracedShot& Traced : Stretches)
+	{
+		if (Traced.bLanded && Traced.Reached() != nullptr)
+		{
+			Reached.Add(Traced.Reached() == Traced.Target ? static_cast<const UObject*>(Traced.Target->GetOwner()) : Traced.Reached());
+		}
+	}
+
+	return Reached;
+}
+#endif
 
 bool USpaceMMOCombatComponent::MayHurt(const USpaceMMOCombatComponent& Other, const FVector& FromKilometres) const
 {
@@ -1280,24 +1567,37 @@ bool USpaceMMOCombatComponent::MayHurt(const USpaceMMOCombatComponent& Other, co
 		Fight->LastAttack(Other.CharacterId, CharacterId), FDateTime::UtcNow());
 }
 
-void USpaceMMOCombatComponent::Fire(const FVector& AimPointKilometres, const int32 Shot, const double ArrivedSeconds)
+void USpaceMMOCombatComponent::Fire(
+	const FVector& AimPointKilometres, const int32 Shot, const double ArrivedSeconds, const FShotPower& Power)
 {
-	FTracedShot Traced;
+	TArray<FTracedShot> Stretches;
 
-	if (!TraceShot(AimPointKilometres, true, Traced))
+	if (!TraceBeam(AimPointKilometres, true, Power.Pierces, Stretches))
 	{
 		return;
 	}
+
+	const FTracedShot& Last = Stretches.Last();
 
 	// At what angle everyone else draws the rifle up (task 224); when is LastShotServerSeconds, set with the cooldown.
 	if (const ASpaceMMOCharacterPawn* const Shooter = Cast<ASpaceMMOCharacterPawn>(GetOwner()))
 	{
 		ShotAimPitchDegrees = static_cast<float>(SpaceMMO::Rifle::PitchDegrees(
-			Traced.EndKilometres - Traced.MuzzleKilometres, Shooter->GetSurfaceNormal()));
+			Last.EndKilometres - Last.MuzzleKilometres, Shooter->GetSurfaceNormal()));
 	}
 
-	MulticastBolt(Traced.MuzzleKilometres, Traced.EndKilometres, Traced.EndedOn, Traced.EndNormal, Shot);
+	// One bolt, to wherever it ended, through anybody it pierced (task 232); a beam of its own once its look is chosen.
+	MulticastBolt(Last.MuzzleKilometres, Last.EndKilometres, Last.EndedOn, Last.EndNormal, Shot);
 
+	for (int32 Index = 0; Index < Stretches.Num(); ++Index)
+	{
+		FireStretch(Stretches[Index], Shot, ArrivedSeconds, Power, Index);
+	}
+}
+
+void USpaceMMOCombatComponent::FireStretch(const FTracedShot& Traced, const int32 Shot, const double ArrivedSeconds,
+	const FShotPower& Power, const int32 Index)
+{
 	// Named only for a shot that went through them, so the line is a dodge that saved somebody (task 195), or an
 	// ally it may not hurt (218).
 	FString Dodged = Traced.DodgedByCharacterId != 0
@@ -1307,6 +1607,12 @@ void USpaceMMOCombatComponent::Fire(const FVector& AimPointKilometres, const int
 	if (Traced.SparedCharacterId != 0)
 	{
 		Dodged += FString::Printf(TEXT("; it went through character %d, whom it may not hurt"), Traced.SparedCharacterId);
+	}
+
+	// A pierced shot's later stretches say so (task 232), so a log can tell its second hit from another shot's first.
+	if (Index > 0)
+	{
+		Dodged += FString::Printf(TEXT("; pierced through %d before"), Index);
 	}
 
 	if (!Traced.bLanded)
@@ -1321,7 +1627,7 @@ void USpaceMMOCombatComponent::Fire(const FVector& AimPointKilometres, const int
 
 	if (Traced.Creature != nullptr)
 	{
-		HitCreature(Traced, Shot, Dodged);
+		HitCreature(Traced, Shot, Dodged, Power.WeaponDamage);
 
 		return;
 	}
@@ -1357,10 +1663,13 @@ void USpaceMMOCombatComponent::Fire(const FVector& AimPointKilometres, const int
 
 	if (ServerDecidesHits())
 	{
-		DecideHit(Traced, Shot, Fall);
+		DecideHit(Traced, Shot, Fall, Power.WeaponDamage);
 
 		return;
 	}
+
+	// The API's own hit, until task 207 retires it, judges with the weapon's damage as it reads it: a heavy attack does
+	// a basic one's there, and pierces as here.
 
 	Client->HitAsServer(
 		CharacterId,
@@ -1420,7 +1729,8 @@ void USpaceMMOCombatComponent::Fire(const FVector& AimPointKilometres, const int
 		});
 }
 
-void USpaceMMOCombatComponent::DecideHit(const FTracedShot& Traced, const int32 Shot, const ESpaceMMOFall Fall)
+void USpaceMMOCombatComponent::DecideHit(
+	const FTracedShot& Traced, const int32 Shot, const ESpaceMMOFall Fall, const int32 ShotWeaponDamage)
 {
 	USpaceMMOCombatComponent* Target = Traced.Target;
 	UWorld* World = GetWorld();
@@ -1434,8 +1744,12 @@ void USpaceMMOCombatComponent::DecideHit(const FTracedShot& Traced, const int32 
 	const FDateTime UtcNow = FDateTime::UtcNow();
 	const FSystemCoordinate Position(Traced.MuzzleKilometres);
 
+	// The shot's own weapon damage: a heavy attack's at its charge (task 232).
+	FSpaceMMOFighter Shooter = AsFighter();
+	Shooter.WeaponDamage = ShotWeaponDamage;
+
 	const FSpaceMMOJudgedHit Judged = FSpaceMMOFight::Judge(
-		AsFighter(),
+		Shooter,
 		Target->AsFighter(),
 		Fight->GetSpace(),
 		Position,
@@ -1483,7 +1797,7 @@ void USpaceMMOCombatComponent::DecideHit(const FTracedShot& Traced, const int32 
 }
 
 double USpaceMMOCombatComponent::NearestCreature(const FVector& FromKilometres, const FVector& Direction,
-	const double RangeMetres, ASpaceMMOCreatureActor*& OutCreature) const
+	const double RangeMetres, ASpaceMMOCreatureActor*& OutCreature, const TArray<const UObject*>& Through) const
 {
 	OutCreature = nullptr;
 
@@ -1491,6 +1805,11 @@ double USpaceMMOCombatComponent::NearestCreature(const FVector& FromKilometres, 
 
 	for (TActorIterator<ASpaceMMOCreatureActor> It(GetWorld()); It; ++It)
 	{
+		if (Through.Contains(*It))
+		{
+			continue;
+		}
+
 		FVector Back;
 		FVector Front;
 		double Radius = 0.0;
@@ -1514,7 +1833,8 @@ double USpaceMMOCombatComponent::NearestCreature(const FVector& FromKilometres, 
 	return Nearest;
 }
 
-void USpaceMMOCombatComponent::HitCreature(const FTracedShot& Traced, const int32 Shot, const FString& Through)
+void USpaceMMOCombatComponent::HitCreature(
+	const FTracedShot& Traced, const int32 Shot, const FString& Through, const int32 ShotWeaponDamage)
 {
 	ASpaceMMOCreatureActor* const Creature = Traced.Creature;
 
@@ -1535,7 +1855,7 @@ void USpaceMMOCombatComponent::HitCreature(const FTracedShot& Traced, const int3
 		return;
 	}
 
-	const int32 Damage = FSpaceMMOHits::Damage(WeaponDamage, Traced.Hit.Zone, Traced.Hit.Facing);
+	const int32 Damage = FSpaceMMOHits::Damage(ShotWeaponDamage, Traced.Hit.Zone, Traced.Hit.Facing);
 	const FCreatureHitResult Result = Creature->TakeHit(*this, Damage);
 
 	if (Result.Dealt <= 0)

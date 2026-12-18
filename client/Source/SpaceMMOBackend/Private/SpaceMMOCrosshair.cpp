@@ -146,6 +146,7 @@ void USpaceMMOCrosshair::NativeTick(const FGeometry& Geometry, const float Delta
 	StationMarks.Reset();
 	HitFlash = 0.0f;
 	bHeatShown = false;
+	Charge = -1.0f;
 	PulseSeconds = GetWorld() != nullptr ? GetWorld()->GetRealTimeSeconds() : 0.0;
 
 	const APlayerController* const Controller = GetOwningPlayer();
@@ -172,6 +173,10 @@ void USpaceMMOCrosshair::NativeTick(const FGeometry& Geometry, const float Delta
 		bHeatShown = Combat->WeaponHeats() && Cast<ASpaceMMOCharacterPawn>(Pawn) != nullptr && !Combat->IsDead();
 		Heat = static_cast<float>(Combat->HeatNow() / FSpaceMMOHeatRates::Max);
 		bOverheated = Combat->IsOverheatedNow();
+
+		Charge = Cast<ASpaceMMOCharacterPawn>(Pawn) != nullptr && !Combat->IsDead()
+			? static_cast<float>(Combat->ChargeNow())
+			: -1.0f;
 	}
 
 	// Faded while the camera is swung, because mid-orbit the view points somewhere the pawn has no
@@ -482,6 +487,52 @@ int32 USpaceMMOCrosshair::NativePaint(
 				OverheatedFont,
 				ESlateDrawEffect::None,
 				Word);
+		}
+	}
+
+	if (Charge >= 0.0f)
+	{
+		// From the top, clockwise: screen y runs down, so the top is a quarter turn back.
+		const auto RingPoints = [&](const double Fraction)
+		{
+			const int32 Segments = FMath::Max(2, FMath::CeilToInt(48.0 * Fraction));
+			TArray<FVector2D> Points;
+			Points.Reserve(Segments + 1);
+
+			for (int32 Index = 0; Index <= Segments; ++Index)
+			{
+				const double Angle = -UE_HALF_PI + UE_TWO_PI * Fraction * Index / Segments;
+				Points.Add(Centre + FVector2D(FMath::Cos(Angle), FMath::Sin(Angle)) * ChargeRadius);
+			}
+
+			return Points;
+		};
+
+		const bool bFull = Charge >= 1.0f;
+
+		FLinearColor Track = ChargeColour;
+		Track.A = 0.18f * Opacity;
+
+		FSlateDrawElement::MakeLines(
+			Elements, Base, Paint, RingPoints(1.0), ESlateDrawEffect::None, Track, true, ChargeThickness);
+
+		// Full: ice blue, with a faint wider ring under it for the mock's glow.
+		if (bFull)
+		{
+			FLinearColor Glow = ChargeFullColour;
+			Glow.A = 0.3f * Opacity;
+
+			FSlateDrawElement::MakeLines(
+				Elements, Base, Paint, RingPoints(1.0), ESlateDrawEffect::None, Glow, true, ChargeThickness * 3.0f);
+		}
+
+		if (Charge > 0.005f)
+		{
+			FLinearColor Fill = bFull ? ChargeFullColour : ChargeColour;
+			Fill.A = Opacity;
+
+			FSlateDrawElement::MakeLines(Elements, Base + 1, Paint, RingPoints(FMath::Clamp(Charge, 0.0f, 1.0f)),
+				ESlateDrawEffect::None, Fill, true, ChargeThickness);
 		}
 	}
 

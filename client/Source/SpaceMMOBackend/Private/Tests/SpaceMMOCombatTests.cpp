@@ -73,11 +73,11 @@ bool FSpaceMMOCombatReadsTheServersWordsTest::RunTest(const FString& Parameters)
 		TestEqual(TEXT("The drain's delay, in seconds"), Status.Weapon.Heat.DrainDelaySeconds, 1.0f);
 		TestEqual(TEXT("The lock, in seconds"), Status.Weapon.Heat.OverheatSeconds, 2.0f);
 		TestEqual(TEXT("Where it restarts"), Status.Weapon.Heat.RestartAt, 50.0f);
-		TestTrue(TEXT("It has a heavy attack"), Status.Weapon.bHasHeavy);
-		TestEqual(TEXT("A full charge's time"), Status.Weapon.HeavyChargeMs, 1500);
-		TestEqual(TEXT("A full charge's damage"), Status.Weapon.HeavyDamagePercent, 300);
-		TestEqual(TEXT("A full charge's heat"), Status.Weapon.HeavyHeat, 25);
-		TestEqual(TEXT("What it pierces"), Status.Weapon.HeavyPierces, 1);
+		TestTrue(TEXT("It has a heavy attack"), Status.Weapon.Heavy.Has());
+		TestEqual(TEXT("A full charge's time, in seconds"), Status.Weapon.Heavy.ChargeSeconds, 1.5f);
+		TestEqual(TEXT("A full charge's damage"), Status.Weapon.Heavy.DamagePercent, 300);
+		TestEqual(TEXT("A full charge's heat"), Status.Weapon.Heavy.Heat, 25.0f);
+		TestEqual(TEXT("What it pierces"), Status.Weapon.Heavy.Pierces, 1);
 	}
 
 	FBackendCombatStatus Older;
@@ -86,7 +86,7 @@ bool FSpaceMMOCombatReadsTheServersWordsTest::RunTest(const FString& Parameters)
 	{
 		TestTrue(TEXT("Its weapon is still a weapon"), Older.bHasWeapon);
 		TestFalse(TEXT("but does not heat"), Older.Weapon.Heat.Heats());
-		TestFalse(TEXT("and has no heavy attack"), Older.Weapon.bHasHeavy);
+		TestFalse(TEXT("and has no heavy attack"), Older.Weapon.Heavy.Has());
 	}
 
 	FBackendCombatStatus Hurt;

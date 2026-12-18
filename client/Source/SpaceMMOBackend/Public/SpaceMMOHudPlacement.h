@@ -22,7 +22,8 @@ namespace SpaceMMO::Hud
 	 * non-colliding components must count, because these meshes are deliberately collisionless and a
 	 * label belongs where a thing appears rather than where it can be bumped into; and visualisation
 	 * components must not, because every <c>UCameraComponent</c> registers a
-	 * <c>DrawFrustumComponent</c> outside shipping builds and a frustum is a 10 m box.
+	 * <c>DrawFrustumComponent</c> outside shipping builds and a frustum is a 10 m box. Nor do parts with
+	 * nothing in them, which are a point wherever they happen to be (task 232).
 	 *
 	 * Falls back to the actor's own location with no extent when nothing drawable is found, rather
 	 * than the zero box at the world origin that <c>GetActorBounds</c> returns (Actor.cpp:2267) —

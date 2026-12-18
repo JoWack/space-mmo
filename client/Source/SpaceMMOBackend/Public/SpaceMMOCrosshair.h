@@ -127,6 +127,22 @@ public:
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "SpaceMMO|Crosshair")
 	FSlateFontInfo OverheatedFont;
 
+	/**
+	 * The heavy attack's charge (task 232), as Joe approved in 231's mock: a white ring round the crosshair, inside the
+	 * heat's arc, filling clockwise from the top over the charge, ice blue once full. Not drawn for a tap.
+	 */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "SpaceMMO|Crosshair")
+	float ChargeRadius = 27.0f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "SpaceMMO|Crosshair")
+	float ChargeThickness = 2.5f;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "SpaceMMO|Crosshair")
+	FLinearColor ChargeColour = FLinearColor::White;
+
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "SpaceMMO|Crosshair")
+	FLinearColor ChargeFullColour = FLinearColor::FromSRGBColor(FColor(143, 216, 255));
+
 protected:
 	virtual void NativeTick(const FGeometry& Geometry, float DeltaSeconds) override;
 
@@ -182,6 +198,9 @@ private:
 	/** Its heat now, 0 to 1, and whether it is overheated. */
 	float Heat = 0.0f;
 	bool bOverheated = false;
+
+	/** The heavy attack's charge now, 0 to 1; negative while nothing is charging. */
+	float Charge = -1.0f;
 
 	/** Real seconds, for the overheated arc's pulse. */
 	double PulseSeconds = 0.0;

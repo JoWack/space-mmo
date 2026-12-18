@@ -271,7 +271,18 @@ namespace
 	/** The middle of what is drawn, which is what a person aims at; an actor's own location is its feet. */
 	FVector MiddleOf(const AActor* Actor)
 	{
-		const FBox Box = Actor->GetComponentsBoundingBox(/* bNonColliding */ true);
+		// Only what is drawn and has size (task 232): an editor build's camera frustum, hidden in game and 20 m across,
+		// and an unarmed character's empty held weapon, left 54 m off where it was made, each count in the actor's
+		// whole box -- whose middle was then 27 m from an unarmed body, and facing it looked at the sky.
+		FBox Box(ForceInit);
+
+		Actor->ForEachComponent<UPrimitiveComponent>(false, [&Box](const UPrimitiveComponent* Part)
+		{
+			if (Part->IsRegistered() && Part->IsVisible() && !Part->bHiddenInGame && Part->Bounds.BoxExtent.GetMax() > 1.0)
+			{
+				Box += Part->Bounds.GetBox();
+			}
+		});
 
 		return Box.IsValid ? Box.GetCenter() : Actor->GetActorLocation();
 	}
@@ -576,6 +587,8 @@ bool USpaceMMOPlaytestDriver::StepState()
 			Me->SetBoolField(TEXT("heats"), Combat->WeaponHeats());
 			Me->SetNumberField(TEXT("heat"), Combat->HeatNow());
 			Me->SetBoolField(TEXT("overheated"), Combat->IsOverheatedNow());
+			Me->SetBoolField(TEXT("hasHeavy"), Combat->HasHeavyAttack());
+			Me->SetNumberField(TEXT("charge"), Combat->ChargeNow());
 		}
 
 		if (const USpaceMMODockingComponent* const Docking = Pawn->FindComponentByClass<USpaceMMODockingComponent>())
@@ -812,6 +825,32 @@ bool USpaceMMOPlaytestDriver::StepGoto(const double DeltaSeconds, const bool bWa
 
 	Reply->SetNumberField(TEXT("metres"), Metres);
 	Reply->SetNumberField(TEXT("turn"), Turn);
+
+	// What the aim is at, when it is not the body: any part of the target more than 3 m across, or centred more than
+	// 3 m from it, is what pulled the middle away (task 232's beam playtest: the camera pitched to the sky).
+	if (!bWalk && Frames == 0)
+	{
+		TArray<TSharedPtr<FJsonValue>> Odd;
+
+		Target->ForEachComponent<UPrimitiveComponent>(false, [&](const UPrimitiveComponent* Part)
+		{
+			if (!Part->IsRegistered())
+			{
+				return;
+			}
+
+			const FBoxSphereBounds Bounds = Part->Bounds;
+			const double Away = (Bounds.Origin - Target->GetActorLocation()).Size() / 100.0;
+
+			if (Bounds.BoxExtent.GetMax() > 150.0 || Away > 3.0)
+			{
+				Odd.Add(MakeShared<FJsonValueString>(FString::Printf(TEXT("%s (%s): %.1f m across, centred %.1f m off"),
+					*Part->GetName(), *Part->GetClass()->GetName(), Bounds.BoxExtent.GetMax() * 2.0 / 100.0, Away)));
+			}
+		});
+
+		Reply->SetArrayField(TEXT("odd_parts"), Odd);
+	}
 
 	if (Frames == 0)
 	{

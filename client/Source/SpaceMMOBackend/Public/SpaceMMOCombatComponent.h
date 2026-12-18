@@ -150,8 +150,30 @@ public:
 
 	int32 GetCharacterId() const { return CharacterId; }
 
-	/** Fires, if the owning player may. Bound to the Fire action; also SpaceMMO.Fire in the console. */
+	/** A basic attack, if the owning player may: SpaceMMO.Fire in the console, and a tap of the Fire key. */
 	void RequestFire();
+
+	/**
+	 * The Fire key going down (task 232). A weapon without a heavy attack fires now, as before. One with one waits for
+	 * the release: under FSpaceMMOCharge::TapSeconds it is a basic attack, longer the heavy attack. The server is told
+	 * now, so it times the charge itself.
+	 */
+	void PressFire();
+
+	/** And coming up: the basic attack or the heavy one, whichever the hold was. */
+	void ReleaseFire();
+
+	/** Presses Fire now and lets it go Seconds later, the keys' own path: SpaceMMO.HoldFire, for playtests. */
+	void HoldFireFor(double Seconds);
+
+	/**
+	 * The owner's charge now, nothing to one, for the ring round the crosshair; negative while nothing is charging,
+	 * which includes the first TapSeconds of a press, so a tap never shows a ring.
+	 */
+	double ChargeNow() const;
+
+	/** Whether the weapon in hand has a heavy attack (task 232); known to its owner and the server. */
+	bool HasHeavyAttack() const { return HeavyRates.Has(); }
 
 	/**
 	 * Z (task 230): stows the weapon if it is up, draws it if not, as this player sees it now. Shown at once here and
@@ -214,6 +236,11 @@ public:
 	 */
 	static int32 WholeStaminaToReport(double SpentTotal, double Reported);
 
+#if WITH_DEV_AUTOMATION_TESTS
+	/** For the tests (task 232): whom a shot at the aim point reaches, nearest first, through up to Pierces people. */
+	TArray<const UObject*> ReachedForTest(const FVector& AimPointKilometres, int32 Pierces) const;
+#endif
+
 #if !UE_BUILD_SHIPPING
 	/**
 	 * SpaceMMOLookPanels Combat and Dead: sample numbers to look at the HUD with, no server needed -- health at a
@@ -240,9 +267,17 @@ protected:
 	virtual void TickComponent(
 		float DeltaTime, ELevelTick TickType, FActorComponentTickFunction* ThisTickFunction) override;
 
-	/** @param Shot The client's number for it, so every machine's log names the same shot (task 198). */
+	/**
+	 * @param Shot The client's number for it, so every machine's log names the same shot (task 198).
+	 * @param bHeavy The heavy attack, released (task 232): charged for as long as the server has timed it since
+	 *   ServerBeginCharge, never for a time the client says.
+	 */
 	UFUNCTION(Server, Reliable)
-	void ServerFire(FVector AimPointKilometres, int32 Shot);
+	void ServerFire(FVector AimPointKilometres, int32 Shot, bool bHeavy);
+
+	/** The Fire key went down, on a weapon with a heavy attack: the server's charge clock starts here (task 232). */
+	UFUNCTION(Server, Reliable)
+	void ServerBeginCharge();
 
 	UFUNCTION(Server, Reliable)
 	void ServerRespawn();
@@ -325,6 +360,10 @@ protected:
 	/** How Weapon 1 heats (task 232), to its owner, who draws the heat; all zero for a weapon without heat. */
 	UPROPERTY(Replicated)
 	FSpaceMMOHeatRates HeatRates;
+
+	/** Weapon 1's heavy attack (task 232), to its owner, who draws the charge; a charge time of zero for none. */
+	UPROPERTY(Replicated)
+	FSpaceMMOHeavyRates HeavyRates;
 
 	/** Its heat, decided here and sent to the owner after every shot: a curve the owner reads by the server's clock. */
 	UPROPERTY(ReplicatedUsing = OnRep_HeatState)
@@ -410,6 +449,24 @@ private:
 		 * way. 0 for nobody.
 		 */
 		int32 SparedCharacterId = 0;
+
+		/** Whom it reached, character or creature, or nobody: what a piercing shot goes through next time. */
+		const UObject* Reached() const;
+	};
+
+	/** What a shot carries (task 232): a basic attack's, or a heavy attack's at its charge. */
+	struct FShotPower
+	{
+		/** The weapon damage each hit is judged with, before zone and facing. */
+		int32 WeaponDamage = 0;
+
+		/** How many people it goes through. */
+		int32 Pierces = 0;
+
+		/** Its charge, nothing to one; nothing for a basic attack. */
+		double Charge = 0.0;
+
+		bool bHeavy = false;
 	};
 
 	/**
@@ -418,10 +475,33 @@ private:
 	 * @param bIdentifiedOnly Server: only characters the API knows. A client cannot tell, since the id is not sent,
 	 *   and does not need to: its answer only draws a bolt.
 	 */
-	bool TraceShot(const FVector& AimPointKilometres, bool bIdentifiedOnly, FTracedShot& Out) const;
+	bool TraceShot(const FVector& AimPointKilometres, bool bIdentifiedOnly, FTracedShot& Out,
+		const TArray<const UObject*>& Through = TArray<const UObject*>()) const;
+
+	/**
+	 * The shot, through up to Pierces people (task 232): one traced stretch for each, each from the muzzle along the
+	 * same line with those already reached left out, until one reaches nobody or cover or the ground stops it. A
+	 * stretch per person reached, and a last that reached nobody if that is how it ended.
+	 */
+	bool TraceBeam(const FVector& AimPointKilometres, bool bIdentifiedOnly, int32 Pierces, TArray<FTracedShot>& Out) const;
 
 	/** Server: the shot, from the owner's chest towards where they aimed. */
-	void Fire(const FVector& AimPointKilometres, int32 Shot, double ArrivedSeconds);
+	void Fire(const FVector& AimPointKilometres, int32 Shot, double ArrivedSeconds, const FShotPower& Power);
+
+	/** Server: one stretch of it, the Index-th: what it reached, judged; or where it stopped, said. */
+	void FireStretch(const FTracedShot& Traced, int32 Shot, double ArrivedSeconds, const FShotPower& Power, int32 Index);
+
+	/**
+	 * Client: fires the basic attack or the heavy one at Charge, if the owning player may now: the cooldown, heat and
+	 * open screens as RequestFire always asked.
+	 */
+	void RequestShot(bool bHeavy, double Charge);
+
+	/** Client, real seconds: when the weapon is next ready to fire, by this machine's account; the past if it is. */
+	double ReadyRealSeconds() const;
+
+	/** Client: forgets a press, the ring with it. */
+	void CancelCharge(const TCHAR* Why);
 
 	/** Client: the shooter's own bolt, on the click rather than a round trip later (task 198). */
 	/**
@@ -431,7 +511,7 @@ private:
 	 */
 	void LogCrosshairMiss(const FVector& BoltEndKilometres) const;
 
-	void DrawOwnBolt(const FVector& AimPointKilometres);
+	void DrawOwnBolt(const FVector& AimPointKilometres, int32 Pierces);
 
 	/** Milliseconds since this client sent a shot, for the log; negative when it is no longer remembered. */
 	double MillisecondsSinceSent(int32 Shot) const;
@@ -447,7 +527,7 @@ private:
 	 * Server: decides and applies a traced hit here, by the rules ported from the API, and puts it in the next report
 	 * (ADR-0018, task 205). The shooter sees it in this server's next update rather than after a transaction.
 	 */
-	void DecideHit(const FTracedShot& Traced, int32 Shot, ESpaceMMOFall Fall);
+	void DecideHit(const FTracedShot& Traced, int32 Shot, ESpaceMMOFall Fall, int32 ShotWeaponDamage);
 
 	/** Server: this character as the rules see them now. */
 	struct FSpaceMMOFighter AsFighter() const;
@@ -461,14 +541,14 @@ private:
 	void Die(const FString& Killer, int32 KillerCharacterId, ESpaceMMOFall Fall);
 
 	/** Server: a shot that reached a creature (task 218), judged here whether or not hits on characters are. */
-	void HitCreature(const FTracedShot& Traced, int32 Shot, const FString& Through);
+	void HitCreature(const FTracedShot& Traced, int32 Shot, const FString& Through, int32 ShotWeaponDamage);
 
 	/**
 	 * Every creature a shot from here might meet, as a capsule lying along it, nearest first along Direction: the
 	 * distance to the first, in metres, or negative for none. Which one, if any, in OutCreature.
 	 */
 	double NearestCreature(const FVector& FromKilometres, const FVector& Direction, double RangeMetres,
-		class ASpaceMMOCreatureActor*& OutCreature) const;
+		class ASpaceMMOCreatureActor*& OutCreature, const TArray<const UObject*>& Through = TArray<const UObject*>()) const;
 
 	/**
 	 * Whether this one's shot, fired from there, may hurt the other at all; someone it may not does not stop it
@@ -489,6 +569,18 @@ private:
 	int32 CharacterId = 0;
 
 	double LastRequestSeconds = -1.0;
+
+	/** Client, real seconds: when the Fire key went down on a weapon with a heavy attack; negative when it is up. */
+	double FirePressedSeconds = -1.0;
+
+	/** Client: whether this press has become a charge yet, said once. */
+	bool bChargeShown = false;
+
+	/** Client: SpaceMMO.HoldFire's release. */
+	FTimerHandle HoldFireTimer;
+
+	/** Server: when the owner's ServerBeginCharge arrived, by the server's clock; negative for none outstanding. */
+	double ChargeBeganServerSeconds = -1.0;
 
 	/** Client: the last shot's number. Numbered from 1 for each pawn. */
 	int32 ShotsSent = 0;

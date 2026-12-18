@@ -52,7 +52,10 @@ namespace SpaceMMO::Hud
 		Actor->ForEachComponent<UPrimitiveComponent>(false,
 			[&Box](const UPrimitiveComponent* Primitive)
 			{
-				if (Primitive->IsRegistered() && !Primitive->IsEditorOnly())
+				// Nor what has nothing in it (task 232): an unarmed character's held weapon is an empty mesh, and
+				// before it was attached to the body it stayed where it was made, 54 m off in one playtest, and
+				// a box taking it in put the bar over that character's head 27 m away.
+				if (Primitive->IsRegistered() && !Primitive->IsEditorOnly() && Primitive->Bounds.BoxExtent.GetMax() > 0.0)
 				{
 					Box += Primitive->Bounds.GetBox();
 				}

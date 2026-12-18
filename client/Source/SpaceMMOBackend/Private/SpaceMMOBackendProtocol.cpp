@@ -1729,17 +1729,15 @@ bool FSpaceMMOBackendProtocol::ParseCombatStatus(const FString& Json, FBackendCo
 
 		const TSharedPtr<FJsonObject>* HeavyObject = nullptr;
 
-		OutStatus.Weapon.bHasHeavy =
-			W->TryGetObjectField(TEXT("heavy"), HeavyObject) && HeavyObject != nullptr && HeavyObject->IsValid();
-
-		if (OutStatus.Weapon.bHasHeavy)
+		if (W->TryGetObjectField(TEXT("heavy"), HeavyObject) && HeavyObject != nullptr && HeavyObject->IsValid())
 		{
 			const TSharedPtr<FJsonObject>& V = *HeavyObject;
+			FSpaceMMOHeavyRates& Heavy = OutStatus.Weapon.Heavy;
 
-			OutStatus.Weapon.HeavyChargeMs = ReadInt64(V, TEXT("chargeMs"), Number) ? static_cast<int32>(Number) : 0;
-			OutStatus.Weapon.HeavyDamagePercent = ReadInt64(V, TEXT("damagePercent"), Number) ? static_cast<int32>(Number) : 0;
-			OutStatus.Weapon.HeavyHeat = ReadInt64(V, TEXT("heat"), Number) ? static_cast<int32>(Number) : 0;
-			OutStatus.Weapon.HeavyPierces = ReadInt64(V, TEXT("pierces"), Number) ? static_cast<int32>(Number) : 0;
+			Heavy.ChargeSeconds = ReadInt64(V, TEXT("chargeMs"), Number) ? Number / 1000.0f : 0.0f;
+			Heavy.DamagePercent = ReadInt64(V, TEXT("damagePercent"), Number) ? static_cast<int32>(Number) : 100;
+			Heavy.Heat = ReadInt64(V, TEXT("heat"), Number) ? static_cast<float>(Number) : 0.0f;
+			Heavy.Pierces = ReadInt64(V, TEXT("pierces"), Number) ? static_cast<int32>(Number) : 0;
 		}
 	}
 

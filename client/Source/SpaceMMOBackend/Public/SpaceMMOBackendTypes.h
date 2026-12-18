@@ -2,6 +2,7 @@
 
 #include "CoreMinimal.h"
 #include "SpaceMMOCoordinates.h"
+#include "SpaceMMOCharge.h"
 #include "SpaceMMOHeat.h"
 #include "SpaceMMOBackendTypes.generated.h"
 
@@ -1414,20 +1415,8 @@ struct SPACEMMOBACKEND_API FBackendWeapon
 	/** How it heats (task 232); every rate zero for a weapon without heat. */
 	FSpaceMMOHeatRates Heat;
 
-	/** Whether it has a heavy attack (task 232): the click held. The four below are zero without one. */
-	bool bHasHeavy = false;
-
-	/** How long a full charge takes. */
-	int32 HeavyChargeMs = 0;
-
-	/** A full charge's damage, in percent of a basic attack's. */
-	int32 HeavyDamagePercent = 0;
-
-	/** What a full charge adds to the heat. */
-	int32 HeavyHeat = 0;
-
-	/** How many targets a full charge goes through before the one it stops in. */
-	int32 HeavyPierces = 0;
+	/** Its heavy attack (task 232), the click held; a charge time of zero for a weapon without one. */
+	FSpaceMMOHeavyRates Heavy;
 };
 
 /** An attack on record, as a game server a character joins is told of it (task 205). */
