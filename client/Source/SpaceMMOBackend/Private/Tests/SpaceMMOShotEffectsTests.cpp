@@ -12,6 +12,7 @@
 #include "NiagaraSystem.h"
 #include "SpaceMMOBoltActor.h"
 #include "SpaceMMOCombatComponent.h"
+#include "SpaceMMOGlow.h"
 #include "SpaceMMOPlanetActor.h"
 #include "SpaceMMOPlanetTerrain.h"
 #include "SpaceMMORenderOrigin.h"
@@ -481,6 +482,179 @@ bool FSpaceMMOShotEffectsLandingsTest::RunTest(const FString& Parameters)
 		}
 
 		TestTrue(TEXT("The last shot's scorch is kept"), IsValid(Bolts.Last()) && Bolts.Last()->GetScorch() != nullptr);
+	}
+
+	return true;
+}
+
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FSpaceMMOShotEffectsBeamTest,
+	"SpaceMMO.ShotEffects.BeamLooks",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+/*
+ * Task 232: the Focused beam as Joe chose it, "ice at full", read off the parts as they are drawn: there at once, as wide
+ * as its charge, fading to a thread and gone; orange short of full and ice at full, on the part where the material reads
+ * it; and a burst out of the far side of anybody it went through.
+ */
+bool FSpaceMMOShotEffectsBeamTest::RunTest(const FString& Parameters)
+{
+	using namespace SpaceMMOShotEffectsTests;
+
+	// The look in one byte: a full charge must come back as exactly one, or the ice never shows on others' screens.
+	TestFalse(TEXT("A bolt's look is no beam"), ASpaceMMOBoltActor::IsBeamLook(ASpaceMMOBoltActor::PackLook(false, 1.0)));
+	TestTrue(TEXT("A heavy attack's is, even at no charge"), ASpaceMMOBoltActor::IsBeamLook(ASpaceMMOBoltActor::PackLook(true, 0.0)));
+	TestEqual(TEXT("A full charge arrives as exactly one"), ASpaceMMOBoltActor::BeamChargeOf(ASpaceMMOBoltActor::PackLook(true, 1.0)), 1.0f);
+	TestTrue(TEXT("A half charge as a half"),
+		FMath::IsNearlyEqual(ASpaceMMOBoltActor::BeamChargeOf(ASpaceMMOBoltActor::PackLook(true, 0.5)), 0.5f, 0.005f));
+	TestTrue(TEXT("Nearly full is not full"), ASpaceMMOBoltActor::BeamChargeOf(ASpaceMMOBoltActor::PackLook(true, 0.99)) < 1.0f);
+
+	FScopedWorld Scoped;
+	UWorld& World = *Scoped.World;
+	const ASpaceMMOPlanetActor* const Planet = Scoped.Planet();
+	const USpaceMMORenderOriginSubsystem* const Origin = World.GetSubsystem<USpaceMMORenderOriginSubsystem>();
+
+	if (!TestNotNull(TEXT("The world has its planet"), Planet) || !TestNotNull(TEXT("And a render origin"), Origin))
+	{
+		return false;
+	}
+
+	const FSpot At = Spot(*Planet);
+	const FSystemCoordinate Start(At.Ground.Kilometres + (At.Up * 1.5 - At.Across * 30.0) / 1000.0);
+	const FVector StartWorld = Origin->ToWorldLocation(Start);
+	const FVector EndWorld = Origin->ToWorldLocation(At.Ground);
+	const FVector Direction = (EndWorld - StartWorld).GetSafeNormal();
+	const double LengthCentimetres = FVector::Dist(StartWorld, EndWorld);
+
+	auto Spawn = [&World]()
+	{
+		FActorSpawnParameters Params;
+		Params.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
+
+		return World.SpawnActor<ASpaceMMOBoltActor>(Params);
+	};
+
+	// The colour on the part itself, where the glow material reads it (SpaceMMOGlow).
+	auto ColourOn = [](const UStaticMeshComponent* Part)
+	{
+		const TArray<float>& Data = Part->GetCustomPrimitiveData().Data;
+		const int32 At = SpaceMMO::Glow::ColourIndex;
+
+		return Data.Num() >= At + 4 ? FLinearColor(Data[At], Data[At + 1], Data[At + 2], Data[At + 3]) : FLinearColor::Black;
+	};
+
+	auto Across = [](const UStaticMeshComponent* Part) { return Part->GetRelativeScale3D().X * 100.0; };
+	auto Along = [](const UStaticMeshComponent* Part) { return Part->GetRelativeScale3D().Z * 100.0; };
+
+	// Half charged, into the ground 30 m off: orange, 13 cm round 3, the whole way at once.
+	{
+		ASpaceMMOBoltActor* const Beam = Spawn();
+
+		if (!TestNotNull(TEXT("A beam spawns"), Beam))
+		{
+			return false;
+		}
+
+		Beam->LaunchBeam(Start, At.Ground, ESpaceMMOBoltEnd::Ground, At.Up, At.Up, 0.5f, {});
+
+		TestTrue(TEXT("It is there"), Run(World, Beam, 0.005));
+		TestTrue(TEXT("It is a beam"), Beam->IsBeam());
+		TestTrue(TEXT("It has landed already: a beam does not fly"), Beam->HasLanded());
+		TestTrue(TEXT("Its landing flashes at once"), Beam->IsFlashing());
+		TestTrue(TEXT("Its glow is drawn"), Beam->GetStreak()->IsVisible());
+		TestTrue(TEXT("Its core is drawn"), Beam->GetCore()->IsVisible());
+
+		AddInfo(FString::Printf(TEXT("Half charge: %.1f cm across round a %.1f cm core, %.1f m long of %.1f m; colour %s."),
+			Across(Beam->GetStreak()), Across(Beam->GetCore()), Along(Beam->GetStreak()) / 100.0, LengthCentimetres / 100.0,
+			*ColourOn(Beam->GetStreak()).ToString()));
+
+		TestTrue(TEXT("The whole way from the muzzle to the end"),
+			FMath::IsNearlyEqual(Along(Beam->GetStreak()), LengthCentimetres, 1.0));
+		TestTrue(TEXT("Laid along the shot"), FVector::DotProduct(Beam->GetStreak()->GetUpVector(), Direction) > 0.999);
+		TestTrue(TEXT("Its middle halfway"),
+			FVector::Dist(Beam->GetStreak()->GetComponentLocation(), (StartWorld + EndWorld) * 0.5) < 1.0);
+		TestTrue(TEXT("13 cm of glow at half charge"), FMath::IsNearlyEqual(Across(Beam->GetStreak()), 13.0, 0.1));
+		TestTrue(TEXT("Round a 3 cm core"), FMath::IsNearlyEqual(Across(Beam->GetCore()), 3.0, 0.1));
+
+		const FLinearColor Glow = ColourOn(Beam->GetStreak());
+		TestTrue(*FString::Printf(TEXT("Orange on the part short of full (%s)"), *Glow.ToString()), Glow.R > Glow.G && Glow.G > Glow.B);
+		TestTrue(TEXT("Faint at its edge"), Glow.A > 0.2f && Glow.A < 0.4f);
+		TestTrue(TEXT("Brighter within, half as wide"), Beam->GetInner()->IsVisible()
+			&& FMath::IsNearlyEqual(Across(Beam->GetInner()), 6.5, 0.1) && ColourOn(Beam->GetInner()).A > 0.5f);
+
+		TestTrue(TEXT("Still there at 0.2 s"), Run(World, Beam, 0.2));
+		TestTrue(*FString::Printf(TEXT("thinner (%.1f cm)"), Across(Beam->GetStreak())), Across(Beam->GetStreak()) < 10.0);
+		TestTrue(TEXT("and fainter"), ColourOn(Beam->GetStreak()).A < 0.15f);
+
+		TestTrue(TEXT("Still there at 0.4 s"), Run(World, Beam, 0.2));
+		TestFalse(TEXT("Its core gone"), Beam->GetCore()->IsVisible());
+		TestFalse(TEXT("and its inner glow"), Beam->GetInner()->IsVisible());
+		TestTrue(TEXT("A thread left"), Beam->GetStreak()->IsVisible() && Across(Beam->GetStreak()) < 2.0);
+
+		TestTrue(TEXT("The scorch keeps it at 0.6 s"), Run(World, Beam, 0.2));
+		TestFalse(TEXT("but the beam is gone"), Beam->GetStreak()->IsVisible());
+		Beam->Destroy();
+	}
+
+	// Full, through somebody 15 m along into somebody at the end: ice, 18 cm round 4, and a burst out of the first.
+	{
+		ASpaceMMOBoltActor* const Beam = Spawn();
+
+		if (!TestNotNull(TEXT("A full beam spawns"), Beam))
+		{
+			return false;
+		}
+
+		const FSystemCoordinate In((Start.Kilometres + At.Ground.Kilometres) * 0.5);
+		const FVector InWorld = Origin->ToWorldLocation(In);
+
+		Beam->LaunchBeam(Start, At.Ground, ESpaceMMOBoltEnd::Somebody, -Direction, At.Up, 1.0f, {In});
+
+		TestTrue(TEXT("It is there"), Run(World, Beam, 0.005));
+		TestTrue(TEXT("18 cm of glow at full"), FMath::IsNearlyEqual(Across(Beam->GetStreak()), 18.0, 0.1));
+		TestTrue(TEXT("Round a 4 cm core"), FMath::IsNearlyEqual(Across(Beam->GetCore()), 4.0, 0.1));
+
+		const FLinearColor Glow = ColourOn(Beam->GetStreak());
+		const FLinearColor Core = ColourOn(Beam->GetCore());
+		AddInfo(FString::Printf(TEXT("Full charge: glow %s, core %s."), *Glow.ToString(), *Core.ToString()));
+		TestTrue(*FString::Printf(TEXT("Ice on the part at full (%s)"), *Glow.ToString()), Glow.B > Glow.G && Glow.G > Glow.R);
+		TestTrue(TEXT("Round a white core, a little cool"), Core.B >= Core.R && Core.R > 5.0f);
+
+		if (TestEqual(TEXT("One exit flash"), Beam->GetExitFlashes().Num(), 1))
+		{
+			const UStaticMeshComponent* const Exit = Beam->GetExitFlashes()[0];
+			const FVector Expected = InWorld + Direction * ASpaceMMOBoltActor::ExitDepthCentimetres;
+
+			TestTrue(TEXT("Flashing"), Exit->IsVisible());
+			TestTrue(*FString::Printf(TEXT("A body's depth past where it went in (%.1f cm off)"),
+				FVector::Dist(Exit->GetComponentLocation(), Expected)), FVector::Dist(Exit->GetComponentLocation(), Expected) < 1.0);
+		}
+
+		TestEqual(TEXT("And its sparks"), Beam->GetExitSparks().Num(), 1);
+
+		const double FlashAcross = Beam->GetFlash()->Bounds.BoxExtent.GetMax() * 2.0;
+		TestTrue(*FString::Printf(TEXT("A full charge's landing flash is larger than a bolt's, still under 60 cm (%.1f)"), FlashAcross),
+			Beam->GetFlash()->GetRelativeScale3D().X * 100.0 > 0.4 * 30.0 && FlashAcross < 60.0);
+
+		TestTrue(TEXT("Flashes over by 0.3 s"), Run(World, Beam, 0.3));
+		TestFalse(TEXT("The landing's"), Beam->IsFlashing());
+		TestFalse(TEXT("The exit's"), Beam->GetExitFlashes()[0]->IsVisible());
+
+		TestFalse(TEXT("Gone once the sparks are, nothing left to keep it"), Run(World, Beam, 0.5));
+	}
+
+	// Out through somebody into open air: no landing, but the beam and the exit are still drawn, and then it goes.
+	{
+		ASpaceMMOBoltActor* const Beam = Spawn();
+		const FSystemCoordinate In((Start.Kilometres + At.Ground.Kilometres) * 0.5);
+
+		Beam->LaunchBeam(Start, At.Ground, ESpaceMMOBoltEnd::Air, FVector::ZeroVector, At.Up, 1.0f, {In});
+
+		TestTrue(TEXT("Into the air, it is still drawn"), Run(World, Beam, 0.005));
+		TestTrue(TEXT("its glow"), Beam->GetStreak()->IsVisible());
+		TestFalse(TEXT("with no landing flash"), Beam->IsFlashing());
+		TestEqual(TEXT("but the exit"), Beam->GetExitFlashes().Num(), 1);
+		TestFalse(TEXT("And gone by a second"), Run(World, Beam, 1.0));
 	}
 
 	return true;

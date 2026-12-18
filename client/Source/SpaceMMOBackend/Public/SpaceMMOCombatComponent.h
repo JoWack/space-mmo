@@ -292,10 +292,13 @@ protected:
 	/**
 	 * Draws a bolt everywhere but on the shooter's own screen, which drew it on the click (task 198): from the muzzle
 	 * to wherever it stopped, and its landing on what it stopped on (task 224), facing out along EndNormal.
+	 *
+	 * Look is ASpaceMMOBoltActor::PackLook's: a bolt, or the heavy attack's beam and its charge (task 232), which went
+	 * into each of ThroughKilometres on its way, the people it pierced.
 	 */
 	UFUNCTION(NetMulticast, Unreliable)
 	void MulticastBolt(FVector StartKilometres, FVector EndKilometres, ESpaceMMOBoltEnd EndedOn,
-		FVector_NetQuantizeNormal EndNormal, int32 Shot);
+		FVector_NetQuantizeNormal EndNormal, int32 Shot, uint8 Look, const TArray<FVector>& ThroughKilometres);
 
 	UFUNCTION(Client, Reliable)
 	void ClientHitConfirmed(
@@ -511,7 +514,12 @@ private:
 	 */
 	void LogCrosshairMiss(const FVector& BoltEndKilometres) const;
 
-	void DrawOwnBolt(const FVector& AimPointKilometres, int32 Pierces);
+	/** Look as MulticastBolt's: a bolt, or the beam at a charge. */
+	void DrawOwnBolt(const FVector& AimPointKilometres, int32 Pierces, uint8 Look);
+
+	/** Spawns the bolt or the beam on this machine, from the ends of a traced shot and where it went through anybody. */
+	void SpawnShotLook(const FVector& StartKilometres, const FVector& EndKilometres, ESpaceMMOBoltEnd EndedOn,
+		const FVector& EndNormal, uint8 Look, const TArray<FVector>& ThroughKilometres);
 
 	/** Milliseconds since this client sent a shot, for the log; negative when it is no longer remembered. */
 	double MillisecondsSinceSent(int32 Shot) const;

@@ -963,7 +963,7 @@ void USpaceMMOCombatComponent::RequestShot(const bool bHeavy, const double Charg
 
 	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: shot %d sent%s."), Shot, bHeavy ? TEXT(", the heavy attack") : TEXT(""));
 
-	DrawOwnBolt(Aim, bHeavy ? FSpaceMMOCharge::Pierces(HeavyRates, Charge) : 0);
+	DrawOwnBolt(Aim, bHeavy ? FSpaceMMOCharge::Pierces(HeavyRates, Charge) : 0, ASpaceMMOBoltActor::PackLook(bHeavy, Charge));
 	ServerFire(Aim, Shot, bHeavy);
 }
 
@@ -1052,7 +1052,7 @@ double USpaceMMOCombatComponent::MillisecondsSinceSent(const int32 Shot) const
 	return Sent != nullptr ? (FPlatformTime::Seconds() - *Sent) * 1000.0 : -1.0;
 }
 
-void USpaceMMOCombatComponent::DrawOwnBolt(const FVector& AimPointKilometres, const int32 Pierces)
+void USpaceMMOCombatComponent::DrawOwnBolt(const FVector& AimPointKilometres, const int32 Pierces, const uint8 Look)
 {
 	UWorld* World = GetWorld();
 
@@ -1063,22 +1063,57 @@ void USpaceMMOCombatComponent::DrawOwnBolt(const FVector& AimPointKilometres, co
 		return;
 	}
 
-	// Drawn as a bolt to wherever it ended, through anyone it pierced, until the beam's own look is approved.
+	// To wherever it ended, through anyone it pierced.
 	const FTracedShot& Traced = Stretches.Last();
 
 	LogCrosshairMiss(Traced.EndKilometres);
 
+	TArray<FVector> Through;
+
+	for (int32 Index = 0; Index + 1 < Stretches.Num(); ++Index)
+	{
+		Through.Add(Stretches[Index].EndKilometres);
+	}
+
+	SpawnShotLook(Traced.MuzzleKilometres, Traced.EndKilometres, Traced.EndedOn, Traced.EndNormal, Look, Through);
+}
+
+void USpaceMMOCombatComponent::SpawnShotLook(const FVector& StartKilometres, const FVector& EndKilometres,
+	const ESpaceMMOBoltEnd EndedOn, const FVector& EndNormal, const uint8 Look, const TArray<FVector>& ThroughKilometres)
+{
+	UWorld* const World = GetWorld();
+
 	FActorSpawnParameters Spawn;
 	Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
 
-	if (ASpaceMMOBoltActor* Bolt = World->SpawnActor<ASpaceMMOBoltActor>(Spawn))
-	{
-		const ASpaceMMOCharacterPawn* const Shooter = Cast<ASpaceMMOCharacterPawn>(GetOwner());
+	ASpaceMMOBoltActor* const Bolt = World != nullptr ? World->SpawnActor<ASpaceMMOBoltActor>(Spawn) : nullptr;
 
-		Bolt->Launch(FSystemCoordinate(BoltStartKilometres(Traced.MuzzleKilometres)),
-			FSystemCoordinate(Traced.EndKilometres), Traced.EndedOn, Traced.EndNormal,
-			Shooter != nullptr ? Shooter->GetSurfaceNormal() : FVector::UpVector);
+	if (Bolt == nullptr)
+	{
+		return;
 	}
+
+	// The planet's up a bolt's length away is the shooter's, to well under a degree.
+	const ASpaceMMOCharacterPawn* const Shooter = Cast<ASpaceMMOCharacterPawn>(GetOwner());
+	const FVector Up = Shooter != nullptr ? Shooter->GetSurfaceNormal() : FVector::UpVector;
+	const FSystemCoordinate Start(BoltStartKilometres(StartKilometres));
+
+	if (!ASpaceMMOBoltActor::IsBeamLook(Look))
+	{
+		Bolt->Launch(Start, FSystemCoordinate(EndKilometres), EndedOn, EndNormal, Up);
+
+		return;
+	}
+
+	TArray<FSystemCoordinate> Through;
+
+	for (const FVector& In : ThroughKilometres)
+	{
+		Through.Add(FSystemCoordinate(In));
+	}
+
+	Bolt->LaunchBeam(Start, FSystemCoordinate(EndKilometres), EndedOn, EndNormal, Up,
+		ASpaceMMOBoltActor::BeamChargeOf(Look), Through);
 }
 
 bool USpaceMMOCombatComponent::AimPoint(FVector& OutKilometres) const
@@ -1586,8 +1621,16 @@ void USpaceMMOCombatComponent::Fire(
 			Last.EndKilometres - Last.MuzzleKilometres, Shooter->GetSurfaceNormal()));
 	}
 
-	// One bolt, to wherever it ended, through anybody it pierced (task 232); a beam of its own once its look is chosen.
-	MulticastBolt(Last.MuzzleKilometres, Last.EndKilometres, Last.EndedOn, Last.EndNormal, Shot);
+	// One bolt or beam, to wherever it ended, through anybody it pierced (task 232).
+	TArray<FVector> Through;
+
+	for (int32 Index = 0; Index + 1 < Stretches.Num(); ++Index)
+	{
+		Through.Add(Stretches[Index].EndKilometres);
+	}
+
+	MulticastBolt(Last.MuzzleKilometres, Last.EndKilometres, Last.EndedOn, Last.EndNormal, Shot,
+		ASpaceMMOBoltActor::PackLook(Power.bHeavy, Power.Charge), Through);
 
 	for (int32 Index = 0; Index < Stretches.Num(); ++Index)
 	{
@@ -1975,7 +2018,8 @@ void USpaceMMOCombatComponent::Die(const FString& Killer, const int32 KillerChar
 }
 
 void USpaceMMOCombatComponent::MulticastBolt_Implementation(const FVector StartKilometres, const FVector EndKilometres,
-	const ESpaceMMOBoltEnd EndedOn, const FVector_NetQuantizeNormal EndNormal, const int32 Shot)
+	const ESpaceMMOBoltEnd EndedOn, const FVector_NetQuantizeNormal EndNormal, const int32 Shot, const uint8 Look,
+	const TArray<FVector>& ThroughKilometres)
 {
 	UWorld* World = GetWorld();
 
@@ -2001,17 +2045,7 @@ void USpaceMMOCombatComponent::MulticastBolt_Implementation(const FVector StartK
 		HeldWeapon->Fired();
 	}
 
-	FActorSpawnParameters Spawn;
-	Spawn.SpawnCollisionHandlingOverride = ESpawnActorCollisionHandlingMethod::AlwaysSpawn;
-
-	if (ASpaceMMOBoltActor* Bolt = World->SpawnActor<ASpaceMMOBoltActor>(Spawn))
-	{
-		// The planet's up a bolt's length away is the shooter's, to well under a degree.
-		const ASpaceMMOCharacterPawn* const Shooter = Cast<ASpaceMMOCharacterPawn>(GetOwner());
-
-		Bolt->Launch(FSystemCoordinate(BoltStartKilometres(StartKilometres)), FSystemCoordinate(EndKilometres), EndedOn,
-			EndNormal, Shooter != nullptr ? Shooter->GetSurfaceNormal() : FVector::UpVector);
-	}
+	SpawnShotLook(StartKilometres, EndKilometres, EndedOn, EndNormal, Look, ThroughKilometres);
 }
 
 void USpaceMMOCombatComponent::ClientHitConfirmed_Implementation(

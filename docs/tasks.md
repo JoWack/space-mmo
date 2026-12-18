@@ -12923,8 +12923,8 @@ shot; at 100 the rifle is overheated for 2 s and starts again at 50. Every numbe
 
 **Split 17 December**, because piercing reworks the trace, which stops at the first person today. **Piece 1, heat**
 (plan 1-3 and 5's arc), built and verified that day; **piece 2, the Focused beam** (plan 1's heavy block is already
-carried; 4, 5's charge ring, 6, and the damage, the scaling and the pierce), built the same day but for 6, its look,
-which waits on Joe's choice.
+carried; 4, 5's charge ring, 6, and the damage, the scaling and the pierce), built the same day, and 6, its look, once
+Joe chose it.
 
 **Piece 1, built 17 December:**
 - *Data*: `weapon.heat` and `weapon.heavy` on items, validated (a restart heat at or above 100 would never fire again; a
@@ -12984,8 +12984,18 @@ so leaving and coming back ends an overheat early.
 - *Look (plan 6)*: shown to Joe as `docs/wip/232-focused-beam/beam-mock.html` (not committed: `docs/wip` is ignored), over
   the playtest's side-on capture, with three looks: A an orange beam whose width says the charge; B the same, white and
   ice blue at full, the ring's colour (Claude's pick); C a fatter bolt until full, a beam only then. Each has a charge
-  tell others see (vents lighting, light gathering at the muzzle), which would need the charge sent to everyone. **Not
-  built until Joe chooses**; the heavy attack draws as a bolt meanwhile.
+  tell others see (vents lighting, light gathering at the muzzle), which would need the charge sent to everyone.
+  **Joe chose B** ("Go with the ice-at-full beam", 17 December), and it is built in `ASpaceMMOBoltActor` (`LaunchBeam`):
+  there at once from the muzzle to the end, 8 to 18 cm of glow round a 2 to 4 cm core by charge, bright 0.06 s, thinned
+  and faded by 0.3 s, a 1.5 cm thread till 0.5 s; orange (the bolt's colour) short of full, ice (linear 1.7, 4.2, 6.0) round
+  a cool white core at full; its landing flash larger and longer with charge; and out of the far side of each person it
+  pierced, a smaller flash and sparks thrown on along it, 30 cm past where it went in (`ExitDepthCentimetres`: the trace
+  knows where a shot goes in, not out, so this is a picture of the far side, not a measure of it). The multicast carries
+  the look in one byte (`PackLook`: 0 a bolt, else the charge, a full charge arriving as exactly one) and where it went
+  into each person pierced. **Changed after the first picture**: one glow at 0.6 opacity right across drew, from beside
+  the beam, as a flat tube with hard edges; it is now 0.3 at its full width round an inner glow half as wide at 0.6, so the
+  edge falls off in steps, and that read as light in the second. The charge tell was not part of the choice and is not
+  built.
 
 **Verified 17 December:** `SpaceMMO.Charge.Rule` (the counting, the tolerance, damage and heat along the charge, the
 pierce at full only, and charging never out-damaging tapping, at every 0.05 s of hold) and
@@ -13012,6 +13022,16 @@ it is made (only hanging a model attached it before), and `VisibleBounds` leaves
 `SpaceMMO.Hud.AnUnarmedCharactersBoxIsTheirOwn` puts an unarmed character on the test world's planet, moves them 50 m,
 and measures both; with both fixes taken out it read the empty weapon 68 km off and failed all four checks. The beam
 playtest's picture after hitting the unarmed B shows B's name and bar over B's head. Full suite 423 of 423.
+
+**The look, verified 17 December:** `SpaceMMO.ShotEffects.BeamLooks` reads the beam off its parts as they tick: the look's
+byte round trip (a full charge exactly one, 0.99 not), there and landed at once, the whole length laid along the shot,
+13 cm round 3 at half charge and 18 round 4 at full, orange and then ice in the colour on the part where the glow material
+reads it, thinner and fainter at 0.2 s, a thread alone at 0.4 s and nothing at 0.6 s, the exit's flash a body's depth
+past where it went in, with sparks, and a beam out through somebody into open air drawn and then gone. Red with the beam
+always orange and with it flying like a bolt. Full suite 424 of 424. Playtest `beam` now ends with the look slowed
+twenty-five times (`SpaceMMO.ShotEffects.Speed 0.04` on every machine): a full charge drawn "in ice, out through 1" on
+A's, B's and C's machines alike, from their own logs, and a part charge "in orange"; pictures from A behind the shooter
+and from C beside the line.
 
 **Not covered:** others see nothing of a charge until the release; the charge tell, if chosen, needs it sent. The ring
 on the owner and the server's timing can disagree by the jitter between the two messages (the tolerance covers the

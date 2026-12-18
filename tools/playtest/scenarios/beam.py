@@ -11,7 +11,9 @@ where a picture has to be taken mid-charge:
 - a part charge is timed by the server, and its damage and heat are a part of the way to the full charge's;
 - the ring round the crosshair fills, and is full at 1.5 s;
 - a full charge goes through B and hits C with the same shot;
-- a press during the cooldown charges only from the cooldown's end.
+- a press during the cooldown charges only from the cooldown's end;
+- the beam's look, Joe's "ice at full" (17 December): slowed with SpaceMMO.ShotEffects.Speed so a picture catches it,
+  ice at a full charge and orange at a part one, drawn so on B's and C's machines too, from the multicast.
 """
 
 import re
@@ -182,3 +184,33 @@ def run(t):
     t.check("a hold begun in the cooldown is still a heavy attack", bool(early), lines(r"Combat: [^\n]*", since)[-3:])
     if early:
         t.check(f"charged only from the cooldown's end: {early[0][2]} s of 0.6 held", float(early[0][2]) <= 0.4, early[0])
+
+    # The look (task 232, plan 6), slowed twenty-five times on every machine so the pictures catch a beam that is bright
+    # for 0.06 s. Each machine logs what it drew: the others' lines are the multicast carrying the charge.
+    def client_log(p):
+        return playtest.read_log(playtest.LOGS / f"Playtest{p.name}.log")
+
+    for p in (t.A, t.B, t.C):
+        p.console("SpaceMMO.ShotEffects.Speed 0.04")
+    t.A.face(f"player:{b_name}")
+    t.A.do("wait", seconds=3)
+
+    for name, hold, colour in (("beam-full", 1.9, "in ice"), ("beam-half", 0.95, "in orange")):
+        drew = {p.name: len(client_log(p)) for p in (t.A, t.B, t.C)}
+        since = mark()
+        t.A.console(f"SpaceMMO.HoldFire {hold}")
+        released = t.A.until(lambda s: lines(RELEASED, since) or None, 4)
+        t.shot("A", name)
+        t.shot("C", f"{name}-seen-by-C")
+        pattern = r"Beam: (\d+)% charged, (in \w+), [\d.]+ m to ([^,]+), out through (\d+)"
+        for p in (t.A, t.B, t.C):
+            seen = p.until(lambda s: re.findall(pattern, client_log(p)[drew[p.name]:]) or None, 3)
+            t.check(f"{name}: {p.name}'s machine drew it {colour}", bool(seen) and seen[0][1] == colour, seen)
+        if released and name == "beam-full":
+            t.check("out through B on A's screen", re.findall(pattern, client_log(t.A)[drew["A"]:])[:1] != []
+                    and re.findall(pattern, client_log(t.A)[drew["A"]:])[0][3] == "1",
+                    re.findall(pattern, client_log(t.A)[drew["A"]:]))
+        t.A.do("wait", seconds=2.5)
+
+    for p in (t.A, t.B, t.C):
+        p.console("SpaceMMO.ShotEffects.Speed 1")

@@ -23,6 +23,34 @@ namespace
 	/** The streak's middle, and the flash's first instant: white, a little warm. */
 	const FLinearColor WhiteHot(10.0f, 8.5f, 6.5f, 1.0f);
 
+	/**
+	 * A full charge's beam (task 232): the crosshair ring's ice blue at full, sRGB (143, 216, 255), in linear and lifted
+	 * to the bolt's brightness so it glows as hard; and its core, white a little cool rather than warm.
+	 */
+	const FLinearColor IceColour(1.7f, 4.2f, 6.0f, 1.0f);
+	const FLinearColor IceWhite(8.5f, 9.5f, 10.0f, 1.0f);
+
+	/**
+	 * At its brightest the beam's glow is this opaque, and its inner glow, half as wide, this: one 18 cm tube at 0.6 read
+	 * as a pipe close up, not light.
+	 */
+	constexpr float BeamSheathOpacity = 0.3f;
+	constexpr float BeamInnerOpacity = 0.6f;
+	constexpr double BeamInnerScale = 0.5;
+
+	/** Its thread, once the beam has faded: a line about this wide, this faint at first. */
+	constexpr double ThreadCentimetres = 1.5;
+	constexpr float ThreadOpacity = 0.25f;
+
+	/** An exit's flash against the landing's. */
+	constexpr double ExitFlashScale = 0.75;
+
+	/** A colour dimmed by Brightness, with Opacity for its alpha. */
+	FLinearColor Dimmed(const FLinearColor& Colour, const float Brightness, const float Opacity)
+	{
+		return FLinearColor(Colour.R * Brightness, Colour.G * Brightness, Colour.B * Brightness, Opacity);
+	}
+
 	/** The engine's cylinder is 100 units tall and 100 across. */
 	constexpr double MeshUnits = 100.0;
 
@@ -110,11 +138,60 @@ ASpaceMMOBoltActor::ASpaceMMOBoltActor()
 	// Inside the streak, so drawn after it, or the streak's glow would cover it from some angles and not others.
 	Core = MakePart(this, TEXT("Core"), Cylinder.Object);
 	Core->SetupAttachment(Root);
-	Core->SetTranslucentSortPriority(1);
+	Core->SetTranslucentSortPriority(2);
+
+	// Between the two, for a beam only.
+	Inner = MakePart(this, TEXT("Inner"), Cylinder.Object);
+	Inner->SetupAttachment(Root);
+	Inner->SetTranslucentSortPriority(1);
+	Inner->SetVisibility(false);
 
 	Flash = MakePart(this, TEXT("Flash"), Sphere.Object);
 	Flash->SetupAttachment(Root);
 	Flash->SetVisibility(false);
+}
+
+uint8 ASpaceMMOBoltActor::PackLook(const bool bBeam, const double Charge)
+{
+	return bBeam ? static_cast<uint8>(1 + FMath::RoundToInt(FMath::Clamp(Charge, 0.0, 1.0) * 254.0)) : 0;
+}
+
+float ASpaceMMOBoltActor::BeamChargeOf(const uint8 Look)
+{
+	return Look == 0 ? -1.0f : static_cast<float>(Look - 1) / 254.0f;
+}
+
+FLinearColor ASpaceMMOBoltActor::GetShotColour() const
+{
+	return IsBeam() && BeamCharge >= 1.0f ? IceColour : BoltColour;
+}
+
+double ASpaceMMOBoltActor::FlashLifeSeconds() const
+{
+	return FlashSeconds + (IsBeam() ? 0.08 * BeamCharge : 0.0);
+}
+
+double ASpaceMMOBoltActor::FlashSizeCentimetres() const
+{
+	return FlashCentimetres * (IsBeam() ? 1.0 + BeamCharge : 1.0);
+}
+
+void ASpaceMMOBoltActor::LaunchBeam(const FSystemCoordinate& Start, const FSystemCoordinate& End,
+	const ESpaceMMOBoltEnd InEndedOn, const FVector& Normal, const FVector& Up, const float Charge,
+	const TArray<FSystemCoordinate>& Through)
+{
+	BeamCharge = FMath::Clamp(Charge, 0.0f, 1.0f);
+
+	const FVector Direction = (End.Kilometres - Start.Kilometres).GetSafeNormal();
+
+	ExitPositions.Reset();
+
+	for (const FSystemCoordinate& In : Through)
+	{
+		ExitPositions.Add(FSystemCoordinate(In.Kilometres + Direction * ExitDepthCentimetres / 100000.0));
+	}
+
+	Launch(Start, End, InEndedOn, Normal, Up);
 }
 
 void ASpaceMMOBoltActor::Launch(const FSystemCoordinate& Start, const FSystemCoordinate& End, const ESpaceMMOBoltEnd InEndedOn,
@@ -132,8 +209,9 @@ void ASpaceMMOBoltActor::Launch(const FSystemCoordinate& Start, const FSystemCoo
 
 	// The prototyping kit's glow, unlit and translucent. Its colour goes on the part, where the material reads it: set on
 	// a material instance, as it was from 194 until 19 October, it was ignored and the bolt drew grey-white (SpaceMMOGlow).
-	SpaceMMO::Glow::Apply(Streak, BoltColour);
-	SpaceMMO::Glow::Apply(Core, WhiteHot);
+	SpaceMMO::Glow::Apply(Streak, GetShotColour());
+	SpaceMMO::Glow::Apply(Inner, GetShotColour());
+	SpaceMMO::Glow::Apply(Core, IsBeam() && BeamCharge >= 1.0f ? IceWhite : WhiteHot);
 	SpaceMMO::Glow::Apply(Flash, WhiteHot);
 
 	Place();
@@ -141,12 +219,13 @@ void ASpaceMMOBoltActor::Launch(const FSystemCoordinate& Start, const FSystemCoo
 
 double ASpaceMMOBoltActor::SinceLanded() const
 {
-	return Elapsed - LengthMetres / SpeedMetresPerSecond;
+	// A beam is there at once: it lands as it is fired.
+	return Elapsed - (IsBeam() ? 0.0 : LengthMetres / SpeedMetresPerSecond);
 }
 
 bool ASpaceMMOBoltActor::IsFlashing() const
 {
-	return bLanded && EndedOn != ESpaceMMOBoltEnd::Air && SinceLanded() < FlashSeconds;
+	return bLanded && EndedOn != ESpaceMMOBoltEnd::Air && SinceLanded() < FlashLifeSeconds();
 }
 
 void ASpaceMMOBoltActor::Tick(const float DeltaSeconds)
@@ -162,7 +241,14 @@ void ASpaceMMOBoltActor::Tick(const float DeltaSeconds)
 
 	// Niagara keeps its own clock, so the slow-down is handed to it too: without this the sparks and dust were over
 	// at full speed while the rest crawled, and a slowed picture showed none of them (14 December).
-	for (UNiagaraComponent* const Burst : {Sparks.Get(), Dust.Get()})
+	TArray<UNiagaraComponent*, TInlineAllocator<4>> Bursts{Sparks.Get(), Dust.Get()};
+
+	for (UNiagaraComponent* const Exit : ExitSparks)
+	{
+		Bursts.Add(Exit);
+	}
+
+	for (UNiagaraComponent* const Burst : Bursts)
 	{
 		if (Burst != nullptr)
 		{
@@ -179,11 +265,17 @@ void ASpaceMMOBoltActor::Tick(const float DeltaSeconds)
 			EndScorch();
 		}
 
-		const bool bBusy = EndedOn != ESpaceMMOBoltEnd::Air
-			&& (Since < FlashSeconds
+		const bool bLandingBusy = EndedOn != ESpaceMMOBoltEnd::Air
+			&& (Since < FlashLifeSeconds()
 				|| (Sparks != nullptr && Since < SparksSeconds)
 				|| (Dust != nullptr && Since < DustSeconds)
 				|| Scorch != nullptr);
+
+		// A beam is drawn until its thread is gone, and its exits until their sparks are, whatever it ended on.
+		const bool bBeamBusy = IsBeam()
+			&& (Since < BeamThreadSeconds || (!ExitSparks.IsEmpty() && Since < SparksSeconds));
+
+		const bool bBusy = bLandingBusy || bBeamBusy;
 
 		if (!bBusy)
 		{
@@ -196,7 +288,7 @@ void ASpaceMMOBoltActor::Tick(const float DeltaSeconds)
 	Place();
 }
 
-UNiagaraComponent* ASpaceMMOBoltActor::Burst(UNiagaraSystem* System, const FVector& EndWorld)
+UNiagaraComponent* ASpaceMMOBoltActor::Burst(UNiagaraSystem* System, const FVector& EndWorld, const FVector& Facing)
 {
 	if (System == nullptr)
 	{
@@ -206,7 +298,7 @@ UNiagaraComponent* ASpaceMMOBoltActor::Burst(UNiagaraSystem* System, const FVect
 	// Its cone is its Z, so Z goes along the surface's normal; its gravity is the planet's down there, which no world
 	// axis is.
 	UNiagaraComponent* const Made = UNiagaraFunctionLibrary::SpawnSystemAttached(System, RootComponent, NAME_None,
-		EndWorld, FRotationMatrix::MakeFromZ(SurfaceNormal).Rotator(), EAttachLocation::KeepWorldPosition,
+		EndWorld, FRotationMatrix::MakeFromZ(Facing).Rotator(), EAttachLocation::KeepWorldPosition,
 		false, false, ENCPoolMethod::None, true);
 
 	if (Made != nullptr)
@@ -219,22 +311,52 @@ UNiagaraComponent* ASpaceMMOBoltActor::Burst(UNiagaraSystem* System, const FVect
 	return Made;
 }
 
-void ASpaceMMOBoltActor::Land(const FVector& EndWorld)
+void ASpaceMMOBoltActor::Land(const FVector& EndWorld, const FVector& Direction)
 {
 	bLanded = true;
+
+	// Out of the far side of each one the beam went through: a smaller flash, and sparks thrown on along the beam.
+	if (IsBeam())
+	{
+		const USpaceMMORenderOriginSubsystem* const Origin = GetWorld()->GetSubsystem<USpaceMMORenderOriginSubsystem>();
+
+		for (int32 Index = 0; Index < ExitPositions.Num() && Origin != nullptr; ++Index)
+		{
+			const FVector ExitWorld = Origin->ToWorldLocation(ExitPositions[Index]);
+
+			UStaticMeshComponent* const ExitFlash = NewObject<UStaticMeshComponent>(this);
+			ExitFlash->SetStaticMesh(Flash->GetStaticMesh());
+			ExitFlash->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+			ExitFlash->SetCastShadow(false);
+			ExitFlash->SetupAttachment(RootComponent);
+			ExitFlash->RegisterComponent();
+			SpaceMMO::Glow::Apply(ExitFlash, WhiteHot);
+			ExitFlashes.Add(ExitFlash);
+
+			if (UNiagaraComponent* const Out = Burst(SparksSystem, ExitWorld, Direction))
+			{
+				ExitSparks.Add(Out);
+			}
+		}
+
+		UE_LOG(LogSpaceMMOBackend, Log,
+			TEXT("Beam: %.0f%% charged, %s, %.1f m to %s, out through %d with %d exit bursts."),
+			BeamCharge * 100.0f, BeamCharge >= 1.0f ? TEXT("in ice") : TEXT("in orange"), LengthMetres,
+			LexToString(EndedOn), ExitPositions.Num(), ExitSparks.Num());
+	}
 
 	if (EndedOn == ESpaceMMOBoltEnd::Air)
 	{
 		return;
 	}
 
-	Sparks = Burst(SparksSystem, EndWorld);
+	Sparks = Burst(SparksSystem, EndWorld, SurfaceNormal);
 
 	int32 Kept = 0;
 
 	if (EndedOn == ESpaceMMOBoltEnd::Ground)
 	{
-		Dust = Burst(DustSystem, EndWorld);
+		Dust = Burst(DustSystem, EndWorld, SurfaceNormal);
 
 		if (ScorchMaterial != nullptr)
 		{
@@ -276,8 +398,8 @@ void ASpaceMMOBoltActor::Land(const FVector& EndWorld)
 		}
 	}
 
-	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Bolt: lands on %s after %.1f m: a flash, %s%s%s."),
-		LexToString(EndedOn), LengthMetres,
+	UE_LOG(LogSpaceMMOBackend, Log, TEXT("%s: lands on %s after %.1f m: a flash, %s%s%s."),
+		IsBeam() ? TEXT("Beam") : TEXT("Bolt"), LexToString(EndedOn), LengthMetres,
 		Sparks != nullptr ? TEXT("sparks") : TEXT("no sparks"),
 		Dust != nullptr ? TEXT(", dust") : TEXT(""),
 		Scorch != nullptr ? *FString::Printf(TEXT(" and a scorch, %d of %d kept"), Kept, MaxScorches) : TEXT(""));
@@ -290,6 +412,67 @@ void ASpaceMMOBoltActor::EndScorch()
 		Scorch->DestroyComponent();
 		Scorch = nullptr;
 	}
+}
+
+void ASpaceMMOBoltActor::PlaceBeam(const FVector& Direction)
+{
+	const double Since = SinceLanded();
+	const bool bShown = Since < BeamThreadSeconds && LengthMetres > 0.0;
+
+	// Bright, then thinning and fading out by BeamGoneSeconds; after that only a faint thread of its colour, going too.
+	const double Fade = Since < BeamBrightSeconds
+		? 1.0
+		: FMath::Clamp(1.0 - (Since - BeamBrightSeconds) / (BeamGoneSeconds - BeamBrightSeconds), 0.0, 1.0);
+	const bool bThread = bShown && Fade <= 0.0;
+
+	Streak->SetVisibility(bShown);
+	Core->SetVisibility(bShown && !bThread);
+	Inner->SetVisibility(bShown && !bThread);
+
+	if (!bShown)
+	{
+		return;
+	}
+
+	const FVector Middle = Direction * LengthMetres * 0.5 * 100.0;
+	const FRotator Along = FRotationMatrix::MakeFromZ(Direction).Rotator();
+	const double LengthUnits = LengthMetres * 100.0 / MeshUnits;
+
+	double SheathAcross = ThreadCentimetres;
+	FLinearColor SheathColour;
+
+	if (bThread)
+	{
+		const float Left = static_cast<float>(
+			FMath::Clamp(1.0 - (Since - BeamGoneSeconds) / (BeamThreadSeconds - BeamGoneSeconds), 0.0, 1.0));
+
+		SheathColour = Dimmed(GetShotColour(), Left, ThreadOpacity * Left);
+	}
+	else
+	{
+		SheathAcross = BeamSheathCentimetres(BeamCharge) * (0.5 + 0.5 * Fade);
+		SheathColour = Dimmed(GetShotColour(), static_cast<float>(Fade), BeamSheathOpacity * static_cast<float>(Fade));
+
+		const double CoreAcross = BeamCoreCentimetres(BeamCharge) * (0.4 + 0.6 * Fade);
+		const double InnerAcross = SheathAcross * BeamInnerScale;
+
+		Inner->SetRelativeLocation(Middle);
+		Inner->SetWorldRotation(Along);
+		Inner->SetRelativeScale3D(FVector(InnerAcross / MeshUnits, InnerAcross / MeshUnits, LengthUnits));
+		SpaceMMO::Glow::SetColour(Inner,
+			Dimmed(GetShotColour(), static_cast<float>(Fade), BeamInnerOpacity * static_cast<float>(Fade)));
+
+		Core->SetRelativeLocation(Middle);
+		Core->SetWorldRotation(Along);
+		Core->SetRelativeScale3D(FVector(CoreAcross / MeshUnits, CoreAcross / MeshUnits, LengthUnits));
+		SpaceMMO::Glow::SetColour(Core, Dimmed(BeamCharge >= 1.0f ? IceWhite : WhiteHot, static_cast<float>(Fade),
+			static_cast<float>(Fade)));
+	}
+
+	Streak->SetRelativeLocation(Middle);
+	Streak->SetWorldRotation(Along);
+	Streak->SetRelativeScale3D(FVector(SheathAcross / MeshUnits, SheathAcross / MeshUnits, LengthUnits));
+	SpaceMMO::Glow::SetColour(Streak, SheathColour);
 }
 
 void ASpaceMMOBoltActor::Place()
@@ -309,7 +492,8 @@ void ASpaceMMOBoltActor::Place()
 	const FVector Direction = (End - Start).GetSafeNormal();
 
 	// The head runs from the muzzle to the end; the tail follows a streak's length behind, never before the muzzle.
-	const double Travelled = FMath::Min(LengthMetres, Elapsed * SpeedMetresPerSecond);
+	// A beam is there at once.
+	const double Travelled = IsBeam() ? LengthMetres : FMath::Min(LengthMetres, Elapsed * SpeedMetresPerSecond);
 	const double Tail = FMath::Max(0.0, Travelled - StreakMetres);
 	const double Shown = Travelled - Tail;
 
@@ -319,13 +503,20 @@ void ASpaceMMOBoltActor::Place()
 
 	if (!bInFlight && !bLanded)
 	{
-		Land(End);
+		Land(End, Direction);
 	}
 
-	Streak->SetVisibility(bInFlight && Shown > 0.0);
-	Core->SetVisibility(bInFlight && Shown > 0.0);
+	if (IsBeam())
+	{
+		PlaceBeam(Direction);
+	}
+	else
+	{
+		Streak->SetVisibility(bInFlight && Shown > 0.0);
+		Core->SetVisibility(bInFlight && Shown > 0.0);
+	}
 
-	if (Shown > 0.0)
+	if (!IsBeam() && Shown > 0.0)
 	{
 		// The cylinder stands on its middle along Z; laid along the shot and stretched to the streak.
 		const FVector Middle = Direction * (Tail + Shown * 0.5) * 100.0;
@@ -342,19 +533,38 @@ void ASpaceMMOBoltActor::Place()
 			CoreWidthCentimetres / MeshUnits, CoreWidthCentimetres / MeshUnits, Shown * 100.0 / MeshUnits));
 	}
 
-	// Where it landed, on anything but air: a quick flash that swells and goes from white to the bolt's orange.
+	// Where it landed, on anything but air: a quick flash that swells and goes from white to the shot's colour. A beam's
+	// is larger with its charge, and its exits flash with it.
 	const bool bFlashing = IsFlashing();
+	const double FlashThrough = FMath::Clamp(SinceLanded() / FlashLifeSeconds(), 0.0, 1.0);
+	const double FlashSize = FlashSizeCentimetres() * (0.4 + 0.6 * FlashThrough);
+	const FLinearColor FlashColour = FMath::Lerp(WhiteHot, GetShotColour(), static_cast<float>(FlashThrough));
 
 	Flash->SetVisibility(bFlashing);
 
 	if (bFlashing)
 	{
-		const double Through = FMath::Clamp(SinceLanded() / FlashSeconds, 0.0, 1.0);
-		const double Size = FlashCentimetres * (0.4 + 0.6 * Through);
-
 		Flash->SetWorldLocation(End);
-		Flash->SetRelativeScale3D(FVector(Size / MeshUnits));
-		SpaceMMO::Glow::SetColour(Flash, FMath::Lerp(WhiteHot, BoltColour, static_cast<float>(Through)));
+		Flash->SetRelativeScale3D(FVector(FlashSize / MeshUnits));
+		SpaceMMO::Glow::SetColour(Flash, FlashColour);
+	}
+
+	const bool bExitsFlashing = bLanded && SinceLanded() < FlashLifeSeconds();
+
+	for (int32 Index = 0; Index < ExitFlashes.Num() && Index < ExitPositions.Num(); ++Index)
+	{
+		UStaticMeshComponent* const ExitFlash = ExitFlashes[Index];
+		const FVector ExitWorld = Origin->ToWorldLocation(ExitPositions[Index]);
+
+		ExitFlash->SetVisibility(bExitsFlashing);
+		ExitFlash->SetWorldLocation(ExitWorld);
+		ExitFlash->SetRelativeScale3D(FVector(FlashSize * ExitFlashScale / MeshUnits));
+		SpaceMMO::Glow::SetColour(ExitFlash, FlashColour);
+
+		if (ExitSparks.IsValidIndex(Index) && ExitSparks[Index] != nullptr)
+		{
+			ExitSparks[Index]->SetWorldLocation(ExitWorld);
+		}
 	}
 
 	// The landing's parts stay where it landed when the render origin moves.
