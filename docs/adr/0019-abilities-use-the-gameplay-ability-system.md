@@ -1,7 +1,7 @@
 # ADR-0019 — Abilities use Unreal's Gameplay Ability System; the fight's health stays where ADR-0018 put it
 
-**Status:** Proposed · 2026-12-18 · GAS chosen by Joe ("Go with GAS", 18 December, against an ability component of our
-own); the details below are Claude's, for Joe to accept or change.
+**Status:** Accepted · 2026-12-18 · GAS chosen by Joe ("Go with GAS", 18 December, against an ability component of our
+own); the details below were drafted by Claude and accepted by Joe as written the same day ("I accept ADR-0019").
 
 ## Context
 

@@ -13075,16 +13075,25 @@ it is a faint blue tint. Correct on the material and unreadable at a fight's ran
 target stands. Proposed to Joe, not built: a gathering light at the muzzle as well, the side every target faces,
 growing with the charge and ice at full (232's first mock had it as one of its tells).
 
+**The muzzle light, mocked 18 December, for Joe's yes** (Joe: "Yes to the muzzle light mock"). Painted onto the
+playtest's own frames rather than drawn fresh, so the scale is the real one: B's picture of A at 12 m (37 px to the
+metre) and A's own. Kept in `docs/wip/232-focused-beam/muzzle/` (not tracked) with the script that paints it. As
+mocked: a core of 1.2 to 3.2 cm (sigma) whose brightness runs 2 to 8, and a glow round it of 5 to 17 cm at 0.6 to 1.6,
+the shroud's orange while it rises, with six motes drawn in from 30 cm on a 0.35 s trip; at full the motes stop, the
+glow grows to 20 cm, turns ice and pulses with the shroud (30 %, 3 Hz). In the shooter's own view the same light covers
+the target beside the crosshair, so the mock dims it for its owner: glow at a quarter and half the size, core at half.
+The crosshair ring already tells the shooter the charge.
+
 ## 233 — The ability system: GAS, and Pinpoint first
 
 **Begun 18 December.** Belongs to **M6**; step 2 of 231's order, after 232. Joe, 18 December: "Go with GAS", asked
 against an ability component of our own. How it fits the fight that exists is
-[ADR-0019](adr/0019-abilities-use-the-gameplay-ability-system.md), **proposed, awaiting Joe's word**: the ability system
+[ADR-0019](adr/0019-abilities-use-the-gameplay-ability-system.md), **accepted by Joe as written on 18 December**: the ability system
 component on a new player state (the character pawn is destroyed on boarding, so a cooldown kept on it would reset);
 abilities, cooldowns and effects in GAS; health, heat, the charge and movement left where they are, an ability's damage
 going through the same hit judgement as a bolt, and effects that change damage read by it.
 
-**Blocked on** Joe accepting ADR-0019. Then, in order:
+**No longer blocked** (ADR-0019 accepted 18 December). In order:
 1. The plugin on, `ASpaceMMOPlayerState` with its component, set by the game mode; the avatar set on possession and
    cleared on boarding.
 2. Pinpoint end to end, on Q with nothing to spend yet (granted to any Laser Rifle by hand until 3 below): predicted
