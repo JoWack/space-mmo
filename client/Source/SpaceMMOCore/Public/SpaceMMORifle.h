@@ -34,6 +34,39 @@ namespace SpaceMMO::Rifle
 	constexpr double HeatCoolSeconds = 2.5;
 	constexpr double HeatGlow = 4.0;
 
+	/**
+	 * The charge others see coming (task 232; Joe, 18 December: "Maybe the rifle glows as it's charging?"): the shroud's
+	 * glow builds in its own orange as the Focused beam charges, up to ChargeGlowRising, and at full turns ice blue --
+	 * the ring's and the beam's colour at full -- and pulses ChargePulse either way of ChargeGlowFull, ChargePulseHertz
+	 * times a second, so a full charge reads as ready, not just bright.
+	 */
+	constexpr double ChargeGlowRising = 8.0;
+	constexpr double ChargeGlowFull = 12.0;
+	constexpr double ChargePulse = 0.3;
+	constexpr double ChargePulseHertz = 3.0;
+
+	/** The shroud's colour at full charge: the ring's ice blue (143, 216, 255), in linear terms. */
+	inline FLinearColor ChargeFullColour()
+	{
+		return FLinearColor(0.27f, 0.69f, 1.0f, 1.0f);
+	}
+
+	/** What a charge adds to the shroud's glow, Seconds into it; nothing for no charge (negative). */
+	inline double ChargeGlow(const double Charge, const double Seconds)
+	{
+		if (Charge < 0.0)
+		{
+			return 0.0;
+		}
+
+		if (Charge >= 1.0)
+		{
+			return ChargeGlowFull * (1.0 + ChargePulse * FMath::Sin(2.0 * UE_DOUBLE_PI * ChargePulseHertz * Seconds));
+		}
+
+		return ChargeGlowRising * Charge;
+	}
+
 	/** Heat left after cooling for some seconds. */
 	inline double CooledHeat(const double Heat, const double Seconds)
 	{

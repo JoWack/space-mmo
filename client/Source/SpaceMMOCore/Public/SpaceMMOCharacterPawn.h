@@ -425,6 +425,14 @@ public:
 	/** How many dodges were refused for want of stamina, so the bar can flash once for each. */
 	uint8 GetDodgesRefused() const { return WalkState.DodgesRefused; }
 
+	/** How many dodges this body has begun, as this machine stepped it: a change is a new dodge (task 232 ends a charge on one). */
+	uint8 GetDodgesStarted() const { return WalkState.DodgesStarted; }
+
+#if WITH_DEV_AUTOMATION_TESTS
+	/** For the tests: counts a dodge begun, as the walk model does when one starts, without stepping it. */
+	void CountDodgeForTest() { ++WalkState.DodgesStarted; }
+#endif
+
 	/** Whether nothing can hit this character: the start of a dodge (ADR-0017). */
 	bool IsUntouchable() const { return FCharacterWalkModel::IsUntouchable(WalkState, WalkConfig); }
 

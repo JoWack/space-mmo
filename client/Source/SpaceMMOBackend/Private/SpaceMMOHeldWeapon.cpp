@@ -88,6 +88,13 @@ void USpaceMMOHeldWeapon::ShowWeapon(const FString& ItemKey)
 	{
 		// Its own copy of the material, so one rifle's heat is not every rifle's.
 		Heat = CreateDynamicMaterialInstance(0);
+
+		if (Heat != nullptr)
+		{
+			Heat->GetVectorParameterValue(FHashedMaterialParameterInfo(TEXT("GlowColour")), RestGlowColour);
+		}
+
+		ShownCharge = 0;
 	}
 
 	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Held weapon: %s carries %s (%s)."), *GetNameSafe(GetOwner()),
@@ -345,8 +352,24 @@ void USpaceMMOHeldWeapon::TickComponent(
 	// The latest shot, as this machine saw it fire or as the server says: the first covers the gap before the
 	// replicated time arrives, the second a machine that joined, or missed the unreliable bolt.
 	const double ServerSinceShot = Fighting->SecondsSinceShot();
-	const double LatestShot = SinceOwnShotReal < 0.0 ? ServerSinceShot
+	double LatestShot = SinceOwnShotReal < 0.0 ? ServerSinceShot
 		: ServerSinceShot < 0.0 ? SinceOwnShotReal : FMath::Min(SinceOwnShotReal, ServerSinceShot);
+
+	// A charge held brings the rifle up as a shot does, and keeps it up as long after (task 232): a glow on the back
+	// would be a charge nobody could aim, and the release must not find it still on its way to the hands.
+	const double Charge = Fighting->ChargeTellNow();
+
+	if (Charge >= 0.0)
+	{
+		ChargeSeenRealSeconds = Now;
+	}
+
+	if (ChargeSeenRealSeconds >= 0.0)
+	{
+		const double SinceCharge = Now - ChargeSeenRealSeconds;
+
+		LatestShot = LatestShot < 0.0 ? SinceCharge : FMath::Min(LatestShot, SinceCharge);
+	}
 
 	// The draw-or-stow choice: this player's own until the server has it, then the server's, which everyone has.
 	const bool bOwnPending = OwnChoiceRealSeconds >= 0.0 && OwnChoiceSerial != Fighting->GetDrawChoiceSerial();
@@ -420,7 +443,21 @@ void USpaceMMOHeldWeapon::TickComponent(
 	{
 		const double Flare = SinceShot >= 0.0 ? SpaceMMO::Rifle::FlareGlow * FMath::Exp(-SinceShot / SpaceMMO::Rifle::FlareSeconds) : 0.0;
 
+		// And the charge, for everyone to see coming (task 232): orange building, ice and pulsing at full.
+		const int32 Showing = Charge < 0.0 ? 0 : Charge >= 1.0 ? 2 : 1;
+
+		if (Showing != ShownCharge)
+		{
+			Heat->SetVectorParameterValue(TEXT("GlowColour"), Showing == 2 ? SpaceMMO::Rifle::ChargeFullColour() : RestGlowColour);
+
+			UE_LOG(LogSpaceMMOBackend, Log, TEXT("Held weapon: %s's shroud %s."), *GetNameSafe(GetOwner()),
+				Showing == 2 ? TEXT("shows a full charge, in ice") : Showing == 1 ? TEXT("glows with a charge") : TEXT("shows no charge"));
+
+			ShownCharge = Showing;
+		}
+
 		Heat->SetScalarParameterValue(TEXT("Glow"),
-			static_cast<float>(SpaceMMO::Rifle::RestingGlow + Flare + SpaceMMO::Rifle::HeatGlow * GetHeat()));
+			static_cast<float>(SpaceMMO::Rifle::RestingGlow + Flare + SpaceMMO::Rifle::HeatGlow * GetHeat()
+				+ SpaceMMO::Rifle::ChargeGlow(Charge, Now * SpaceMMO::ShotEffects::Speed())));
 	}
 }

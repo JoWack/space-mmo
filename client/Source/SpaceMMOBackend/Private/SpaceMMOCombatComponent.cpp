@@ -200,6 +200,8 @@ void USpaceMMOCombatComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProper
 	DOREPLIFETIME_CONDITION(USpaceMMOCombatComponent, HeatRates, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(USpaceMMOCombatComponent, HeatState, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(USpaceMMOCombatComponent, HeavyRates, COND_OwnerOnly);
+	// A charge is for everyone else to see coming; its owner draws its own the moment it presses (task 232).
+	DOREPLIFETIME_CONDITION(USpaceMMOCombatComponent, ChargeTell, COND_SkipOwner);
 	DOREPLIFETIME(USpaceMMOCombatComponent, HeldWeaponKey);
 	DOREPLIFETIME(USpaceMMOCombatComponent, LastShotServerSeconds);
 	DOREPLIFETIME(USpaceMMOCombatComponent, ShotAimPitchDegrees);
@@ -424,6 +426,12 @@ void USpaceMMOCombatComponent::TickComponent(
 		{
 			CancelCharge(bDead ? TEXT("dead") : TEXT("a screen opened or the weapon changed"));
 		}
+		else if (DodgesStarted() != DodgesAtPress)
+		{
+			// A dodge ends a charge, as in every action game that splits a button this way: the roll is the commitment.
+			// The server sees the same dodge and ends its own record of the charge without being told.
+			CancelCharge(TEXT("dodged"));
+		}
 		else if (!bChargeShown && GetWorld()->GetRealTimeSeconds() - FirePressedSeconds >= FSpaceMMOCharge::TapSeconds)
 		{
 			bChargeShown = true;
@@ -440,6 +448,7 @@ void USpaceMMOCombatComponent::TickComponent(
 	if (Pawn != nullptr && Pawn->HasAuthority())
 	{
 		ReportStamina(false);
+		WatchChargeOnServer();
 	}
 }
 
@@ -795,6 +804,7 @@ void USpaceMMOCombatComponent::PressFire()
 
 	FirePressedSeconds = GetWorld()->GetRealTimeSeconds();
 	bChargeShown = false;
+	DodgesAtPress = DodgesStarted();
 
 	// Every press, a tap's too: the server's clock for the charge has to start at the press, and a tap's release
 	// clears it again. One small reliable message a click.
@@ -848,6 +858,9 @@ void USpaceMMOCombatComponent::CancelCharge(const TCHAR* Why)
 	if (FirePressedSeconds >= 0.0)
 	{
 		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: the press was dropped, %s."), Why);
+
+		// So everyone else's rifle stops glowing; the server cannot see a screen open, and a dodge it ends by itself.
+		ServerCancelCharge();
 	}
 
 	FirePressedSeconds = -1.0;
@@ -887,6 +900,25 @@ double USpaceMMOCombatComponent::ChargeNow() const
 	}
 
 	return FSpaceMMOCharge::Fraction(HeavyRates, FSpaceMMOCharge::ChargedSeconds(FirePressedSeconds, ReadyRealSeconds(), Now));
+}
+
+double USpaceMMOCombatComponent::ChargeTellNow() const
+{
+	const APawn* const Pawn = Cast<APawn>(GetOwner());
+
+	if (Pawn != nullptr && Pawn->IsLocallyControlled())
+	{
+		return ChargeNow();
+	}
+
+	return bDead ? -1.0 : FSpaceMMOCharge::TellFraction(ChargeTell, ServerNowSeconds());
+}
+
+uint8 USpaceMMOCombatComponent::DodgesStarted() const
+{
+	const ASpaceMMOCharacterPawn* const Walker = Cast<ASpaceMMOCharacterPawn>(GetOwner());
+
+	return Walker != nullptr ? Walker->GetDodgesStarted() : 0;
 }
 
 void USpaceMMOCombatComponent::RequestShot(const bool bHeavy, const double Charge)
@@ -1199,6 +1231,57 @@ void USpaceMMOCombatComponent::ServerBeginCharge_Implementation()
 	}
 
 	ChargeBeganServerSeconds = ServerNowSeconds();
+	DodgesAtServerCharge = DodgesStarted();
+	ChargeTell = FSpaceMMOCharge::Tell(HeavyRates, ChargeBeganServerSeconds, ServerReadySeconds());
+}
+
+void USpaceMMOCombatComponent::ServerCancelCharge_Implementation()
+{
+	if (GetOwner() != nullptr && GetOwner()->HasAuthority())
+	{
+		EndServerCharge(TEXT("its owner dropped the press"));
+	}
+}
+
+double USpaceMMOCombatComponent::ServerReadySeconds() const
+{
+	return FMath::Max(
+		LastShotServerSeconds >= 0.0 ? LastShotServerSeconds + WeaponCooldownMs / 1000.0 : -1.0,
+		HeatState.LockedUntilSeconds);
+}
+
+void USpaceMMOCombatComponent::EndServerCharge(const TCHAR* Why)
+{
+	if (ChargeBeganServerSeconds < 0.0 && !ChargeTell.IsCharging())
+	{
+		return;
+	}
+
+	// Said only for a charge others could see, so a tap's dropped press is not a line in every log.
+	if (ChargeTell.IsCharging() && ServerNowSeconds() >= ChargeTell.ShownFromSeconds)
+	{
+		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: character %d's charge ended without a shot, %s."), CharacterId, Why);
+	}
+
+	ChargeBeganServerSeconds = -1.0;
+	ChargeTell = FSpaceMMOChargeTell();
+}
+
+void USpaceMMOCombatComponent::WatchChargeOnServer()
+{
+	if (ChargeBeganServerSeconds < 0.0)
+	{
+		return;
+	}
+
+	if (bDead)
+	{
+		EndServerCharge(TEXT("dead"));
+	}
+	else if (DodgesStarted() != DodgesAtServerCharge)
+	{
+		EndServerCharge(TEXT("dodged"));
+	}
 }
 
 void USpaceMMOCombatComponent::ServerFire_Implementation(const FVector AimPointKilometres, const int32 Shot, const bool bHeavyAsked)
@@ -1206,6 +1289,7 @@ void USpaceMMOCombatComponent::ServerFire_Implementation(const FVector AimPointK
 	// Whatever this shot was, the press it came from is over (task 232).
 	const double ChargeBegan = ChargeBeganServerSeconds;
 	ChargeBeganServerSeconds = -1.0;
+	ChargeTell = FSpaceMMOChargeTell();
 
 	if (!GetOwner() || !GetOwner()->HasAuthority() || bDead || CharacterId == 0 || WeaponName.IsEmpty())
 	{
@@ -1246,9 +1330,7 @@ void USpaceMMOCombatComponent::ServerFire_Implementation(const FVector AimPointK
 
 	if (bHeavy)
 	{
-		const double Ready = FMath::Max(
-			LastShotServerSeconds >= 0.0 ? LastShotServerSeconds + WeaponCooldownMs / 1000.0 : -1.0,
-			HeatState.LockedUntilSeconds);
+		const double Ready = ServerReadySeconds();
 
 		ChargedSeconds = FSpaceMMOCharge::ChargedSeconds(ChargeBegan, Ready, Now);
 

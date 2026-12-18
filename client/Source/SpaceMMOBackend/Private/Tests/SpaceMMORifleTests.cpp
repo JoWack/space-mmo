@@ -5,6 +5,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/StaticMeshSocket.h"
 #include "Engine/World.h"
+#include "Materials/MaterialInstanceDynamic.h"
 #include "EngineUtils.h"
 #include "Algo/Unique.h"
 #include "Misc/AutomationTest.h"
@@ -1343,5 +1344,151 @@ bool FSpaceMMORifleFitsEveryBodyTest::RunTest(const FString& Parameters)
 }
 
 #endif
+
+/*
+ * Task 232: somebody else's charge, seen coming. Read off the rifle's own material as it is drawn, since a glow worked
+ * out right and never written to the material looks exactly like one that works: the shroud's Glow and GlowColour
+ * parameters on its dynamic copy, frame by frame, with the charge arriving as the server sends it.
+ */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FSpaceMMORifleAChargeGlowsOnTheShroudTest,
+	"SpaceMMO.Rifle.AChargeGlowsOnTheShroud",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSpaceMMORifleAChargeGlowsOnTheShroudTest::RunTest(const FString& Parameters)
+{
+	using namespace SpaceMMORifleTests;
+
+	FScopedWorld Scoped;
+	const ASpaceMMOPlanetActor* Planet = nullptr;
+
+	for (TActorIterator<ASpaceMMOPlanetActor> It(Scoped.World); It; ++It)
+	{
+		Planet = *It;
+	}
+
+	if (!TestNotNull(TEXT("The world has its planet"), Planet))
+	{
+		return false;
+	}
+
+	FBody Body = Spawn(*Scoped.World, *Planet, 0, TEXT("laser_rifle"));
+
+	if (!TestNotNull(TEXT("A body holds a rifle"), Body.Rifle))
+	{
+		return false;
+	}
+
+	USpaceMMOCombatComponent* const Combat = Body.Pawn->FindComponentByClass<USpaceMMOCombatComponent>();
+
+	for (int32 Frame = 0; Frame < 3; ++Frame)
+	{
+		Body.Frame(*Scoped.World);
+	}
+
+	const UMaterialInstanceDynamic* const Shroud = Cast<UMaterialInstanceDynamic>(Body.Rifle->GetMaterial(0));
+
+	if (!TestNotNull(TEXT("The rifle draws with its own copy of its material"), Shroud) || !TestNotNull(TEXT("It has a combat component"), Combat))
+	{
+		return false;
+	}
+
+	FLinearColor RestColour;
+	Shroud->GetVectorParameterValue(FHashedMaterialParameterInfo(TEXT("GlowColour")), RestColour);
+
+	const auto Glow = [Shroud]()
+	{
+		float Value = -1.0f;
+		Shroud->GetScalarParameterValue(FHashedMaterialParameterInfo(TEXT("Glow")), Value);
+
+		return static_cast<double>(Value);
+	};
+
+	const auto Colour = [Shroud]()
+	{
+		FLinearColor Value;
+		Shroud->GetVectorParameterValue(FHashedMaterialParameterInfo(TEXT("GlowColour")), Value);
+
+		return Value;
+	};
+
+	// As the server sends it: this body is nobody's on this machine, so the rifle reads the replicated record, by the
+	// world's clock, which is the server's clock in a world without a game state.
+	FStructProperty* const TellProperty = FindFProperty<FStructProperty>(USpaceMMOCombatComponent::StaticClass(), TEXT("ChargeTell"));
+
+	if (!TestNotNull(TEXT("The charge is a property the server can send"), TellProperty))
+	{
+		return false;
+	}
+
+	const auto Send = [Combat, TellProperty](const FSpaceMMOChargeTell& Tell)
+	{
+		*TellProperty->ContainerPtrToValuePtr<FSpaceMMOChargeTell>(Combat) = Tell;
+	};
+
+	AddInfo(FString::Printf(TEXT("At rest, on the back: glow %.2f, colour %s, from %s."), Glow(), *Colour().ToString(),
+		*Body.Rifle->GetAttachSocketName().ToString()));
+	TestEqual(TEXT("At rest the rifle is on the back"), Body.Rifle->GetAttachSocketName(), SpaceMMO::Rifle::BackBone);
+	TestTrue(TEXT("At rest the shroud glows faintly"), FMath::IsNearlyEqual(Glow(), SpaceMMO::Rifle::RestingGlow, 0.01));
+	TestTrue(TEXT("Its own colour is a warm one"), RestColour.R > RestColour.B);
+
+	FSpaceMMOHeavyRates Rates;
+	Rates.ChargeSeconds = 1.5f;
+
+	const double Pressed = Scoped.World->GetTimeSeconds();
+	Send(FSpaceMMOCharge::Tell(Rates, Pressed, -1.0));
+
+	// A tap's length: nothing yet, for anyone.
+	Body.Frame(*Scoped.World);
+	TestTrue(TEXT("Within a tap's length of the press the shroud shows nothing"), FMath::IsNearlyEqual(Glow(), SpaceMMO::Rifle::RestingGlow, 0.01));
+
+	// Half charged: up in the hands, glowing brighter, still its own orange.
+	FBody::Skip(*Scoped.World, static_cast<float>(0.75 - SpaceMMO::Rifle::RaiseSeconds));
+	for (int32 Frame = 0; Frame < 12; ++Frame)
+	{
+		Body.Frame(*Scoped.World);
+	}
+
+	const double Half = Glow();
+	AddInfo(FString::Printf(TEXT("Half charged: glow %.2f, colour %s, from %s, raised %.2f."), Half, *Colour().ToString(),
+		*Body.Rifle->GetAttachSocketName().ToString(), Body.Rifle->GetRaise()));
+	TestEqual(TEXT("A charge brings the rifle to the hands"), Body.Rifle->GetAttachSocketName(), SpaceMMO::Rifle::HandBone);
+	TestTrue(TEXT("Half charged, the shroud glows brighter"), Half > SpaceMMO::Rifle::RestingGlow + 2.5 && Half < SpaceMMO::Rifle::RestingGlow + 6.0);
+	TestTrue(TEXT("Half charged, it is still its own colour"), Colour().Equals(RestColour, 0.001f));
+
+	// Full: ice, pulsing round its brightness.
+	double Lowest = 1e9;
+	double Highest = -1e9;
+
+	FBody::Skip(*Scoped.World, 1.0f);
+	for (int32 Frame = 0; Frame < 30; ++Frame)
+	{
+		Body.Frame(*Scoped.World);
+		Lowest = FMath::Min(Lowest, Glow());
+		Highest = FMath::Max(Highest, Glow());
+	}
+
+	const FLinearColor Full = Colour();
+	AddInfo(FString::Printf(TEXT("Fully charged: glow from %.2f to %.2f over half a second, colour %s."), Lowest, Highest, *Full.ToString()));
+	TestTrue(TEXT("At full the shroud turns ice blue"), Full.Equals(SpaceMMO::Rifle::ChargeFullColour(), 0.001f));
+	TestTrue(TEXT("At full it is brighter than half"), Lowest > Half);
+	TestTrue(TEXT("At full it pulses"), Highest - Lowest > SpaceMMO::Rifle::ChargeGlowFull * SpaceMMO::Rifle::ChargePulse);
+
+	// Released, or ended by a dodge: the record clears, and the shroud is its own again at once.
+	Send(FSpaceMMOChargeTell());
+	Body.Frame(*Scoped.World);
+
+	AddInfo(FString::Printf(TEXT("Ended: glow %.2f, colour %s, from %s."), Glow(), *Colour().ToString(),
+		*Body.Rifle->GetAttachSocketName().ToString()));
+	TestTrue(TEXT("Ended, the shroud is back to its resting glow"), FMath::IsNearlyEqual(Glow(), SpaceMMO::Rifle::RestingGlow, 0.01));
+	TestTrue(TEXT("Ended, it is its own colour again"), Colour().Equals(RestColour, 0.001f));
+
+	// And the rifle stays up as after a shot, rather than dropping to the back between the charge and its bolt.
+	FBody::Skip(*Scoped.World, 5.0f);
+	Body.Frame(*Scoped.World);
+	TestEqual(TEXT("After a charge the rifle stays in the hands as after a shot"), Body.Rifle->GetAttachSocketName(), SpaceMMO::Rifle::HandBone);
+
+	return true;
+}
 
 #endif

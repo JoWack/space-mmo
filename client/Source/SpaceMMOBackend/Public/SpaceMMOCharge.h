@@ -34,6 +34,37 @@ struct SPACEMMOBACKEND_API FSpaceMMOHeavyRates
 };
 
 /**
+ * A charge as everyone else sees it (task 232): the game server's record of a held press, sent to every machine so
+ * the rifle can glow as it charges. Times are the server's clock; a negative ShownFromSeconds is no charge. Nothing
+ * here decides a shot: the server still times the release itself.
+ */
+USTRUCT()
+struct SPACEMMOBACKEND_API FSpaceMMOChargeTell
+{
+	GENERATED_BODY()
+
+	/** When others first see it: the press, and a tap's length after, so a tap never shows. Negative for none. */
+	UPROPERTY()
+	double ShownFromSeconds = -1.0;
+
+	/** When it counts from: the press, or when the weapon was next ready if that is later. */
+	UPROPERTY()
+	double CountsFromSeconds = 0.0;
+
+	/** The weapon's full charge time, since its heavy rates go to the owner only. */
+	UPROPERTY()
+	float ChargeSeconds = 0.0f;
+
+	bool IsCharging() const { return ShownFromSeconds >= 0.0; }
+
+	bool operator==(const FSpaceMMOChargeTell& Other) const
+	{
+		return ShownFromSeconds == Other.ShownFromSeconds && CountsFromSeconds == Other.CountsFromSeconds
+			&& ChargeSeconds == Other.ChargeSeconds;
+	}
+};
+
+/**
  * The rule (task 232, weapons/laser-rifle.md). Pure: the game server decides by it, and the owner draws by it.
  *
  * A press shorter than TapSeconds is a basic attack, fired on the release; a longer one is the heavy attack, released
@@ -70,4 +101,13 @@ struct SPACEMMOBACKEND_API FSpaceMMOCharge
 
 	/** How many people it goes through: the weapon's pierce at full charge only. */
 	static int32 Pierces(const FSpaceMMOHeavyRates& Rates, double Fraction);
+
+	/** What others are sent for a press at PressSeconds, the weapon next ready at ReadySeconds. None without a heavy attack. */
+	static FSpaceMMOChargeTell Tell(const FSpaceMMOHeavyRates& Rates, double PressSeconds, double ReadySeconds);
+
+	/**
+	 * How full a charge looks at NowSeconds, nothing to one, as Fraction counts it without the server's tolerance;
+	 * negative while there is none to show, or within a tap's length of the press.
+	 */
+	static double TellFraction(const FSpaceMMOChargeTell& Tell, double NowSeconds);
 };

@@ -130,4 +130,13 @@ private:
 
 	/** The heat as it was just after the last shot; it cools from then. */
 	double HeatAtShot = 0.0;
+
+	/** The shroud's own glow colour, read off its material, put back whenever a full charge is not showing. */
+	FLinearColor RestGlowColour = FLinearColor::Black;
+
+	/** Real seconds this machine last saw a charge held (task 232): it brings the rifle up as a shot does. */
+	double ChargeSeenRealSeconds = -1.0;
+
+	/** What the shroud shows of a charge, for saying so when it changes: 0 none, 1 rising, 2 full. */
+	int32 ShownCharge = 0;
 };

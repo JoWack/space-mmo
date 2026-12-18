@@ -268,4 +268,81 @@ bool FSpaceMMOChargePierceTest::RunTest(const FString& Parameters)
 	return true;
 }
 
+/*
+ * Task 232: the charge others see, and a dodge ending it. The tell as a rule, and then the game server's own record of a
+ * press, on a body in a test world: begun by the press's message, ended by the body's dodge or its death without any
+ * word from the owner, since the server steps the dodge itself.
+ */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FSpaceMMOChargeOthersSeeItAndADodgeEndsItTest,
+	"SpaceMMO.Charge.OthersSeeItAndADodgeEndsIt",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSpaceMMOChargeOthersSeeItAndADodgeEndsItTest::RunTest(const FString& Parameters)
+{
+	using namespace SpaceMMOChargeTests;
+
+	const FSpaceMMOHeavyRates Rates = Rifle();
+
+	// Pressed at 10 with the weapon ready since 9.
+	const FSpaceMMOChargeTell Tell = FSpaceMMOCharge::Tell(Rates, 10.0, 9.0);
+
+	TestTrue(TEXT("A press on a weapon with a heavy attack is a charge to show"), Tell.IsCharging());
+	TestTrue(TEXT("Within a tap's length nobody sees it"), FSpaceMMOCharge::TellFraction(Tell, 10.19) < 0.0);
+	TestEqual(TEXT("Half way is half"), FSpaceMMOCharge::TellFraction(Tell, 10.75), 0.5, 1e-9);
+	TestEqual(TEXT("Full at the charge time"), FSpaceMMOCharge::TellFraction(Tell, 11.5), 1.0, 1e-9);
+	TestEqual(TEXT("And held there"), FSpaceMMOCharge::TellFraction(Tell, 30.0), 1.0, 1e-9);
+
+	// Pressed during a cooldown ending at 12: seen, but empty, until it counts.
+	const FSpaceMMOChargeTell Waiting = FSpaceMMOCharge::Tell(Rates, 10.0, 12.0);
+	TestEqual(TEXT("Held through a cooldown, it shows nothing charged"), FSpaceMMOCharge::TellFraction(Waiting, 11.0), 0.0, 1e-9);
+	TestEqual(TEXT("And charges from the cooldown's end, as the server counts it"), FSpaceMMOCharge::TellFraction(Waiting, 12.75), 0.5, 1e-9);
+
+	TestFalse(TEXT("A weapon without a heavy attack shows no charge"), FSpaceMMOCharge::Tell(FSpaceMMOHeavyRates(), 10.0, 9.0).IsCharging());
+	TestTrue(TEXT("Nor does no record at all"), FSpaceMMOCharge::TellFraction(FSpaceMMOChargeTell(), 10.0) < 0.0);
+
+	FScopedWorld Scoped;
+	const ASpaceMMOPlanetActor* const Planet = Scoped.Planet();
+
+	if (!TestNotNull(TEXT("The world has its planet"), Planet))
+	{
+		return false;
+	}
+
+	const FVector Up = FVector(0.3, 1.0, 0.2).GetSafeNormal();
+	const FVector Spot = FPlanetTerrain::SurfacePosition(Planet->GetPlanetConfig(), Planet->GetTerrainConfig(), Up).Kilometres;
+	ASpaceMMOCharacterPawn* const Pawn = Stand(*Scoped.World, *Planet, Spot, FVector::CrossProduct(Up, FVector::UpVector).GetSafeNormal(),
+		0.0, EBackendFaction::A);
+	USpaceMMOCombatComponent* const Combat = Pawn != nullptr ? Pawn->FindComponentByClass<USpaceMMOCombatComponent>() : nullptr;
+
+	if (!TestNotNull(TEXT("Somebody stands there to charge"), Combat))
+	{
+		return false;
+	}
+
+	SetPrivate<FSpaceMMOHeavyRates>(Combat, TEXT("HeavyRates"), Rates);
+
+	Combat->BeginChargeForTest();
+	Combat->WatchChargeForTest();
+	TestTrue(TEXT("The press's message begins a charge on the server"), Combat->IsChargingOnServerForTest());
+	TestTrue(TEXT("And a record of it to send everyone"), Combat->GetChargeTellForTest().IsCharging());
+
+	Pawn->CountDodgeForTest();
+	Combat->WatchChargeForTest();
+	TestFalse(TEXT("A dodge ends it on the server"), Combat->IsChargingOnServerForTest());
+	TestFalse(TEXT("And everyone stops seeing it"), Combat->GetChargeTellForTest().IsCharging());
+
+	// A dodge before the press is no part of it.
+	Combat->BeginChargeForTest();
+	Combat->WatchChargeForTest();
+	TestTrue(TEXT("A press after the dodge charges"), Combat->IsChargingOnServerForTest());
+
+	SetPrivate<bool>(Combat, TEXT("bDead"), true);
+	Combat->WatchChargeForTest();
+	TestFalse(TEXT("Dying ends it"), Combat->IsChargingOnServerForTest());
+	TestFalse(TEXT("And everyone stops seeing it then too"), Combat->GetChargeTellForTest().IsCharging());
+
+	return true;
+}
+
 #endif

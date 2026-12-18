@@ -13,7 +13,11 @@ where a picture has to be taken mid-charge:
 - a full charge goes through B and hits C with the same shot;
 - a press during the cooldown charges only from the cooldown's end;
 - the beam's look, Joe's "ice at full" (17 December): slowed with SpaceMMO.ShotEffects.Speed so a picture catches it,
-  ice at a full charge and orange at a part one, drawn so on B's and C's machines too, from the multicast.
+  ice at a full charge and orange at a part one, drawn so on B's and C's machines too, from the multicast;
+- the charge seen coming (Joe, 18 December: "I'd like others to see a charge coming. Maybe the rifle glows"): on B's
+  and C's machines A's shroud glows as A charges and turns ice at full, and stops when it is released; pictures from B;
+- a dodge ends a charge: A rolls mid-charge, the press is dropped on A's machine and on the server, nothing fires, and
+  B's machine stops showing the glow.
 """
 
 import re
@@ -125,7 +129,8 @@ def run(t):
         charged, percent, damage, heat, pierces = float(charged), int(percent), int(damage), float(heat), int(pierces)
         f = min(1.0, charged / 1.5)
         t.check(f"timed by the server near the hold: {charged:.2f} s", 0.7 <= charged <= 1.1, charged)
-        t.check(f"{damage} weapon damage, a bolt's 55 rising to 165 with charge", damage == round(55 * (1 + 2 * f)), part[0])
+        # Within one: the log prints the time to a hundredth, and 0.92 s is 122.7 or 122.3 by the third decimal.
+        t.check(f"{damage} weapon damage, a bolt's 55 rising to 165 with charge", abs(damage - 55 * (1 + 2 * f)) <= 1.0, part[0])
         t.check(f"{heat} heat, a bolt's 8 rising to 25", abs(heat - (8 + 17 * f)) < 0.2, part[0])
         t.check("no pierce short of full", pierces == 0, part[0])
         t.check("and it hit B", bool(lines(rf"Combat: character {a} hit character {b} with shot {shot},", since)),
@@ -214,3 +219,52 @@ def run(t):
 
     for p in (t.A, t.B, t.C):
         p.console("SpaceMMO.ShotEffects.Speed 1")
+
+    # The charge seen coming. Only A holds a rifle, so a shroud line in B's or C's log is A's, as their machine drew it.
+    a_name = players["A"]["name"]
+    t.B.face(f"player:{a_name}")
+    t.A.face(f"player:{b_name}")
+    t.A.do("wait", seconds=2)
+
+    def shroud(p, since_len, what):
+        return p.until(lambda s: (what in client_log(p)[since_len:]) or None, 4)
+
+    drew = {p.name: len(client_log(p)) for p in (t.A, t.B, t.C)}
+    since = mark()
+    t.A.console("SpaceMMO.HoldFire 3.2")
+    for p in (t.B, t.C):
+        t.check(f"{p.name}'s machine shows A's shroud glowing as A charges", bool(shroud(p, drew[p.name], "shroud glows with a charge")),
+                re.findall(r"Held weapon: [^\n]*", client_log(p)[drew[p.name]:])[-3:])
+    t.shot("B", "charge-rising-seen-by-B")
+    for p in (t.A, t.B, t.C):
+        t.check(f"{p.name}'s machine shows it full, in ice", bool(shroud(p, drew[p.name], "shows a full charge, in ice")),
+                re.findall(r"Held weapon: [^\n]*", client_log(p)[drew[p.name]:])[-3:])
+    t.shot("B", "charge-full-seen-by-B")
+    t.shot("A", "charge-full-own")
+    released = t.A.until(lambda s: lines(RELEASED, since) or None, 5)
+    t.check("and it was released as a full charge", bool(released) and released[0][3] == "100", released)
+    for p in (t.B, t.C):
+        t.check(f"{p.name}'s machine stops showing it once it is released",
+                bool(shroud(p, drew[p.name], "shroud shows no charge")),
+                re.findall(r"Held weapon: [^\n]*", client_log(p)[drew[p.name]:])[-3:])
+
+    # A dodge ends a charge: on A's machine at once, on the server from the dodge it steps itself, and so for B.
+    t.A.do("wait", seconds=2)
+    drew = {p.name: len(client_log(p)) for p in (t.A, t.B, t.C)}
+    since = mark()
+    t.A.console("SpaceMMO.HoldFire 3.0")
+    t.check("B sees the next charge begin", bool(shroud(t.B, drew["B"], "shroud glows with a charge")),
+            re.findall(r"Held weapon: [^\n]*", client_log(t.B)[drew["B"]:])[-3:])
+    t.A.key("LeftControl", held=0.1)
+    dropped = t.A.until(lambda s: ("the press was dropped, dodged" in client_log(t.A)[drew["A"]:]) or None, 3)
+    t.check("A's dodge drops the press on A's machine", bool(dropped),
+            re.findall(r"Combat: [^\n]*", client_log(t.A)[drew["A"]:])[-4:])
+    ended = t.A.until(lambda s: lines(r"Combat: character \d+'s charge ended without a shot, ([^.\n]+)\.", since) or None, 3)
+    t.check("and the server ends its charge", bool(ended), lines(r"Combat: [^\n]*", since)[-4:])
+    t.check("B's machine stops showing it", bool(shroud(t.B, drew["B"], "shroud shows no charge")),
+            re.findall(r"Held weapon: [^\n]*", client_log(t.B)[drew["B"]:])[-3:])
+    t.A.do("wait", seconds=3.5)
+    t.check("and nothing fired when the button came up", not lines(rf"Combat: character {a} (?:fired|hit) [^\n]*", since)
+            and not lines(RELEASED, since), lines(rf"Combat: character {a} [^\n]*", since))
+    t.check("the server stepped the dodge itself", bool(lines(r"dodges \((?:roll|hop)\) on the server", since)),
+            lines(r"[^\n]*dodges[^\n]*", since)[-2:])

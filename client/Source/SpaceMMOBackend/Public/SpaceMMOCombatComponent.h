@@ -172,6 +172,12 @@ public:
 	 */
 	double ChargeNow() const;
 
+	/**
+	 * The charge as this machine draws it on the rifle (task 232): the owner's own, at once, or what the server sent of
+	 * anyone else's. Nothing to one; negative for none, and within a tap's length of the press.
+	 */
+	double ChargeTellNow() const;
+
 	/** Whether the weapon in hand has a heavy attack (task 232); known to its owner and the server. */
 	bool HasHeavyAttack() const { return HeavyRates.Has(); }
 
@@ -239,6 +245,12 @@ public:
 #if WITH_DEV_AUTOMATION_TESTS
 	/** For the tests (task 232): whom a shot at the aim point reaches, nearest first, through up to Pierces people. */
 	TArray<const UObject*> ReachedForTest(const FVector& AimPointKilometres, int32 Pierces) const;
+
+	/** For the tests (task 232): the Fire key's press arriving at the server, and the server's watch over it. */
+	void BeginChargeForTest() { ServerBeginCharge_Implementation(); }
+	void WatchChargeForTest() { WatchChargeOnServer(); }
+	bool IsChargingOnServerForTest() const { return ChargeBeganServerSeconds >= 0.0; }
+	const FSpaceMMOChargeTell& GetChargeTellForTest() const { return ChargeTell; }
 #endif
 
 #if !UE_BUILD_SHIPPING
@@ -278,6 +290,10 @@ protected:
 	/** The Fire key went down, on a weapon with a heavy attack: the server's charge clock starts here (task 232). */
 	UFUNCTION(Server, Reliable)
 	void ServerBeginCharge();
+
+	/** The press was dropped on the owner's machine without a shot: a screen opened, or it dodged (task 232). */
+	UFUNCTION(Server, Reliable)
+	void ServerCancelCharge();
 
 	UFUNCTION(Server, Reliable)
 	void ServerRespawn();
@@ -367,6 +383,10 @@ protected:
 	/** Weapon 1's heavy attack (task 232), to its owner, who draws the charge; a charge time of zero for none. */
 	UPROPERTY(Replicated)
 	FSpaceMMOHeavyRates HeavyRates;
+
+	/** A charge being held, to everyone but its owner, who draws its own at once: the rifle glows with it (task 232). */
+	UPROPERTY(Replicated)
+	FSpaceMMOChargeTell ChargeTell;
 
 	/** Its heat, decided here and sent to the owner after every shot: a curve the owner reads by the server's clock. */
 	UPROPERTY(ReplicatedUsing = OnRep_HeatState)
@@ -589,6 +609,22 @@ private:
 
 	/** Server: when the owner's ServerBeginCharge arrived, by the server's clock; negative for none outstanding. */
 	double ChargeBeganServerSeconds = -1.0;
+
+	/** The body's count of dodges begun when the charge began, on the server and on the owner: a dodge ends it. */
+	uint8 DodgesAtServerCharge = 0;
+	uint8 DodgesAtPress = 0;
+
+	/** Server: when the weapon is next ready to fire -- the cooldown's end, or an overheat's -- by its clock. */
+	double ServerReadySeconds() const;
+
+	/** Server: ends a charge with no shot, and says why, once. */
+	void EndServerCharge(const TCHAR* Why);
+
+	/** Server, each frame: a charge ends if its holder dodges or dies. */
+	void WatchChargeOnServer();
+
+	/** The body's count of dodges begun; zero for an owner that is not a walking character. */
+	uint8 DodgesStarted() const;
 
 	/** Client: the last shot's number. Numbered from 1 for each pawn. */
 	int32 ShotsSent = 0;

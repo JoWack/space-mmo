@@ -13033,7 +13033,63 @@ twenty-five times (`SpaceMMO.ShotEffects.Speed 0.04` on every machine): a full c
 A's, B's and C's machines alike, from their own logs, and a part charge "in orange"; pictures from A behind the shooter
 and from C beside the line.
 
-**Not covered:** others see nothing of a charge until the release; the charge tell, if chosen, needs it sent. The ring
-on the owner and the server's timing can disagree by the jitter between the two messages (the tolerance covers the
-pierce, not the in-between damage). A dodge does not cancel a charge. A part that is not drawn but has size still counts in `VisibleBounds` (hidden ones were
-left in on purpose: first person hides your own body, and the messages over you are placed by it).
+**Not covered:** the ring on the owner and the server's timing can disagree by the jitter between the two messages (the
+tolerance covers the pierce, not the in-between damage). A part that is not drawn but has size still counts in
+`VisibleBounds` (hidden ones were left in on purpose: first person hides your own body, and the messages over you are
+placed by it). (Others seeing a charge, and a dodge cancelling one, were open here until 18 December: below.)
+
+**The charge seen coming, and a dodge ending it, 18 December.** Joe: "make dodge cancel the charge, and I'd like others
+to see a charge coming. Maybe the rifle glows as it's charging?" -- the look his own suggestion, so built and shown
+rather than mocked first.
+- *A dodge ends a charge*, as every action game that shares a button this way does. On the owner at once, from its own
+  predicted dodge (`DodgesStarted` on the walk state, counted at the press), and on the server from the dodge it steps
+  itself, so it needs no word from the owner. Nothing fires when the button comes up. Death ends it on the server too.
+- *A press dropped on the owner's machine is said to the server* (`ServerCancelCharge`): a screen opening is invisible
+  to it, and the record others draw from must end.
+- *Sent to everyone but the owner*: `FSpaceMMOChargeTell`, the server's record of the held press -- shown from a tap's
+  length after the press, counting from the press or the weapon's ready moment, the weapon's charge time -- read
+  against the server's clock, so it is one message a press, not a stream. The owner draws its own at once.
+- *The rifle glows*: the shroud's own `Glow`, which a shot flares, builds in its orange with the charge (up to 8 over
+  the resting 0.6), turns the ring's ice blue at full, and pulses 30% either way of 12, three times a second, so full
+  reads as ready, not only bright (`SpaceMMO::Rifle::ChargeGlow`). A charge brings the rifle to the hands as a shot does
+  and keeps it up as long after, so it never glows on a back, and the release never finds it on its way up.
+- Each machine logs the shroud's changes ("glows with a charge", "shows a full charge, in ice", "shows no charge"),
+  which is what the playtest reads from B's and C's machines.
+
+**Verified 18 December:** `SpaceMMO.Charge.OthersSeeItAndADodgeEndsIt` (the record as a rule, a tap never shown, a press
+in the cooldown shown empty until it counts; on a body in a test world the press's message begins a charge, a dodge
+ends it and its record with no word from the owner, and so does dying) and `SpaceMMO.Rifle.AChargeGlowsOnTheShroud`
+(read off the rifle's own material, frame by frame, the charge arriving as the server sends it: on the back at 0.6, up
+in the hands at 4.96 and orange half way, ice and 9.0 to 16.2 at full, back to 0.6 and its own colour the frame it
+ends, still in the hands 5 s on). Red with the rifle not reading the charge (six failures) and the server not watching
+for the dodge (two). Full suite 426 of 426. Server re-cooked. Playtest `beam` (`--players 3 --races 0 3 3`): B's and C's
+machines logged A's shroud glowing, full in ice, and dark again on the release; A's roll mid-charge dropped the press
+on A's machine, the server ended the charge ("its owner dropped the press": the owner's message arrived before the
+server stepped the roll, so the server's own dodge check is covered by the headless test, not this run), B's machine
+went dark, and nothing fired. Its one failure was the scenario's: it recomputed the 0.92 s charge's damage from the
+time as printed to a hundredth (122.5) against the server's 123; it allows one point now.
+
+**But the glow cannot be seen by the one it warns.** B's pictures, 12 m in front of A and facing A, half charged and
+full: the two are the same picture, A's rifle end-on, the shroud's slots behind the muzzle and the hands. From behind A
+it is a faint blue tint. Correct on the material and unreadable at a fight's range from the front, which is where a
+target stands. Proposed to Joe, not built: a gathering light at the muzzle as well, the side every target faces,
+growing with the charge and ice at full (232's first mock had it as one of its tells).
+
+## 233 — The ability system: GAS, and Pinpoint first
+
+**Begun 18 December.** Belongs to **M6**; step 2 of 231's order, after 232. Joe, 18 December: "Go with GAS", asked
+against an ability component of our own. How it fits the fight that exists is
+[ADR-0019](adr/0019-abilities-use-the-gameplay-ability-system.md), **proposed, awaiting Joe's word**: the ability system
+component on a new player state (the character pawn is destroyed on boarding, so a cooldown kept on it would reset);
+abilities, cooldowns and effects in GAS; health, heat, the charge and movement left where they are, an ability's damage
+going through the same hit judgement as a bolt, and effects that change damage read by it.
+
+**Blocked on** Joe accepting ADR-0019. Then, in order:
+1. The plugin on, `ASpaceMMOPlayerState` with its component, set by the game mode; the avatar set on possession and
+   cleared on boarding.
+2. Pinpoint end to end, on Q with nothing to spend yet (granted to any Laser Rifle by hand until 3 below): predicted
+   activation, its 12 s cooldown effect, the instant full-charge beam through the existing judgement, the 6 s mark, and
+   +15% damage taken while marked, read by the hit rule. Its look shown to Joe first.
+3. Points and the three equipped kept by the API (231 step 3), and the server granting from them.
+
+Played in a fight before the other two actives are begun (231 step 5).

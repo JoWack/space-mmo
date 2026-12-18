@@ -32,6 +32,33 @@ double FSpaceMMOCharge::Heat(const double PerShot, const FSpaceMMOHeavyRates& Ra
 	return FMath::Lerp(PerShot, static_cast<double>(Rates.Heat), FMath::Clamp(Fraction, 0.0, 1.0));
 }
 
+FSpaceMMOChargeTell FSpaceMMOCharge::Tell(const FSpaceMMOHeavyRates& Rates, const double PressSeconds, const double ReadySeconds)
+{
+	FSpaceMMOChargeTell Out;
+
+	if (Rates.Has())
+	{
+		Out.ShownFromSeconds = PressSeconds + TapSeconds;
+		Out.CountsFromSeconds = FMath::Max(PressSeconds, ReadySeconds);
+		Out.ChargeSeconds = Rates.ChargeSeconds;
+	}
+
+	return Out;
+}
+
+double FSpaceMMOCharge::TellFraction(const FSpaceMMOChargeTell& Tell, const double NowSeconds)
+{
+	if (!Tell.IsCharging() || Tell.ChargeSeconds <= 0.0f || NowSeconds < Tell.ShownFromSeconds)
+	{
+		return -1.0;
+	}
+
+	FSpaceMMOHeavyRates Rates;
+	Rates.ChargeSeconds = Tell.ChargeSeconds;
+
+	return Fraction(Rates, ChargedSeconds(Tell.CountsFromSeconds, Tell.CountsFromSeconds, NowSeconds));
+}
+
 int32 FSpaceMMOCharge::Pierces(const FSpaceMMOHeavyRates& Rates, const double Fraction)
 {
 	return Fraction >= 1.0 ? FMath::Max(0, Rates.Pierces) : 0;
