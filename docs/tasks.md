@@ -12953,8 +12953,9 @@ a machine 98% busy and standing still with no screen open. It did not repeat. Re
 **Seen while there, not changed**: the skills screen has more rows than its panel has room for, so the last few run off the
 bottom of it. Grouping or scrolling them is interface, so Joe's to choose.
 
-**Step 5 begun 18 December: Vent and Disruptor bolt proposed and mocked; nothing built, waiting for Joe's choices.** Why
-these two: with Pinpoint they fill the bar, one is close defence and one is control, they come one from each tree, and
+**Step 5 begun 18 December: Vent and Disruptor bolt proposed and mocked, then chosen by Joe ("Yes to all"): Vent as hot
+air and dust (A), Disruptor's arcs in ice (A), and Vent used while overheated, ending the lock. Vent is built (below);
+Disruptor bolt is next.** Why these two: with Pinpoint they fill the bar, one is close defence and one is control, they come one from each tree, and
 between them they teach the walk model the two things most later abilities need (a shove, a speed factor). ADR-0019 had
 already named Vent a good second.
 
@@ -12968,6 +12969,45 @@ The mock is `docs/wip/231-vent-disruptor/` (git-ignored; `mock.html` plays, `*-s
 - **Numbers the design page does not give, Claude's picks for Joe to tune**: Vent reaches 5 m, does twice a bolt's damage
   at 100 heat and in proportion below it, and shoves about 3 m; Disruptor does a bolt's damage for a bolt's heat.
 - **Asked**: whether Vent works while overheated and ends the lock. Proposed: yes, so overheating on purpose can be a play.
+  **Joe: yes.**
+
+**Vent built 18 December:**
+- *The ability*: `USpaceMMOVentAbility`, on a base it shares with Pinpoint (`USpaceMMOWeaponAbility`: the press's target
+  data, the cooldown, the server's refusal), so the next one is its rule and its effect and little else.
+- *The press* takes the heat and any overheat at once, on the player's machine and on the server; the blast comes 0.25 s
+  later on the server's clock, from where its user stands by then. Killed in between, there is none.
+- *Who it hits*: everyone whose body is within 5 m of the user's chest, with nothing solid between, whom they may hurt,
+  through the hit judgement every shot goes through (zones, armour, reports, retaliation). Not allies, not somebody in
+  the untouchable start of a dodge. Damage is 200% of a bolt's at 100 heat and in proportion below.
+- *The shove* is the walk model's (`FCharacterWalkModel::BeginShove`): the server begins it, the owner is told of it in
+  their net state and steps the rest of it themselves, as they step their dodges, so it is not a correction they are
+  dragged by. 3 m at 100 heat and 35% of that at none, in 0.45 s, fast at first. Nothing pressed steers, jumps or dodges
+  out of it, and it ends a dodge under way. Creatures are thrown by the same curve and neither walk nor begin an attack
+  until they land. Everyone sees the stagger: Epic's mannequin hit reactions, one from in front and one from behind.
+- *With under 5 heat* the press does nothing and spends nothing.
+- *The look* (`ASpaceMMOVentActor`): the shroud swelling, then a hot ring on the ground, dust, jets and steam, all fainter
+  with less heat. **Not as the mock**: the ring always runs to the full 5 m, where the mock drew it shorter at low heat,
+  since 5 m is always how far the blast reaches and a shorter ring would lie.
+- *The arc* keeps the old heat through the flare and empties in 0.2 s at the blast.
+
+**Found while building it**: two file-wide names from step 4 (`Dot`, `Weapon`) hid others once their files were compiled
+together with their neighbours, which only happens after they are committed: the editor builds changed files alone. So
+step 4's commit did not build from a clean tree. Renamed here.
+
+**Found in the first pictures, not by the tests**: Vent's dust went up and down instead of out. Niagara's burst template
+turns its cone from Z onto X, which no code of ours said or knew. **The bolt's sparks and dust have had the same fault
+since piece 3 of 224**: they flew along whatever was hit instead of off it, and at that size nobody saw. Both fixed, and
+`BurstsFlyOffWhatTheyHit` reads the turn out of the built asset. Also: what is drawn on the ground was drawn on the legs of
+whoever stood in it, so bodies and creatures no longer take decals.
+
+Checked by `SpaceMMO.Vent.*`, `SpaceMMO.Walk.AShoveCarriesThem` and `SpaceMMO.ShotEffects.BurstsFlyOffWhatTheyHit`, seen
+failing against planted bugs. Played with `tools/playtest/scenarios/vent.py`, three players: the press, the blast, the
+throw as all four machines had it, overheated, nearly cold, and pictures of each slowed twenty times. (Only the effects are
+slowed, so in those pictures the one thrown has landed before the ring is out; at full speed they are 40 ms apart.)
+`tools/playtest/scenarios/pinpoint.py` passes again on the shared base.
+
+**Not checked in play**: Vent on a creature (tested headless), on somebody mid-air or against a wall, on a slope, at night,
+in first person, and with more than one person in reach.
 
 ## 232 — Heat and the heavy attack, decided on the game server
 

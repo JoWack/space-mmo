@@ -574,6 +574,7 @@ bool USpaceMMOPlaytestDriver::StepState()
 			Me->SetArrayField(TEXT("km"), Triple(Character->GetSystemPosition().Kilometres));
 			Me->SetBoolField(TEXT("on_ground"), Character->IsOnGround());
 			Me->SetNumberField(TEXT("speed_mps"), Character->GetGroundSpeedMetresPerSecond());
+			Me->SetNumberField(TEXT("shoves"), Character->GetShovesStarted());
 			Me->SetNumberField(TEXT("stamina"), Character->GetStamina());
 			Me->SetNumberField(TEXT("stamina_max"), Character->GetStaminaMax());
 			Me->SetBoolField(TEXT("locked"), Character->IsMovementLocked());
@@ -603,6 +604,7 @@ bool USpaceMMOPlaytestDriver::StepState()
 
 			// Pinpoint (task 233): seconds until it can be used, negative for not having it; and of a mark on this player.
 			Me->SetNumberField(TEXT("pinpoint"), Combat->PinpointCooldownSeconds());
+			Me->SetNumberField(TEXT("heat_shown"), Combat->HeatShown());
 
 			// What the ability bar has on Q, R and F (task 231).
 			TArray<TSharedPtr<FJsonValue>> OnKeys;

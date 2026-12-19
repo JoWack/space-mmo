@@ -171,6 +171,14 @@ public:
 	/** Server: a hit from a character. Dead, it takes nothing. */
 	FCreatureHitResult TakeHit(const USpaceMMOCombatComponent& From, int32 Damage);
 
+	/**
+	 * Server: throws it back along the ground (task 231), as a character is thrown (FCharacterWalkModel::ShoveDistance):
+	 * until it has come to rest it neither moves itself nor begins an attack. One under way goes on, from wherever that
+	 * leaves it.
+	 */
+	void Shove(const FVector& Way, double Metres);
+	bool IsShoved() const { return ShoveMetres > 0.0; }
+
 	bool IsDead() const { return bDead; }
 	int32 GetHealth() const { return Health; }
 	int32 GetMaxHealth() const { return MaxHealth; }
@@ -291,6 +299,15 @@ private:
 	FRandomStream Random;
 
 	FCreatureWounds Wounds;
+
+	/** Server: a shove under way -- which way, how far in all (nothing for none), for how long so far, and from where. */
+	FVector ShoveWay = FVector::ZeroVector;
+	double ShoveMetres = 0.0;
+	double ShoveSeconds = 0.0;
+	FVector ShovedFrom = FVector::UpVector;
+
+	/** Server: carries it on from where it stood before its own step, which the shove takes the place of. */
+	void CarryShove(const FVector& Stood, double DeltaSeconds, double RadiusMetres);
 
 	/** Seconds since it was killed. */
 	double SecondsDead = 0.0;

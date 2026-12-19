@@ -171,7 +171,7 @@ void USpaceMMOCrosshair::NativeTick(const FGeometry& Geometry, const float Delta
 
 		// Heat (task 232), on foot with a weapon that has it; a ship's guns are not this.
 		bHeatShown = Combat->WeaponHeats() && Cast<ASpaceMMOCharacterPawn>(Pawn) != nullptr && !Combat->IsDead();
-		Heat = static_cast<float>(Combat->HeatNow() / FSpaceMMOHeatRates::Max);
+		Heat = static_cast<float>(Combat->HeatShown() / FSpaceMMOHeatRates::Max);
 		bOverheated = Combat->IsOverheatedNow();
 
 		Charge = Cast<ASpaceMMOCharacterPawn>(Pawn) != nullptr && !Combat->IsDead()

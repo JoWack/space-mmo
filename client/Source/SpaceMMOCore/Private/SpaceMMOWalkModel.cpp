@@ -155,7 +155,35 @@ bool FCharacterWalkModel::IsUntouchable(const FWalkState& State, const FWalkConf
 bool FCharacterWalkModel::IsSprinting(const FWalkState& State, const FWalkInput& Input)
 {
 	return Input.bSprint && !State.bSprintSpent && State.Stamina > 0.0 && State.Dodge == EWalkDodge::None
-		&& !Input.Move.IsNearlyZero();
+		&& !IsShoved(State) && !Input.Move.IsNearlyZero();
+}
+
+void FCharacterWalkModel::BeginShove(FWalkState& State, const FVector& Direction, const double Centimetres)
+{
+	if (Centimetres <= 0.0 || Direction.IsNearlyZero())
+	{
+		return;
+	}
+
+	State.Dodge = EWalkDodge::None;
+	State.DodgeSeconds = 0.0;
+	State.ShoveDirection = Direction.GetSafeNormal();
+	State.ShoveCentimetres = Centimetres;
+	State.ShoveSeconds = 0.0;
+	++State.ShovesStarted;
+}
+
+void FCharacterWalkModel::EndShove(FWalkState& State)
+{
+	State.ShoveCentimetres = 0.0;
+	State.ShoveSeconds = 0.0;
+}
+
+double FCharacterWalkModel::ShoveDistance(const double Seconds, const double Centimetres, const FWalkConfig& Config)
+{
+	const double Left = 1.0 - (Config.ShoveSeconds > 0.0 ? FMath::Clamp(Seconds / Config.ShoveSeconds, 0.0, 1.0) : 1.0);
+
+	return Centimetres * (1.0 - Left * Left);
 }
 
 FWalkState FCharacterWalkModel::Step(
@@ -213,7 +241,8 @@ FWalkState FCharacterWalkModel::Step(
 	{
 		Result.DodgePressesSeen = Clean.DodgePresses;
 
-		if (Result.Dodge == EWalkDodge::None && bOnGround)
+		// One pressed while shoved is taken as seen and does nothing: not saved up, and not flashed as too tired.
+		if (Result.Dodge == EWalkDodge::None && !IsShoved(Result) && bOnGround)
 		{
 			if (Result.Stamina >= Config.DodgeStaminaCost)
 			{
@@ -284,7 +313,27 @@ FWalkState FCharacterWalkModel::Step(
 		? Config.GroundAcceleration
 		: Config.GroundAcceleration * FMath::Clamp(Config.AirControl, 0.0, 1.0);
 
-	if (Result.Dodge != EWalkDodge::None)
+	const bool bShoved = IsShoved(Result);
+
+	if (bShoved)
+	{
+		// As a dodge carries them, below: so far this step, along today's ground. In the air as on it.
+		const double Before = ShoveDistance(Result.ShoveSeconds, Result.ShoveCentimetres, Config);
+
+		Result.ShoveSeconds += DeltaSeconds;
+
+		const double After = ShoveDistance(Result.ShoveSeconds, Result.ShoveCentimetres, Config);
+		const FVector Way = (Result.ShoveDirection - Up * FVector::DotProduct(Result.ShoveDirection, Up)).GetSafeNormal();
+
+		Along = Way * ((After - Before) / DeltaSeconds);
+
+		// Over with the step that carried them the last of it, so none is lost to where the frames fell.
+		if (Result.ShoveSeconds >= Config.ShoveSeconds)
+		{
+			EndShove(Result);
+		}
+	}
+	else if (Result.Dodge != EWalkDodge::None)
 	{
 		// The dodge carries them, at its own clip's speed through it, and nothing the player presses steers it. Laid
 		// along today's ground, which may have turned since it began.
@@ -317,7 +366,7 @@ FWalkState FCharacterWalkModel::Step(
 		// frame after frame into a downward speed the character can never shed.
 		Away = FMath::Max(Away, 0.0);
 
-		if (Clean.bJump && Result.Dodge == EWalkDodge::None)
+		if (Clean.bJump && Result.Dodge == EWalkDodge::None && !bShoved)
 		{
 			Away = Config.JumpSpeed;
 		}

@@ -17,7 +17,7 @@ namespace
 	constexpr double CapstoneSize = 78.0;
 
 	/** Between the parts of a line. */
-	const TCHAR* const Dot = TEXT(" \u00B7 ");
+	const TCHAR* const PartsDot = TEXT(" \u00B7 ");
 }
 
 void FSpaceMMOWeaponTreePlan::SetBuild(const FBackendWeaponBuild& InBuild)
@@ -242,7 +242,7 @@ FString FSpaceMMOWeaponTreePlan::KindLine(const FBackendWeaponNode& Node) const
 	switch (Node.Kind)
 	{
 	case EBackendWeaponNodeKind::Active:
-		return FString::Printf(TEXT("Active%s%d s cooldown"), Dot, Node.CooldownSeconds);
+		return FString::Printf(TEXT("Active%s%d s cooldown"), PartsDot, Node.CooldownSeconds);
 
 	case EBackendWeaponNodeKind::Upgrade:
 	{
@@ -269,10 +269,10 @@ FString FSpaceMMOWeaponTreePlan::StateLine(const FBackendWeaponNode& Node) const
 
 		if (!On.IsEmpty())
 		{
-			return FString::Printf(TEXT("Learned%sequipped on %s"), Dot, *On);
+			return FString::Printf(TEXT("Learned%sequipped on %s"), PartsDot, *On);
 		}
 
-		return Node.Kind == EBackendWeaponNodeKind::Active ? FString::Printf(TEXT("Learned%sdrag it onto a key"), Dot)
+		return Node.Kind == EBackendWeaponNodeKind::Active ? FString::Printf(TEXT("Learned%sdrag it onto a key"), PartsDot)
 			: FString(TEXT("Learned"));
 	}
 
@@ -307,7 +307,7 @@ FString FSpaceMMOWeaponTreePlan::CapstoneLine(const FString& TreeKey) const
 
 	return Points >= Build.PointsBeforeCapstone || Any == nullptr
 		? FString(TEXT("Open"))
-		: FString::Printf(TEXT("Needs %d points in %s%s%d / %d"), Build.PointsBeforeCapstone, *Any->TreeName, Dot, Points,
+		: FString::Printf(TEXT("Needs %d points in %s%s%d / %d"), Build.PointsBeforeCapstone, *Any->TreeName, PartsDot, Points,
 			Build.PointsBeforeCapstone);
 }
 
@@ -317,10 +317,10 @@ FString FSpaceMMOWeaponTreePlan::LevelLine(const float Progress) const
 
 	if (Progress >= 0.0f && Progress < 1.0f)
 	{
-		Line += FString::Printf(TEXT("%s%d%% to %d"), Dot, FMath::FloorToInt32(Progress * 100.0f), Build.Level + 1);
+		Line += FString::Printf(TEXT("%s%d%% to %d"), PartsDot, FMath::FloorToInt32(Progress * 100.0f), Build.Level + 1);
 	}
 
-	return Line + Dot
+	return Line + PartsDot
 		+ (Build.NextPointLevel > 0 ? FString::Printf(TEXT("next point at level %d"), Build.NextPointLevel)
 			: FString(TEXT("every point earned")));
 }
@@ -328,7 +328,7 @@ FString FSpaceMMOWeaponTreePlan::LevelLine(const float Progress) const
 FString FSpaceMMOWeaponTreePlan::SpentLine() const
 {
 	return FString::Printf(
-		TEXT("%d spent%s%d of %d earned"), Build.Taken.Num() + Pending.Num(), Dot, Build.Points, Build.PointCount);
+		TEXT("%d spent%s%d of %d earned"), Build.Taken.Num() + Pending.Num(), PartsDot, Build.Points, Build.PointCount);
 }
 
 FString FSpaceMMOWeaponTreePlan::ApplyLine() const
@@ -339,11 +339,11 @@ FString FSpaceMMOWeaponTreePlan::ApplyLine() const
 
 FString FSpaceMMOWeaponTreePlan::ResetLine(const bool bConfirming) const
 {
-	return bConfirming ? FString::Printf(TEXT("Press again to reset%s%s"), Dot, *FSpaceMMOStationWork::RepairCredits(Build.ResetMinorUnits))
+	return bConfirming ? FString::Printf(TEXT("Press again to reset%s%s"), PartsDot, *FSpaceMMOStationWork::RepairCredits(Build.ResetMinorUnits))
 		: FString(TEXT("Reset all points"));
 }
 
 FString FSpaceMMOWeaponTreePlan::OnKeyLine(const FBackendWeaponNode& Node) const
 {
-	return FString::Printf(TEXT("%s%s%d s"), *Node.TreeName, Dot, Node.CooldownSeconds);
+	return FString::Printf(TEXT("%s%s%d s"), *Node.TreeName, PartsDot, Node.CooldownSeconds);
 }

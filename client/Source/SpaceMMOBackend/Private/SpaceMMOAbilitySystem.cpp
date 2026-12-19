@@ -8,13 +8,17 @@
 #include "Net/UnrealNetwork.h"
 #include "SpaceMMOBackendLog.h"
 #include "SpaceMMOCombatRules.h"
+#include "SpaceMMOHeat.h"
 #include "SpaceMMOPinpointAbility.h"
+#include "SpaceMMOVentAbility.h"
 
 namespace SpaceMMO::AbilityTags
 {
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Marked, "State.Marked", "Marked by Pinpoint: takes more damage from everyone.");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(CooldownPinpoint, "Cooldown.Rifle.Pinpoint", "Pinpoint was used lately.");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(UsePinpoint, "Ability.Rifle.Pinpoint", "Asks for Pinpoint, with where it is aimed.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(CooldownVent, "Cooldown.Rifle.Vent", "Vent was used lately.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(UseVent, "Ability.Rifle.Vent", "Asks for Vent.");
 }
 
 namespace
@@ -30,8 +34,32 @@ namespace
 	/** What each active in the weapons' trees (data/weapons/) is here; none for one not built yet. */
 	UClass* AbilityFor(const FString& NodeKey)
 	{
-		return NodeKey == TEXT("pinpoint") ? USpaceMMOPinpointAbility::StaticClass() : nullptr;
+		return NodeKey == TEXT("pinpoint") ? USpaceMMOPinpointAbility::StaticClass()
+			: NodeKey == TEXT("vent") ? USpaceMMOVentAbility::StaticClass()
+			: nullptr;
 	}
+}
+
+int32 FSpaceMMOVent::Damage(const int32 WeaponDamage, const double Heat)
+{
+	const double Share = FMath::Clamp(Heat / FSpaceMMOHeatRates::Max, 0.0, 1.0);
+
+	return FMath::Max(1, FMath::RoundToInt32(WeaponDamage * DamagePercent / 100.0 * Share));
+}
+
+double FSpaceMMOVent::Shove(const double Heat)
+{
+	return ShoveMetres * (LeastShove + (1.0 - LeastShove) * FMath::Clamp(Heat / FSpaceMMOHeatRates::Max, 0.0, 1.0));
+}
+
+double FSpaceMMOVent::MetresTo(const FVector& BlastKilometres, const FVector& FootKilometres,
+	const FVector& TopKilometres, const double RadiusMetres)
+{
+	// About the blast, and in metres: a place in the system squared has no millimetres left.
+	const FVector Foot = (FootKilometres - BlastKilometres) * 1000.0;
+	const FVector Top = (TopKilometres - BlastKilometres) * 1000.0;
+
+	return FMath::Max(0.0, FMath::ClosestPointOnSegment(FVector::ZeroVector, Foot, Top).Size() - RadiusMetres);
 }
 
 USpaceMMOPinpointCooldown::USpaceMMOPinpointCooldown()
@@ -42,6 +70,16 @@ USpaceMMOPinpointCooldown::USpaceMMOPinpointCooldown()
 	UTargetTagsGameplayEffectComponent* const Tags = CreateDefaultSubobject<UTargetTagsGameplayEffectComponent>(TEXT("Tags"));
 	GEComponents.Add(Tags);
 	GiveTag(*Tags, SpaceMMO::AbilityTags::CooldownPinpoint);
+}
+
+USpaceMMOVentCooldown::USpaceMMOVentCooldown()
+{
+	DurationPolicy = EGameplayEffectDurationType::HasDuration;
+	DurationMagnitude = FGameplayEffectModifierMagnitude(FScalableFloat(FSpaceMMOVent::CooldownSeconds));
+
+	UTargetTagsGameplayEffectComponent* const Tags = CreateDefaultSubobject<UTargetTagsGameplayEffectComponent>(TEXT("Tags"));
+	GEComponents.Add(Tags);
+	GiveTag(*Tags, SpaceMMO::AbilityTags::CooldownVent);
 }
 
 USpaceMMOMarkEffect::USpaceMMOMarkEffect()

@@ -199,6 +199,9 @@ ASpaceMMOCharacterPawn::ASpaceMMOCharacterPawn()
 	// win intermittently.
 	BodyMesh->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 
+	// What is drawn on the ground is not on whoever stands in it: Vent's ring lit its user's legs (task 231).
+	BodyMesh->SetReceivesDecals(false);
+
 	// Animation is drawn, not simulated. Ticking the pose after physics keeps it out of the way of
 	// anything that decides where the character actually is.
 	BodyMesh->PrimaryComponentTick.TickGroup = TG_PostPhysics;
@@ -1009,6 +1012,9 @@ void ASpaceMMOCharacterPawn::SimulateStep(const double DeltaSeconds)
 		Input = FWalkInput();
 		Input.DodgePresses = PendingInput.DodgePresses;
 		WalkState.DodgePressesSeen = PendingInput.DodgePresses;
+
+		// Nor does a shove go on carrying somebody it killed.
+		FCharacterWalkModel::EndShove(WalkState);
 	}
 
 	WalkState = FCharacterWalkModel::Step(WalkState, Input, WalkConfig, SurfaceNormal, Gravity, bOnGround, DeltaSeconds);
@@ -1048,6 +1054,10 @@ void ASpaceMMOCharacterPawn::PublishNetState()
 	NetState.Dodge = WalkState.Dodge;
 	NetState.DodgeSeconds = static_cast<float>(WalkState.DodgeSeconds);
 	NetState.DodgesStarted = WalkState.DodgesStarted;
+	NetState.ShoveDirection = WalkState.ShoveDirection;
+	NetState.ShoveCentimetres = static_cast<float>(WalkState.ShoveCentimetres);
+	NetState.ShoveSeconds = static_cast<float>(WalkState.ShoveSeconds);
+	NetState.ShovesStarted = WalkState.ShovesStarted;
 
 	const UWorld* World = GetWorld();
 
@@ -1106,6 +1116,23 @@ void ASpaceMMOCharacterPawn::ReconcileWithServer(const double DeltaSeconds)
 	if (FMath::Abs(NetState.Stamina - WalkState.Stamina) > 2.0)
 	{
 		WalkState.Stamina = NetState.Stamina;
+	}
+
+	// Shoved (task 231), which only the server can have begun: taken up from as far into it as the server was, and
+	// stepped here from then on. The little it was ahead by the time this arrived is the reconciliation's to close.
+	// Whatever dodge was begun here meanwhile, the server refused.
+	if (NetState.ShovesStarted != WalkState.ShovesStarted)
+	{
+		WalkState.ShovesStarted = NetState.ShovesStarted;
+		WalkState.ShoveDirection = NetState.ShoveDirection;
+		WalkState.ShoveCentimetres = NetState.ShoveCentimetres;
+		WalkState.ShoveSeconds = NetState.ShoveSeconds;
+
+		if (FCharacterWalkModel::IsShoved(WalkState))
+		{
+			WalkState.Dodge = EWalkDodge::None;
+			WalkState.DodgeSeconds = 0.0;
+		}
 	}
 }
 
@@ -1199,6 +1226,12 @@ void ASpaceMMOCharacterPawn::FollowServerState(const double DeltaSeconds)
 	WalkState.Dodge = NetState.Dodge;
 	WalkState.DodgeSeconds = NetState.DodgeSeconds;
 	WalkState.DodgesStarted = NetState.DodgesStarted;
+
+	// And their being thrown back (task 231), for the stagger.
+	WalkState.ShoveDirection = NetState.ShoveDirection;
+	WalkState.ShoveCentimetres = NetState.ShoveCentimetres;
+	WalkState.ShoveSeconds = NetState.ShoveSeconds;
+	WalkState.ShovesStarted = NetState.ShovesStarted;
 
 	// Which way is up where they are drawn, by the call their own client and the server take it from (task
 	// 182). Nothing else told this copy: it kept the up BeginPlay found at the system origin, where it began
@@ -1365,6 +1398,8 @@ void ASpaceMMOCharacterPawn::Tick(const float DeltaSeconds)
 				WalkConfig.DodgeUntouchableSeconds);
 		}
 	}
+
+	FollowShove();
 
 	if (IsLocallyControlled())
 	{
@@ -1547,6 +1582,7 @@ void ASpaceMMOCharacterPawn::SetMovementLocked(const bool bLocked)
 	{
 		bMovementLocked = bLocked;
 		WalkState.Velocity = FVector::ZeroVector;
+		FCharacterWalkModel::EndShove(WalkState);
 
 		UE_LOG(LogSpaceMMO, Log, TEXT("%s: movement %s."), *GetName(), bLocked ? TEXT("locked") : TEXT("free"));
 	}
@@ -1991,6 +2027,7 @@ void ASpaceMMOCharacterPawn::UpdateMeshFacing(const double DeltaSeconds)
 
 	// A dodge (task 195): the roll faces the way it goes from its first frame, not after a swing round; the hop
 	// goes backwards facing forward, and turning to face the way it goes would spin them round, so it turns nothing.
+	// Nor does a shove (task 231).
 	if (WalkState.Dodge == EWalkDodge::Roll && bTravelling)
 	{
 		MeshFacingDegrees = GetMoveDirectionDegrees();
@@ -2005,7 +2042,7 @@ void ASpaceMMOCharacterPawn::UpdateMeshFacing(const double DeltaSeconds)
 	// Only while actually going somewhere. Below the threshold there is no direction of travel to
 	// face, and reading one out of a velocity that is basically noise would have the body twitching
 	// round while the character stands still.
-	else if (WalkState.Dodge != EWalkDodge::Hop && bTravelling)
+	else if (WalkState.Dodge != EWalkDodge::Hop && !IsShoved() && bTravelling)
 	{
 		MeshFacingDegrees = TurnTowards(
 			MeshFacingDegrees,
@@ -2348,6 +2385,65 @@ void ASpaceMMOCharacterPawn::PlayDodge(const EWalkDodge Dodge)
 
 	UE_LOG(LogSpaceMMO, Log, TEXT("%s: dodges (%s), playing %s from %.2f s at %.2fx."),
 		*GetName(), bRoll ? TEXT("roll") : TEXT("hop"), *Clip->GetName(), From, Rate);
+}
+
+void ASpaceMMOCharacterPawn::Shove(const FVector& Direction, const double Metres)
+{
+	if (!HasAuthority() || bMovementLocked)
+	{
+		return;
+	}
+
+	FCharacterWalkModel::BeginShove(WalkState, Direction, Metres * 100.0);
+	ShovedFrom = Navigation.SystemPosition;
+}
+
+void ASpaceMMOCharacterPawn::FollowShove()
+{
+	const bool bNew = WalkState.ShovesStarted != FollowedShoves;
+
+	FollowedShoves = WalkState.ShovesStarted;
+
+	// Said on every machine, with how far it really went: what was asked for, less whatever was in the way.
+	if (bFollowingShove && (bNew || !IsShoved()))
+	{
+		bFollowingShove = false;
+
+		UE_LOG(LogSpaceMMO, Log, TEXT("%s: shoved %.2f m in all."), *GetName(),
+			(Navigation.SystemPosition.Kilometres - ShovedFrom.Kilometres).Size() * 1000.0);
+	}
+
+	if (!bNew || !IsShoved())
+	{
+		return;
+	}
+
+	bFollowingShove = true;
+
+	// The server knew when it began it, a step before this.
+	if (!HasAuthority())
+	{
+		ShovedFrom = Navigation.SystemPosition;
+	}
+
+	// Against the way the body is drawn facing, not the way the pawn does: with the rifle stowed the two differ.
+	const FVector Facing = FQuat(SurfaceNormal, FMath::DegreesToRadians(MeshFacingDegrees))
+		.RotateVector(WalkState.Rotation.GetForwardVector());
+	const bool bBackward = FVector::DotProduct(Facing, WalkState.ShoveDirection) <= 0.0;
+	UAnimInstance* const Anim =
+		BodyMesh != nullptr && GetNetMode() != NM_DedicatedServer ? BodyMesh->GetAnimInstance() : nullptr;
+	UAnimSequenceBase* const Clip = Anim != nullptr && !bShowingDeath
+		? Cast<UAnimSequenceBase>((bBackward ? ShovedBackClip : ShovedForwardClip).TryLoad())
+		: nullptr;
+
+	if (Clip != nullptr)
+	{
+		Anim->PlaySlotAnimationAsDynamicMontage(Clip, DodgeSlot, 0.06f, 0.2f);
+	}
+
+	UE_LOG(LogSpaceMMO, Log, TEXT("%s: shoved %s, %.2f m over %.2f s%s%s."), *GetName(),
+		bBackward ? TEXT("backward") : TEXT("forward"), WalkState.ShoveCentimetres / 100.0, WalkConfig.ShoveSeconds,
+		Clip != nullptr ? TEXT(", playing ") : TEXT(""), Clip != nullptr ? *Clip->GetName() : TEXT(""));
 }
 void ASpaceMMOCharacterPawn::StopSprint() { PendingInput.bSprint = false; }
 

@@ -45,6 +45,27 @@ namespace SpaceMMO::Rifle
 	constexpr double ChargePulse = 0.3;
 	constexpr double ChargePulseHertz = 3.0;
 
+	/**
+	 * Vent's flare (task 231): the shroud swells from its resting glow to VentGlowFull over the flare, quickest at its
+	 * end, and has let go of it VentGoneSeconds' time after the blast. Nothing before the press (negative Seconds).
+	 */
+	constexpr double VentGlowFull = 22.0;
+	constexpr double VentGoneSeconds = 0.12;
+
+	inline double VentGlow(const double Seconds, const double OverSeconds, const double Heat)
+	{
+		if (Seconds < 0.0 || OverSeconds <= 0.0)
+		{
+			return 0.0;
+		}
+
+		const double Peak = VentGlowFull * (0.4 + 0.6 * FMath::Clamp(Heat, 0.0, 1.0));
+
+		return Seconds < OverSeconds
+			? Peak * FMath::Square(Seconds / OverSeconds)
+			: Peak * FMath::Exp(-(Seconds - OverSeconds) / VentGoneSeconds);
+	}
+
 	/** The shroud's colour at full charge: the ring's ice blue (143, 216, 255), in linear terms. */
 	inline FLinearColor ChargeFullColour()
 	{

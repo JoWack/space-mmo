@@ -204,6 +204,10 @@ struct SPACEMMOCORE_API FWalkConfig
 
 	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "SpaceMMO|Walk")
 	double HopDistanceCentimetres = 150.0;
+
+	/** How long a shove takes to carry somebody its distance (task 231), fast at first and easing to a stop. */
+	UPROPERTY(EditAnywhere, BlueprintReadWrite, Category = "SpaceMMO|Walk")
+	double ShoveSeconds = 0.45;
 };
 
 /**
@@ -246,6 +250,16 @@ struct SPACEMMOCORE_API FWalkState
 	/** Dodges begun, and refused for want of stamina: counts, so every machine can tell one from the next. */
 	uint8 DodgesStarted = 0;
 	uint8 DodgesRefused = 0;
+
+	/**
+	 * A shove under way (task 231): which way along the ground, in system-frame axes, how far in all -- nothing for
+	 * none -- and how long since it began. Only the server begins one; the owner is told, and steps it as the server
+	 * does. Counted like the dodges, so every machine can tell one from the next.
+	 */
+	FVector ShoveDirection = FVector::ZeroVector;
+	double ShoveCentimetres = 0.0;
+	double ShoveSeconds = 0.0;
+	uint8 ShovesStarted = 0;
 
 	/** Orientation, with Z aligned to whatever counts as up where the character is standing. */
 	UPROPERTY(BlueprintReadWrite, Category = "SpaceMMO|Walk")
@@ -318,6 +332,20 @@ public:
 
 	/** Whether nothing can hit the character: the first DodgeUntouchableSeconds of a dodge (ADR-0017). */
 	static bool IsUntouchable(const FWalkState& State, const FWalkConfig& Config);
+
+	/**
+	 * Shoves the character along the ground (task 231), whatever they are doing: a dodge under way ends, and until the
+	 * shove is over nothing pressed steers them, jumps, sprints or dodges. The server's to call.
+	 */
+	static void BeginShove(FWalkState& State, const FVector& Direction, double Centimetres);
+
+	/** Ends one where they are: they died. */
+	static void EndShove(FWalkState& State);
+
+	static bool IsShoved(const FWalkState& State) { return State.ShoveCentimetres > 0.0; }
+
+	/** How far a shove of so many centimetres has carried somebody after Seconds: all of it by ShoveSeconds. */
+	static double ShoveDistance(double Seconds, double Centimetres, const FWalkConfig& Config);
 
 	/** Whether sprint is actually running this step: held, moving, and stamina left (task 195). */
 	static bool IsSprinting(const FWalkState& State, const FWalkInput& Input);

@@ -66,7 +66,7 @@ to locking up.
 | **Sweep** | Active, 18 s | A continuous beam for 2 s, swept with the camera, burning everything it crosses. +40 heat. |
 | ↳ Wide arc | Upgrade | The beam is twice as wide. |
 | ↳ Afterglow | Upgrade | Anyone the sweep touches is **scorched** twice. |
-| **Vent** | Active, 16 s | Dumps all your heat at once in a blast around you: damage scaling with the heat dumped, and a knockback. |
+| **Vent** | Active, 16 s | Dumps all your heat at once in a blast 5 m around you: up to twice a bolt's damage and a 3 m knockback at 100 heat, less with less. Works while overheated, and ends it. |
 | ↳ Flash | Upgrade | Enemies caught in it are blinded (their screens wash white) for 1.5 s. |
 | ↳ Recycle | Upgrade | Each enemy hit takes 2 s off Sweep's cooldown. |
 | **Incendiary shot** | Active, 14 s | A bolt that leaves a burning patch 4 m across for 5 s. Anyone standing in it is scorched each second. |

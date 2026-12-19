@@ -30,6 +30,16 @@ public:
 	/** A shot, on this machine: up at once whatever the replicated state says yet, the recoil, and the heat flare. */
 	void Fired();
 
+	/**
+	 * Vent, on this machine (task 231): up at once as for a shot, with no recoil and no flash, and the shroud swelling
+	 * till the blast takes its heat. Heat is what is let go, nothing to one. Called off, the glow goes at once.
+	 */
+	void Vented(double VentedHeat);
+	void EndVent() { VentedRealSeconds = -1.0; }
+
+	/** The middle of the shroud, where the heat is, in world space; false with no weapon in the hands. */
+	bool ShroudLocation(FVector& OutWorld) const;
+
 	/** Where a bolt leaves, in world space; false with no weapon drawn. */
 	bool MuzzleLocation(FVector& OutWorld) const;
 
@@ -121,6 +131,13 @@ private:
 
 	/** Real seconds of this machine's last Fired, for the flare and for being up before the server says so. */
 	double FiredRealSeconds = -1.0;
+
+	/** The same of the last Vented, and how much heat it let go, nothing to one. */
+	double VentedRealSeconds = -1.0;
+	double VentHeat = 0.0;
+
+	/** Seconds since it, on the shot effects' clock; negative for none. */
+	double SinceVent() const;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UMaterialInstanceDynamic> Heat;

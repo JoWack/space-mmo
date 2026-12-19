@@ -21,7 +21,7 @@
 namespace
 {
 	/** The only weapon there is. The screen will have a tab each. */
-	const TCHAR* const Weapon = TEXT("laser_rifle");
+	const TCHAR* const TreeWeapon = TEXT("laser_rifle");
 
 	USpaceMMOBackendClient* ClientOf(const UWorld* World)
 	{
@@ -87,7 +87,7 @@ namespace
 			{
 				if (USpaceMMOBackendClient* const Client = ClientOf(World))
 				{
-					Client->FetchWeaponBuild(Client->GetSelectedCharacterId(), Weapon,
+					Client->FetchWeaponBuild(Client->GetSelectedCharacterId(), TreeWeapon,
 						[](const FBackendWeaponBuild& Build)
 						{
 							for (const FBackendWeaponNode& Node : Build.Nodes)
@@ -110,7 +110,7 @@ namespace
 			{
 				if (USpaceMMOBackendClient* const Client = ClientOf(World))
 				{
-					Client->ApplyWeaponBuild(Client->GetSelectedCharacterId(), Weapon, Args, {}, ChangedIn(World), &SayRefused);
+					Client->ApplyWeaponBuild(Client->GetSelectedCharacterId(), TreeWeapon, Args, {}, ChangedIn(World), &SayRefused);
 				}
 			}));
 
@@ -129,7 +129,7 @@ namespace
 
 				if (USpaceMMOBackendClient* const Client = ClientOf(World))
 				{
-					Client->ApplyWeaponBuild(Client->GetSelectedCharacterId(), Weapon, {}, Equipped, ChangedIn(World), &SayRefused);
+					Client->ApplyWeaponBuild(Client->GetSelectedCharacterId(), TreeWeapon, {}, Equipped, ChangedIn(World), &SayRefused);
 				}
 			}));
 
@@ -144,7 +144,7 @@ namespace
 					const int64 Price = Args.Num() > 0 ? FCString::Atoi64(*Args[0]) * 100 : 0;
 
 					// The API charges nobody a price they did not name, and its refusal says what it is.
-					Client->ResetWeaponBuild(Client->GetSelectedCharacterId(), Weapon, Price, ChangedIn(World), &SayRefused);
+					Client->ResetWeaponBuild(Client->GetSelectedCharacterId(), TreeWeapon, Price, ChangedIn(World), &SayRefused);
 				}
 			}));
 }

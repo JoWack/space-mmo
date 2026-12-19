@@ -72,6 +72,19 @@ struct FCharacterNetState
 
 	UPROPERTY()
 	uint8 DodgesStarted = 0;
+
+	/** A shove, as the server stepped it (task 231): the owner steps it from here, and everyone plays the stagger. */
+	UPROPERTY()
+	FVector ShoveDirection = FVector::ZeroVector;
+
+	UPROPERTY()
+	float ShoveCentimetres = 0.0f;
+
+	UPROPERTY()
+	float ShoveSeconds = 0.0f;
+
+	UPROPERTY()
+	uint8 ShovesStarted = 0;
 };
 
 /** Which way a body goes down (task 201): away from the shot that killed it. */
@@ -435,6 +448,40 @@ public:
 
 	/** Whether nothing can hit this character: the start of a dodge (ADR-0017). */
 	bool IsUntouchable() const { return FCharacterWalkModel::IsUntouchable(WalkState, WalkConfig); }
+
+	/**
+	 * Server: throws them back along the ground (task 231), as Vent's blast does. Nothing while their feet are locked:
+	 * dead, or held.
+	 */
+	void Shove(const FVector& Direction, double Metres);
+
+	/** Whether a shove is carrying them now, as this machine has it; and how many have. */
+	bool IsShoved() const { return FCharacterWalkModel::IsShoved(WalkState); }
+	uint8 GetShovesStarted() const { return WalkState.ShovesStarted; }
+
+	/** The stagger clips config names: thrown backward, hit from in front, and thrown forward. */
+	const FSoftObjectPath& GetShovedBackClip() const { return ShovedBackClip; }
+	const FSoftObjectPath& GetShovedForwardClip() const { return ShovedForwardClip; }
+
+#if WITH_DEV_AUTOMATION_TESTS
+	void PressDodgeForTest() { PressDodge(); }
+
+	/** For the tests: one step as the server or the owner makes it, and what the server would send after it. */
+	void StepForTest(const double DeltaSeconds)
+	{
+		SimulateStep(DeltaSeconds);
+		PublishNetState();
+	}
+
+	const FCharacterNetState& GetNetStateForTest() const { return NetState; }
+
+	/** And what the owner does with a state the server sent. */
+	void TakeNetStateForTest(const FCharacterNetState& State, const double DeltaSeconds)
+	{
+		NetState = State;
+		ReconcileWithServer(DeltaSeconds);
+	}
+#endif
 
 	/** The two dodge clips config names, for the tests to check they load. */
 	const FSoftObjectPath& GetDodgeRollClip() const { return DodgeRollClip; }
@@ -854,6 +901,14 @@ protected:
 	/** The last dodge a clip was played for, by WalkState.DodgesStarted, so each plays once. */
 	uint8 PlayedDodges = 0;
 
+	/** Plays the stagger for the shove under way, and says where it began and how far it went (task 231). */
+	void FollowShove();
+
+	/** The last shove followed, where the one under way began, and whether one is. */
+	uint8 FollowedShoves = 0;
+	FSystemCoordinate ShovedFrom;
+	bool bFollowingShove = false;
+
 	void MoveForward(float Value);
 	void MoveRight(float Value);
 	void TurnRight(float Value);
@@ -943,6 +998,13 @@ protected:
 
 	UPROPERTY(EditAnywhere, Config, Category = "SpaceMMO|Character")
 	FSoftObjectPath DodgeHopClip;
+
+	/** The staggers of somebody shoved (task 231): Epic's mannequin hit reactions, played from the same slot. */
+	UPROPERTY(EditAnywhere, Config, Category = "SpaceMMO|Character")
+	FSoftObjectPath ShovedBackClip;
+
+	UPROPERTY(EditAnywhere, Config, Category = "SpaceMMO|Character")
+	FSoftObjectPath ShovedForwardClip;
 
 	/** The death being shown, so a body applied after it -- a race arriving late -- shows it too. */
 	bool bShowingDeath = false;

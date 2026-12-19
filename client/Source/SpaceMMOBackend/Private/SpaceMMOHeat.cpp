@@ -40,3 +40,11 @@ FSpaceMMOHeatState FSpaceMMOHeat::AfterShot(
 
 	return After;
 }
+
+FSpaceMMOHeatState FSpaceMMOHeat::Dumped(const double NowSeconds)
+{
+	FSpaceMMOHeatState After;
+	After.DrainFromSeconds = NowSeconds;
+
+	return After;
+}

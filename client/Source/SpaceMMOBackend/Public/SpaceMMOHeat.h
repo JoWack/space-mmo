@@ -88,4 +88,7 @@ struct SPACEMMOBACKEND_API FSpaceMMOHeat
 	 */
 	static FSpaceMMOHeatState AfterShot(
 		const FSpaceMMOHeatRates& Rates, const FSpaceMMOHeatState& State, double NowSeconds, double Added);
+
+	/** After letting all of it go at NowSeconds (Vent, task 231): cold, and any lock over with it. */
+	static FSpaceMMOHeatState Dumped(double NowSeconds);
 };

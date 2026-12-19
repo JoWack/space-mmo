@@ -295,10 +295,11 @@ UNiagaraComponent* ASpaceMMOBoltActor::Burst(UNiagaraSystem* System, const FVect
 		return nullptr;
 	}
 
-	// Its cone is its Z, so Z goes along the surface's normal; its gravity is the planet's down there, which no world
-	// axis is.
+	// Its cone is its X -- Niagara's burst template turns it there from Z -- so X goes along the surface's normal; until
+	// 18 December this said Z, and the sparks flew along the wall (task 231). Its gravity is the planet's down there, which
+	// no world axis is.
 	UNiagaraComponent* const Made = UNiagaraFunctionLibrary::SpawnSystemAttached(System, RootComponent, NAME_None,
-		EndWorld, FRotationMatrix::MakeFromZ(Facing).Rotator(), EAttachLocation::KeepWorldPosition,
+		EndWorld, FRotationMatrix::MakeFromX(Facing).Rotator(), EAttachLocation::KeepWorldPosition,
 		false, false, ENCPoolMethod::None, true);
 
 	if (Made != nullptr)

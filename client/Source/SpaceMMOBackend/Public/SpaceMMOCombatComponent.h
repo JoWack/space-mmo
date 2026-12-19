@@ -122,6 +122,12 @@ public:
 	 */
 	double HeatNow() const;
 
+	/**
+	 * The heat the crosshair draws: HeatNow, but what Vent let go stays on the arc while the shroud flares, and runs out
+	 * of it as the blast does (task 231). Owner.
+	 */
+	double HeatShown() const;
+
 	/** Whether it is overheated now, by the same account as HeatNow. */
 	bool IsOverheatedNow() const;
 
@@ -226,8 +232,17 @@ public:
 	/** Server: Pinpoint itself, a full charge's shot whatever was held, marking the first it hits. */
 	void PinpointOnServer(const FVector& AimPointKilometres, int32 Shot);
 
-	/** Owner: the server refused it. Its guessed heat goes; GAS takes back its cooldown. */
-	void PinpointRejected(int32 Shot);
+	/** Whether Vent may be used now, by this machine's account: alive, with a weapon holding enough heat to let go. */
+	bool MayUseVent() const;
+
+	/** Owner: Vent pressed. The flare, and the rifle cold, at once. */
+	void VentHere(int32 Shot);
+
+	/** Server: Vent itself. The heat goes now and is the blast's, which comes FSpaceMMOVent::FlareSeconds later. */
+	void VentOnServer(int32 Shot);
+
+	/** Owner: the server refused an ability. Its guessed heat goes, and Vent's look; GAS takes back its cooldown. */
+	void AbilityRejected(FString Ability, int32 Shot);
 
 	/** Owner: whom this player's Pinpoint last marked, and when by this machine's clock, for the brackets. */
 	AActor* GetLastMarked() const { return LastMarked.Get(); }
@@ -300,7 +315,13 @@ public:
 		const FSpaceMMOHeavyRates& Heavy, const FSpaceMMOHeatRates& Heat);
 	void EquipForTest(const TArray<FString>& NodeKeys) { EquippedAbilities = NodeKeys; GrantWeaponAbilities(); }
 	bool IsDeadForTest() const { return bDead; }
-	bool UsePinpointForTest(const FVector& AimPointKilometres) { return UsePinpoint(AimPointKilometres); }
+	bool UsePinpointForTest(const FVector& AimPointKilometres);
+	bool UseVentForTest();
+
+	/** For the tests: the server's clock reaching the blast of a Vent under way. */
+	void WatchVentForTest() { WatchVentOnServer(); }
+	int32 GetVentShotForTest() const { return VentShot; }
+	bool IsVentingForTest() const { return VentBlastServerSeconds >= 0.0; }
 	const FSpaceMMOHeatState& GetHeatStateForTest() const { return HeatState; }
 	bool IsChargingOnServerForTest() const { return ChargeBeganServerSeconds >= 0.0; }
 	const FSpaceMMOChargeTell& GetChargeTellForTest() const { return ChargeTell; }
@@ -368,6 +389,10 @@ protected:
 	UFUNCTION(NetMulticast, Unreliable)
 	void MulticastBolt(FVector StartKilometres, FVector EndKilometres, ESpaceMMOBoltEnd EndedOn,
 		FVector_NetQuantizeNormal EndNormal, int32 Shot, uint8 Look, const TArray<FVector>& ThroughKilometres);
+
+	/** Vent's look on everyone else's screen: the flare now and the blast after it. Heat is out of a hundred. */
+	UFUNCTION(NetMulticast, Unreliable)
+	void MulticastVent(uint8 Heat, int32 Shot);
 
 	UFUNCTION(Client, Reliable)
 	void ClientHitConfirmed(
@@ -550,6 +575,9 @@ private:
 
 		/** Whether the first it hits is marked (Pinpoint, task 233). */
 		bool bMarks = false;
+
+		/** How far whoever it hits and leaves alive is shoved, away from it (Vent, task 231). */
+		double ShoveMetres = 0.0;
 	};
 
 	/** Server: the heavy attack at a charge, nothing to one. */
@@ -564,8 +592,20 @@ private:
 	/** Owner: the next shot's number, with the time it was sent. */
 	int32 NumberShot();
 
-	/** Owner: asks GAS for Pinpoint at a place, which predicts it here and sends it. False if it would not. */
-	bool UsePinpoint(const FVector& AimPointKilometres);
+	/** Owner: asks GAS for an ability they have, at a place, which predicts it here and sends it. False if it would not. */
+	bool UseAbility(TSubclassOf<class USpaceMMOWeaponAbility> Ability, const FVector& AimPointKilometres);
+
+	/** Server, each frame: the blast of a Vent under way, when it is due; or none, if they died first. */
+	void WatchVentOnServer();
+
+	/** Server: the blast, from where they stand now, on everyone it reaches and may hurt. */
+	void Blast(double Heat, int32 Shot);
+
+	/** Server: what landed and left them alive also does: marks them, or shoves them. */
+	void AfterLanding(const FTracedShot& Traced, int32 Shot, const FShotPower& Power);
+
+	/** Every machine that draws: Vent's flare and blast on this body, Heat out of a hundred. */
+	void ShowVent(double Heat);
 
 	/** Q, R and F as the engine's input wants them: one function to a key. */
 	void PressAbility1() { RequestAbility(0); }
@@ -729,6 +769,18 @@ private:
 	double LastHitSeconds = -1.0;
 
 	bool bLastHitKilled = false;
+
+	/** Server: when a Vent under way blasts, by its clock, negative for none; the heat it let go, and its number. */
+	double VentBlastServerSeconds = -1.0;
+	double VentHeat = 0.0;
+	int32 VentShot = 0;
+
+	/** Owner, real seconds: when Vent was last pressed, and the heat it let go, for the arc; negative for never. */
+	double VentedRealSeconds = -1.0;
+	double VentedHeat = 0.0;
+
+	/** The last Vent drawn on this machine, to call off. */
+	TWeakObjectPtr<class ASpaceMMOVentActor> VentLook;
 
 	TWeakObjectPtr<AActor> LastMarked;
 	double LastMarkedSeconds = -1.0;

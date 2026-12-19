@@ -7,6 +7,8 @@
 #include "IAssetTools.h"
 #include "MaterialEditingLibrary.h"
 #include "Materials/Material.h"
+#include "Materials/MaterialExpressionAbs.h"
+#include "Materials/MaterialExpressionAdd.h"
 #include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionConstant2Vector.h"
 #include "Materials/MaterialExpressionConstant3Vector.h"
@@ -18,6 +20,7 @@
 #include "Materials/MaterialExpressionPower.h"
 #include "Materials/MaterialExpressionSaturate.h"
 #include "Materials/MaterialExpressionScalarParameter.h"
+#include "Materials/MaterialExpressionSubtract.h"
 #include "Materials/MaterialExpressionTextureCoordinate.h"
 #include "Materials/MaterialExpressionVectorParameter.h"
 #include "Misc/PackageName.h"
@@ -257,6 +260,27 @@ namespace
 			Enable(Acceleration, true);
 		}
 
+		/** The particles begin in a colour the game sets per burst, User.Tint. */
+		void BindTint(UNiagaraSystem* System, UObject* Init)
+		{
+			const FNiagaraVariable Tint(FNiagaraTypeDefinition::GetColorDef(), TEXT("User.Tint"));
+
+			FNiagaraUserRedirectionParameterStore& User = System->GetExposedParameters();
+
+			if (User.IndexOf(Tint) == INDEX_NONE)
+			{
+				User.AddParameter(Tint, true, true);
+			}
+
+			User.SetParameterValue(FLinearColor::White, Tint);
+
+			if (FNiagaraDistributionBase* const D = Distribution(Init, TEXT("ColorDistribution")))
+			{
+				D->Mode = ENiagaraDistributionMode::Binding;
+				D->ParameterBinding = FNiagaraVariableBase(FNiagaraTypeDefinition::GetColorDef(), TEXT("User.Tint"));
+			}
+		}
+
 		void SpawnCount(UObject* Emitter, const int32 Low, const int32 High)
 		{
 			const FArrayProperty* const Infos = CastField<FArrayProperty>(Find(Emitter, TEXT("SpawnInfos")));
@@ -429,6 +453,138 @@ namespace
 			Text(Burst.Renderer, TEXT("Alignment"), TEXT("Unaligned"));
 			Text(Burst.Renderer, TEXT("bCastShadows"), TEXT("False"));
 			Text(Burst.Renderer, TEXT("Material"), *FString::Printf(TEXT("/Script/Engine.Material'%s'"), *Material->GetPathName()));
+
+			Finish(Burst);
+		}
+
+		// ---- Vent (task 231). Each particle begins in User.Tint, whose alpha or brightness is the heat let go. ----
+
+		/** What a puff and not a spark needs of the template: no gravity, no stretch, facing the camera, growing. */
+		void Puff(const FBurst& Burst, UMaterialInterface* Material, const float Growth)
+		{
+			Enable(Burst.Module(*this, TEXT("GravityForce")), false);
+			Enable(Burst.Module(*this, TEXT("AccelerationForce")), false);
+			Enable(Burst.Module(*this, TEXT("ScaleSpriteSizeBySpeed")), false);
+
+			UObject* const Grow = Burst.Module(*this, TEXT("ScaleSpriteSize"));
+			Curve(Grow, TEXT("ScaleDistribution"), {{0.0f, {1.0f}}, {0.3f, {1.0f + (Growth - 1.0f) * 0.6f}}, {1.0f, {Growth}}});
+			Enable(Grow, true);
+
+			Text(Burst.Renderer, TEXT("Alignment"), TEXT("Unaligned"));
+			Text(Burst.Renderer, TEXT("bCastShadows"), TEXT("False"));
+			Text(Burst.Renderer, TEXT("Material"), *FString::Printf(TEXT("/Script/Engine.Material'%s'"), *Material->GetPathName()));
+		}
+
+		/**
+		 * The dust the blast drives out along the ground: every puff thrown within ten degrees of level at about the same
+		 * speed, and stopped by the air at about the blast's reach (speed over drag: 3.8 to 4.9 m), most of the way there in
+		 * the third of a second the hot edge takes. Lit orange by its own heat at first, pale sand after.
+		 */
+		void VentDust(UMaterialInterface* Material)
+		{
+			FBurst Burst;
+
+			if (Material == nullptr || !Open(TEXT("NS_VentDust"), Burst))
+			{
+				return;
+			}
+
+			SpawnCount(Burst.Emitter, 110, 120);
+			Text(Burst.Emitter, TEXT("FixedBounds"), TEXT("(Min=(X=-650,Y=-650,Z=-300),Max=(X=650,Y=650,Z=300),IsValid=True)"));
+
+			UObject* const Init = Burst.Module(*this, TEXT("InitializeParticle"));
+			Range(Init, TEXT("LifetimeDistribution"), {0.75f}, {1.55f});
+			BindTint(Burst.System, Init);
+			Range(Init, TEXT("SpriteSizeDistribution"), {36.0f}, {60.0f});
+
+			UObject* const Velocity = Burst.Module(*this, TEXT("AddVelocity"));
+			Range(Velocity, TEXT("ConeVelocityDistribution"), {2100.0f}, {2700.0f});
+			Text(Velocity, TEXT("ConeAngle"), TEXT("180.0"));
+			Text(Velocity, TEXT("InnerCone"), TEXT("160.0"));
+
+			Constant(Burst.Module(*this, TEXT("Drag")), TEXT("DragDistribution"), {5.5f});
+
+			Puff(Burst, Material, 2.2f);
+
+			Curve(Burst.Module(*this, TEXT("ScaleColor")), TEXT("ScaleDistribution"), {
+				{0.0f, {2.6f, 1.7f, 1.1f, 0.0f}},
+				{0.05f, {2.2f, 1.5f, 1.0f, 0.5f}},
+				{0.22f, {0.80f, 0.70f, 0.54f, 0.5f}},
+				{1.0f, {0.80f, 0.70f, 0.54f, 0.0f}},
+			});
+
+			Finish(Burst);
+		}
+
+		/** The shroud's jets: white-hot streaks off the top of the rifle in a fan, up to a metre long, gone in half a second. */
+		void VentJets()
+		{
+			FBurst Burst;
+
+			if (!Open(TEXT("NS_VentJets"), Burst))
+			{
+				return;
+			}
+
+			SpawnCount(Burst.Emitter, 34, 40);
+			Text(Burst.Emitter, TEXT("FixedBounds"), TEXT("(Min=(X=-200,Y=-200,Z=-200),Max=(X=200,Y=200,Z=200),IsValid=True)"));
+
+			UObject* const Init = Burst.Module(*this, TEXT("InitializeParticle"));
+			Range(Init, TEXT("LifetimeDistribution"), {0.15f}, {0.5f});
+			BindTint(Burst.System, Init);
+			Range(Init, TEXT("SpriteSizeDistribution"), {2.0f, 10.0f}, {4.0f, 22.0f});
+
+			UObject* const Velocity = Burst.Module(*this, TEXT("AddVelocity"));
+			Range(Velocity, TEXT("ConeVelocityDistribution"), {400.0f}, {1000.0f});
+			Text(Velocity, TEXT("ConeAngle"), TEXT("130.0"));
+
+			Constant(Burst.Module(*this, TEXT("Drag")), TEXT("DragDistribution"), {9.0f});
+
+			Enable(Burst.Module(*this, TEXT("GravityForce")), false);
+			Enable(Burst.Module(*this, TEXT("AccelerationForce")), false);
+
+			Curve(Burst.Module(*this, TEXT("ScaleColor")), TEXT("ScaleDistribution"), {
+				{0.0f, {9.0f, 7.0f, 4.5f, 1.0f}},
+				{0.3f, {9.0f, 3.2f, 0.9f, 0.8f}},
+				{1.0f, {3.0f, 0.6f, 0.1f, 0.0f}},
+			});
+
+			Text(Burst.Renderer, TEXT("bCastShadows"), TEXT("False"));
+
+			Finish(Burst);
+		}
+
+		/** And the steam after them: pale wisps rising off the shroud for about a second. */
+		void VentSteam(UMaterialInterface* Material)
+		{
+			FBurst Burst;
+
+			if (Material == nullptr || !Open(TEXT("NS_VentSteam"), Burst))
+			{
+				return;
+			}
+
+			SpawnCount(Burst.Emitter, 14, 18);
+			Text(Burst.Emitter, TEXT("FixedBounds"), TEXT("(Min=(X=-200,Y=-200,Z=-200),Max=(X=200,Y=200,Z=200),IsValid=True)"));
+
+			UObject* const Init = Burst.Module(*this, TEXT("InitializeParticle"));
+			Range(Init, TEXT("LifetimeDistribution"), {0.6f}, {1.4f});
+			BindTint(Burst.System, Init);
+			Range(Init, TEXT("SpriteSizeDistribution"), {9.0f}, {15.0f});
+
+			UObject* const Velocity = Burst.Module(*this, TEXT("AddVelocity"));
+			Range(Velocity, TEXT("ConeVelocityDistribution"), {35.0f}, {110.0f});
+			Text(Velocity, TEXT("ConeAngle"), TEXT("50.0"));
+
+			Constant(Burst.Module(*this, TEXT("Drag")), TEXT("DragDistribution"), {1.0f});
+
+			Puff(Burst, Material, 3.0f);
+
+			Curve(Burst.Module(*this, TEXT("ScaleColor")), TEXT("ScaleDistribution"), {
+				{0.0f, {1.0f, 0.98f, 0.94f, 0.0f}},
+				{0.2f, {1.0f, 0.98f, 0.94f, 0.3f}},
+				{1.0f, {1.0f, 0.98f, 0.94f, 0.0f}},
+			});
 
 			Finish(Burst);
 		}
@@ -615,13 +771,153 @@ namespace
 			return Material;
 		}
 
-		int32 Run()
+		/**
+		 * Vent's dust and steam: soft puffs lit by the scene, so dark at night and in shadow as the ground they came off is,
+		 * in the particle's colour up to white. Anything of it over one is light of its own: dust the blast has made hot.
+		 */
+		UMaterial* PuffMaterial()
 		{
-			UMaterial* const DustLook = DustMaterial();
+			UMaterial* const Material = NewMaterial(TEXT("M_VentPuff"));
 
-			Scorch();
-			Sparks();
-			Dust(DustLook);
+			if (Material == nullptr)
+			{
+				Fail(TEXT("could not make the puff material."));
+
+				return nullptr;
+			}
+
+			Material->MaterialDomain = MD_Surface;
+			Material->BlendMode = BLEND_Translucent;
+			Material->SetShadingModel(MSM_DefaultLit);
+			Material->TranslucencyLightingMode = TLM_VolumetricNonDirectional;
+			Material->bUsedWithNiagaraSprites = true;
+
+			UMaterialExpression* const D = FromCentre(Material);
+			UMaterialExpression* const Soft = Falloff(Material, D, 1.0f, 1.5f, 0);
+
+			auto* const Colour = Node<UMaterialExpressionParticleColor>(Material, -900, -350);
+			auto* const Base = Node<UMaterialExpressionSaturate>(Material, -540, -400);
+			auto* const Over = Node<UMaterialExpressionSubtract>(Material, -700, -250);
+			Over->ConstB = 1.0f;
+			auto* const Hot = Node<UMaterialExpressionSaturate>(Material, -540, -250);
+			auto* const HotGlow = Node<UMaterialExpressionMultiply>(Material, -300, -250);
+			HotGlow->ConstB = 9.0f;
+
+			auto* const Alpha = Node<UMaterialExpressionMultiply>(Material, -300, 0);
+			auto* const Fade = Node<UMaterialExpressionDepthFade>(Material, -150, 0);
+			Fade->FadeDistanceDefault = 30.0f;
+
+			Wire(UMaterialEditingLibrary::ConnectMaterialExpressions(Colour, TEXT(""), Base, TEXT(""))
+				&& UMaterialEditingLibrary::ConnectMaterialExpressions(Colour, TEXT(""), Over, TEXT("A"))
+				&& UMaterialEditingLibrary::ConnectMaterialExpressions(Over, TEXT(""), Hot, TEXT(""))
+				&& UMaterialEditingLibrary::ConnectMaterialExpressions(Hot, TEXT(""), HotGlow, TEXT("A"))
+				&& UMaterialEditingLibrary::ConnectMaterialExpressions(Colour, TEXT("A"), Alpha, TEXT("A"))
+				&& UMaterialEditingLibrary::ConnectMaterialExpressions(Soft, TEXT(""), Alpha, TEXT("B"))
+				&& UMaterialEditingLibrary::ConnectMaterialExpressions(Alpha, TEXT(""), Fade, TEXT("Opacity"))
+				&& UMaterialEditingLibrary::ConnectMaterialProperty(Base, TEXT(""), MP_BaseColor)
+				&& UMaterialEditingLibrary::ConnectMaterialProperty(HotGlow, TEXT(""), MP_EmissiveColor)
+				&& UMaterialEditingLibrary::ConnectMaterialProperty(Fade, TEXT(""), MP_Opacity),
+				TEXT("M_VentPuff"));
+
+			UMaterialEditingLibrary::RecompileMaterial(Material);
+			Save(Material);
+
+			return Material;
+		}
+
+		/**
+		 * The blast's light on the ground, and nothing but light: a hot edge at Radius (a share of the box's half-width), as
+		 * bright as Edge, and a glow round the middle as bright as Ground. The game moves all three.
+		 */
+		UMaterial* VentRing()
+		{
+			UMaterial* const Material = NewMaterial(TEXT("M_VentRing"));
+
+			if (Material == nullptr)
+			{
+				Fail(TEXT("could not make the ring material."));
+
+				return nullptr;
+			}
+
+			Material->MaterialDomain = MD_DeferredDecal;
+			Material->BlendMode = BLEND_Translucent;
+
+			const auto Scalar = [this, Material](const TCHAR* Name, const float Default, const int32 Y)
+			{
+				auto* const Made = Node<UMaterialExpressionScalarParameter>(Material, -1000, Y);
+				Made->ParameterName = Name;
+				Made->DefaultValue = Default;
+
+				return Made;
+			};
+
+			UMaterialExpression* const D = FromCentre(Material);
+
+			// One where the distance is the radius, nothing a twelfth of the box either side of it.
+			auto* const Radius = Scalar(TEXT("Radius"), 0.5f, 600);
+			auto* const Off = Node<UMaterialExpressionSubtract>(Material, -900, 550);
+			auto* const Either = Node<UMaterialExpressionAbs>(Material, -800, 550);
+			UMaterialExpression* const Band = Falloff(Material, Either, 12.0f, 2.0f, 550);
+			auto* const Edge = Scalar(TEXT("Edge"), 0.0f, 700);
+			auto* const EdgeLit = Node<UMaterialExpressionMultiply>(Material, -400, 550);
+			auto* const EdgeColour = Node<UMaterialExpressionConstant3Vector>(Material, -400, 700);
+			EdgeColour->Constant = FLinearColor(14.0f, 5.0f, 1.2f);
+			auto* const EdgeOut = Node<UMaterialExpressionMultiply>(Material, -250, 600);
+
+			// And about three metres of orange round the middle.
+			UMaterialExpression* const Pool = Falloff(Material, D, 1.7f, 1.5f, 250);
+			auto* const Ground = Scalar(TEXT("Ground"), 0.0f, 400);
+			auto* const PoolLit = Node<UMaterialExpressionMultiply>(Material, -400, 250);
+			auto* const PoolColour = Node<UMaterialExpressionConstant3Vector>(Material, -400, 400);
+			PoolColour->Constant = FLinearColor(5.0f, 1.6f, 0.3f);
+			auto* const PoolOut = Node<UMaterialExpressionMultiply>(Material, -250, 300);
+
+			auto* const Both = Node<UMaterialExpressionAdd>(Material, -100, 450);
+			auto* const Opacity = Node<UMaterialExpressionConstant>(Material, -100, 600);
+			Opacity->R = 1.0f;
+
+			Wire(UMaterialEditingLibrary::ConnectMaterialExpressions(D, TEXT(""), Off, TEXT("A"))
+				&& UMaterialEditingLibrary::ConnectMaterialExpressions(Radius, TEXT(""), Off, TEXT("B"))
+				&& UMaterialEditingLibrary::ConnectMaterialExpressions(Off, TEXT(""), Either, TEXT(""))
+				&& UMaterialEditingLibrary::ConnectMaterialExpressions(Band, TEXT(""), EdgeLit, TEXT("A"))
+				&& UMaterialEditingLibrary::ConnectMaterialExpressions(Edge, TEXT(""), EdgeLit, TEXT("B"))
+				&& UMaterialEditingLibrary::ConnectMaterialExpressions(EdgeLit, TEXT(""), EdgeOut, TEXT("A"))
+				&& UMaterialEditingLibrary::ConnectMaterialExpressions(EdgeColour, TEXT(""), EdgeOut, TEXT("B"))
+				&& UMaterialEditingLibrary::ConnectMaterialExpressions(Pool, TEXT(""), PoolLit, TEXT("A"))
+				&& UMaterialEditingLibrary::ConnectMaterialExpressions(Ground, TEXT(""), PoolLit, TEXT("B"))
+				&& UMaterialEditingLibrary::ConnectMaterialExpressions(PoolLit, TEXT(""), PoolOut, TEXT("A"))
+				&& UMaterialEditingLibrary::ConnectMaterialExpressions(PoolColour, TEXT(""), PoolOut, TEXT("B"))
+				&& UMaterialEditingLibrary::ConnectMaterialExpressions(EdgeOut, TEXT(""), Both, TEXT("A"))
+				&& UMaterialEditingLibrary::ConnectMaterialExpressions(PoolOut, TEXT(""), Both, TEXT("B"))
+				&& UMaterialEditingLibrary::ConnectMaterialProperty(Both, TEXT(""), MP_EmissiveColor)
+				&& UMaterialEditingLibrary::ConnectMaterialProperty(Opacity, TEXT(""), MP_Opacity),
+				TEXT("M_VentRing"));
+
+			UMaterialEditingLibrary::RecompileMaterial(Material);
+			Save(Material);
+
+			return Material;
+		}
+
+		int32 Run(const bool bVentOnly)
+		{
+			// The bolt's are left as they are when only Vent's are asked for.
+			if (!bVentOnly)
+			{
+				UMaterial* const DustLook = DustMaterial();
+
+				Scorch();
+				Sparks();
+				Dust(DustLook);
+			}
+
+			UMaterial* const PuffLook = PuffMaterial();
+
+			VentRing();
+			VentDust(PuffLook);
+			VentJets();
+			VentSteam(PuffLook);
 
 			UE_LOG(LogSpaceMMOShotEffects, Display, TEXT("Shot effects: %s, %d problem(s)."),
 				Problems == 0 ? TEXT("Result: Succeeded") : TEXT("Result: FAILED"), Problems);
@@ -667,5 +963,5 @@ int32 USpaceMMOBuildShotEffectsCommandlet::Main(const FString& Params)
 
 	FRun Run;
 
-	return Run.Run();
+	return Run.Run(FParse::Param(*Params, TEXT("vent")));
 }

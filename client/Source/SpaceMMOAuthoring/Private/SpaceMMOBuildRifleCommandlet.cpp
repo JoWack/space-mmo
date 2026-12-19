@@ -63,6 +63,8 @@ namespace
 		TEXT("MF_Rifle_Walk_Bwd"), TEXT("MF_Rifle_Walk_Bwd_Left"), TEXT("MF_Rifle_Walk_Left"), TEXT("MF_Rifle_Walk_Fwd_Left"),
 		TEXT("MF_Rifle_Jog_Fwd"), TEXT("MF_Rifle_Jog_Fwd_Right"), TEXT("MF_Rifle_Jog_Right"), TEXT("MF_Rifle_Jog_Bwd_Right"),
 		TEXT("MF_Rifle_Jog_Bwd"), TEXT("MF_Rifle_Jog_Bwd_Left"), TEXT("MF_Rifle_Jog_Left"), TEXT("MF_Rifle_Jog_Fwd_Left"),
+		// The staggers of somebody shoved (task 231).
+		TEXT("MM_HitReact_Front_Hvy_01"), TEXT("MM_HitReact_Back_Med_01"),
 	};
 
 	/** The strafe's samples: the eight directions round from ahead, by the clips' names, at their bearing in degrees. */
@@ -101,6 +103,7 @@ namespace
 		const FString Folder = Name.Contains(TEXT("AO_")) ? TEXT("/AIM")
 			: Name.Contains(TEXT("_Walk_")) ? TEXT("/Walk")
 			: Name.Contains(TEXT("_Jog_")) ? TEXT("/Jog")
+			: Name.Contains(TEXT("_HitReact_")) ? TEXT("/HitReact")
 			: TEXT("");
 
 		return ObjectPath(FString(TemplateRifle) + Folder, Name);
@@ -1133,7 +1136,7 @@ namespace
 			}
 		}
 
-		int32 Run()
+		int32 Run(const bool bClipsOnly)
 		{
 			USkeleton* const Body = LoadObject<USkeleton>(nullptr, BodySkeletonPath);
 			USkeleton* const Template = LoadObject<USkeleton>(nullptr, TemplateSkeletonPath);
@@ -1154,6 +1157,13 @@ namespace
 			}
 
 			CopyClips(Body, Template);
+
+			// A clip added to the list, and nothing about how the rifle is held.
+			if (bClipsOnly)
+			{
+				return Problems > 0 ? 1 : 0;
+			}
+
 			MarkSteps();
 			Walk = BuildGait(Body, SpaceMMO::Rifle::StrafeWalkSpace, TEXT("Walk"));
 			Jog = BuildGait(Body, SpaceMMO::Rifle::StrafeJogSpace, TEXT("Jog"));
@@ -1209,5 +1219,5 @@ int32 USpaceMMOBuildRifleCommandlet::Main(const FString& Params)
 {
 	FRun Run;
 
-	return Run.Run();
+	return Run.Run(FParse::Param(*Params, TEXT("clips")));
 }

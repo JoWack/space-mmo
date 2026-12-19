@@ -18,6 +18,10 @@ namespace SpaceMMO::AbilityTags
 
 	/** What asks for Pinpoint, with where it is aimed. */
 	SPACEMMOBACKEND_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(UsePinpoint);
+
+	/** The same of Vent. */
+	SPACEMMOBACKEND_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(CooldownVent);
+	SPACEMMOBACKEND_API UE_DECLARE_GAMEPLAY_TAG_EXTERN(UseVent);
 }
 
 /** Pinpoint's numbers (docs/weapons/laser-rifle.md). What a marked target takes is in FSpaceMMOHits, shared with C#. */
@@ -25,6 +29,41 @@ struct FSpaceMMOPinpoint
 {
 	static constexpr double CooldownSeconds = 12.0;
 	static constexpr double MarkSeconds = 6.0;
+};
+
+/**
+ * Vent's numbers and rules (task 231, docs/weapons/laser-rifle.md). The design page gives the cooldown; the rest are first
+ * guesses, shown to Joe with the mock on 18 December. Pure, so the server's blast and its look agree.
+ */
+struct SPACEMMOBACKEND_API FSpaceMMOVent
+{
+	static constexpr double CooldownSeconds = 16.0;
+
+	/** How near the blast has to be to somebody's body, whatever the heat. */
+	static constexpr double ReachMetres = 5.0;
+
+	/** From the press to the blast, while the shroud flares: what anyone near has to roll or back away in. */
+	static constexpr double FlareSeconds = 0.25;
+
+	/** Its damage at a hundred heat, in percent of a bolt's, and in proportion below. */
+	static constexpr double DamagePercent = 200.0;
+
+	/** How far it shoves at a hundred heat, and what share of that it still does with next to none. */
+	static constexpr double ShoveMetres = 3.0;
+	static constexpr double LeastShove = 0.35;
+
+	/** With less heat than this there is nothing to let go, and the press does nothing: a blast worth no cooldown. */
+	static constexpr double LeastHeat = 5.0;
+
+	static int32 Damage(int32 WeaponDamage, double Heat);
+	static double Shove(double Heat);
+
+	/**
+	 * Metres from the blast to the nearest of somebody's body: a capsule with its axis from Foot to Top, in system
+	 * kilometres, and a radius in metres. Nothing for somebody standing in it.
+	 */
+	static double MetresTo(const FVector& BlastKilometres, const FVector& FootKilometres, const FVector& TopKilometres,
+		double RadiusMetres);
 };
 
 /** Pinpoint's cooldown: twelve seconds with its tag on whoever used it. */
@@ -35,6 +74,16 @@ class SPACEMMOBACKEND_API USpaceMMOPinpointCooldown : public UGameplayEffect
 
 public:
 	USpaceMMOPinpointCooldown();
+};
+
+/** And Vent's, the same way. */
+UCLASS()
+class SPACEMMOBACKEND_API USpaceMMOVentCooldown : public UGameplayEffect
+{
+	GENERATED_BODY()
+
+public:
+	USpaceMMOVentCooldown();
 };
 
 /**

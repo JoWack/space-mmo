@@ -6,6 +6,7 @@
 #include "Engine/StaticMesh.h"
 #include "Engine/World.h"
 #include "Materials/MaterialInstanceDynamic.h"
+#include "SpaceMMOAbilitySystem.h"
 #include "SpaceMMOBackendLog.h"
 #include "SpaceMMOBodyAnimInstance.h"
 #include "SpaceMMOCharacterPawn.h"
@@ -230,9 +231,58 @@ double USpaceMMOHeldWeapon::SinceOwnShot() const
 		: -1.0;
 }
 
+void USpaceMMOHeldWeapon::Vented(const double VentedHeat)
+{
+	const UWorld* const World = GetWorld();
+
+	VentedRealSeconds = World != nullptr ? World->GetRealTimeSeconds() : 0.0;
+	VentHeat = FMath::Clamp(VentedHeat, 0.0, 1.0);
+
+	if (GetStaticMesh() == nullptr)
+	{
+		return;
+	}
+
+	Hang(true);
+
+	if (ASpaceMMOCharacterPawn* const Pawn = Cast<ASpaceMMOCharacterPawn>(GetOwner()))
+	{
+		Pawn->SetFacesAim(true);
+	}
+}
+
+double USpaceMMOHeldWeapon::SinceVent() const
+{
+	const UWorld* const World = GetWorld();
+
+	return VentedRealSeconds >= 0.0 && World != nullptr
+		? (World->GetRealTimeSeconds() - VentedRealSeconds) * SpaceMMO::ShotEffects::Speed()
+		: -1.0;
+}
+
+bool USpaceMMOHeldWeapon::ShroudLocation(FVector& OutWorld) const
+{
+	if (!MuzzleLocation(OutWorld) || !DoesSocketExist(SpaceMMO::Rifle::LeftHandSocket))
+	{
+		return false;
+	}
+
+	// The shroud is the barrel's vented sleeve, between the fore-grip and the muzzle.
+	OutWorld = (OutWorld + GetSocketLocation(SpaceMMO::Rifle::LeftHandSocket)) * 0.5;
+
+	return true;
+}
+
 double USpaceMMOHeldWeapon::GetHeat() const
 {
 	const double Since = SinceOwnShot();
+	const double Vent = SinceVent();
+
+	// What steady fire had built up goes with the blast.
+	if (Vent >= FSpaceMMOVent::FlareSeconds && Vent < Since)
+	{
+		return 0.0;
+	}
 
 	return Since >= 0.0 ? SpaceMMO::Rifle::CooledHeat(HeatAtShot, Since) : 0.0;
 }
@@ -496,6 +546,14 @@ void USpaceMMOHeldWeapon::TickComponent(
 		LatestShot = LatestShot < 0.0 ? SinceCharge : FMath::Min(LatestShot, SinceCharge);
 	}
 
+	// Vent brings it up and keeps it there the same way (task 231).
+	if (VentedRealSeconds >= 0.0)
+	{
+		const double SinceVented = Now - VentedRealSeconds;
+
+		LatestShot = LatestShot < 0.0 ? SinceVented : FMath::Min(LatestShot, SinceVented);
+	}
+
 	// The draw-or-stow choice: this player's own until the server has it, then the server's, which everyone has.
 	const bool bOwnPending = OwnChoiceRealSeconds >= 0.0 && OwnChoiceSerial != Fighting->GetDrawChoiceSerial();
 	const bool bChosen = bOwnPending ? bOwnChoiceDrawn : Fighting->IsDrawnByChoice();
@@ -503,9 +561,10 @@ void USpaceMMOHeldWeapon::TickComponent(
 
 	bUp = GetStaticMesh() != nullptr && !Fighting->IsDead() && SpaceMMO::Rifle::IsUp(bChosen, SinceChoice, LatestShot);
 
-	// A sprint carries it lowered: the body runs facing where it goes, on its own legs (task 230).
+	// A sprint carries it lowered: the body runs facing where it goes, on its own legs (task 230). Being thrown back is as
+	// quick and is no sprint (task 231).
 	const double Ground = Pawn->GetGroundSpeedMetresPerSecond() * 100.0;
-	const bool bLower = bUp && SpaceMMO::Rifle::IsSprintPace(Ground, Pawn->GetWalkConfig().WalkSpeed);
+	const bool bLower = bUp && !Pawn->IsShoved() && SpaceMMO::Rifle::IsSprintPace(Ground, Pawn->GetWalkConfig().WalkSpeed);
 	const float LowerRate = DeltaTime / static_cast<float>(SpaceMMO::Rifle::LoweredSeconds);
 
 	Lowered = FMath::Clamp(Lowered + (bLower ? LowerRate : -LowerRate), 0.0f, 1.0f);
@@ -586,6 +645,7 @@ void USpaceMMOHeldWeapon::TickComponent(
 
 		Heat->SetScalarParameterValue(TEXT("Glow"),
 			static_cast<float>(SpaceMMO::Rifle::RestingGlow + Flare + SpaceMMO::Rifle::HeatGlow * GetHeat()
-				+ SpaceMMO::Rifle::ChargeGlow(Charge, Now * SpaceMMO::ShotEffects::Speed())));
+				+ SpaceMMO::Rifle::ChargeGlow(Charge, Now * SpaceMMO::ShotEffects::Speed())
+				+ SpaceMMO::Rifle::VentGlow(SinceVent(), FSpaceMMOVent::FlareSeconds, VentHeat)));
 	}
 }

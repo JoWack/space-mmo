@@ -120,6 +120,9 @@ ASpaceMMOCreatureActor::ASpaceMMOCreatureActor()
 	Body->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	Body->SetGenerateOverlapEvents(false);
 
+	// As a character's: what is drawn on the ground is not on it.
+	Body->SetReceivesDecals(false);
+
 	// It animates where nobody is looking too, so a creature turned to in the middle of a clip is in the middle of it.
 	Body->VisibilityBasedAnimTickOption = EVisibilityBasedAnimTickOption::AlwaysTickPose;
 
@@ -468,8 +471,21 @@ void ASpaceMMOCreatureActor::ThinkOnServer(const double DeltaSeconds)
 	Mind.AngryAt = Mind.Mode == ECreatureMode::Return ? 0 : Wounds.Angriest(Sightings);
 
 	const uint32 Before = Mind.TargetId;
+	const FVector Stood = Mind.Direction;
+
+	if (IsShoved())
+	{
+		// It begins nothing on its way back; a moment after it has come to rest it may.
+		Mind.SecondsToAttack = FMath::Max(Mind.SecondsToAttack, 2.0 * DeltaSeconds);
+	}
+
 	const ECreatureEvent Event =
 		FCreatureBrain::Step(Mind, Zone, Kind, RadiusMetres, Sightings, Kin, Random, DeltaSeconds);
+
+	if (IsShoved())
+	{
+		CarryShove(Stood, DeltaSeconds, RadiusMetres);
+	}
 
 	if (Event == ECreatureEvent::Attack)
 	{
@@ -579,6 +595,48 @@ void ASpaceMMOCreatureActor::LandBlows(
 	}
 }
 
+void ASpaceMMOCreatureActor::Shove(const FVector& Way, const double Metres)
+{
+	if (!HasAuthority() || bDead || Metres <= 0.0 || Way.IsNearlyZero())
+	{
+		return;
+	}
+
+	ShoveWay = Way.GetSafeNormal();
+	ShoveMetres = Metres;
+	ShoveSeconds = 0.0;
+	ShovedFrom = Mind.Direction;
+
+	// Not over an attack: the claws it is still swinging would land out of a flinch.
+	if (BlowsDue.IsEmpty())
+	{
+		MulticastPlay(TEXT("Hurt"));
+	}
+}
+
+void ASpaceMMOCreatureActor::CarryShove(const FVector& Stood, const double DeltaSeconds, const double RadiusMetres)
+{
+	const FWalkConfig Walk;
+	const double Before = FCharacterWalkModel::ShoveDistance(ShoveSeconds, ShoveMetres, Walk);
+
+	ShoveSeconds += DeltaSeconds;
+
+	const double After = FCharacterWalkModel::ShoveDistance(ShoveSeconds, ShoveMetres, Walk);
+	const FVector Along = FVector::VectorPlaneProject(ShoveWay, Stood).GetSafeNormal();
+
+	Mind.Direction = FCreatureBrain::MoveAlong(Stood, Along, After - Before, RadiusMetres);
+	Mind.Heading = FVector::VectorPlaneProject(Mind.Heading, Mind.Direction).GetSafeNormal();
+	Mind.Gait = ECreatureGait::Still;
+
+	if (ShoveSeconds >= Walk.ShoveSeconds)
+	{
+		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Creature: %s #%d of %s was shoved %.2f m in all."), *Asset, Index, *ZoneKey,
+			FCreatureBrain::GroundMetres(ShovedFrom, Mind.Direction, RadiusMetres));
+
+		ShoveMetres = 0.0;
+	}
+}
+
 FCreatureHitResult ASpaceMMOCreatureActor::TakeHit(const USpaceMMOCombatComponent& From, const int32 Damage)
 {
 	FCreatureHitResult Result;
@@ -606,6 +664,8 @@ FCreatureHitResult ASpaceMMOCreatureActor::TakeHit(const USpaceMMOCombatComponen
 	{
 		return Result;
 	}
+
+	ShoveMetres = 0.0;
 
 	FBackendFightReportCreatureKill Kill;
 	Kill.CreatureKey = Kind.Key;
