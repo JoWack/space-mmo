@@ -305,6 +305,43 @@ FString FSpaceMMOBackendProtocol::MakeEquipBody(
 	return Output;
 }
 
+FString FSpaceMMOBackendProtocol::MakeWeaponBuildApplyBody(
+	const TArray<FString>& Take, const TOptional<TArray<FString>>& Equipped)
+{
+	FString Output;
+
+	const TSharedRef<TJsonWriter<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>> Writer =
+		TJsonWriterFactory<TCHAR, TCondensedJsonPrintPolicy<TCHAR>>::Create(&Output);
+
+	Writer->WriteObjectStart();
+	Writer->WriteValue(TEXT("take"), Take);
+
+	if (Equipped.IsSet())
+	{
+		Writer->WriteArrayStart(TEXT("equipped"));
+
+		for (const FString& Key : Equipped.GetValue())
+		{
+			// Null and not "": the API reads an empty key as the name of an ability nobody has.
+			if (Key.IsEmpty())
+			{
+				Writer->WriteNull();
+			}
+			else
+			{
+				Writer->WriteValue(Key);
+			}
+		}
+
+		Writer->WriteArrayEnd();
+	}
+
+	Writer->WriteObjectEnd();
+	Writer->Close();
+
+	return Output;
+}
+
 FString FSpaceMMOBackendProtocol::MakeUnequipBody(const EBackendEquipmentSlot Slot, const int64 ToInventoryId)
 {
 	FString Output;
@@ -1654,6 +1691,79 @@ bool FSpaceMMOBackendProtocol::ParseHitResult(const FString& Json, FBackendHitRe
 	return true;
 }
 
+namespace
+{
+	/** An array of keys, a null among them as an empty one, so each keeps its place. */
+	TArray<FString> ReadKeys(const TSharedPtr<FJsonObject>& Object, const TCHAR* Field)
+	{
+		TArray<FString> Keys;
+		const TArray<TSharedPtr<FJsonValue>>* Values = nullptr;
+
+		if (Object->TryGetArrayField(Field, Values) && Values != nullptr)
+		{
+			for (const TSharedPtr<FJsonValue>& Value : *Values)
+			{
+				FString Key;
+
+				if (Value.IsValid() && !Value->IsNull())
+				{
+					Value->TryGetString(Key);
+				}
+
+				Keys.Add(Key);
+			}
+		}
+
+		return Keys;
+	}
+}
+
+bool FSpaceMMOBackendProtocol::ParseWeaponBuild(const FString& Json, FBackendWeaponBuild& OutBuild)
+{
+	const TSharedPtr<FJsonObject> Object = ParseObject(Json);
+	const TArray<TSharedPtr<FJsonValue>>* Nodes = nullptr;
+	int64 Number = 0;
+
+	if (!Object.IsValid() || !Object->TryGetStringField(TEXT("skillKey"), OutBuild.SkillKey)
+		|| !Object->TryGetArrayField(TEXT("nodes"), Nodes) || Nodes == nullptr)
+	{
+		return false;
+	}
+
+	Object->TryGetStringField(TEXT("name"), OutBuild.Name);
+	OutBuild.Level = ReadInt64(Object, TEXT("level"), Number) ? static_cast<int32>(Number) : 0;
+	OutBuild.Points = ReadInt64(Object, TEXT("points"), Number) ? static_cast<int32>(Number) : 0;
+	OutBuild.ResetMinorUnits = ReadInt64(Object, TEXT("resetMinorUnits"), Number) ? Number : 0;
+	OutBuild.Taken = ReadKeys(Object, TEXT("taken"));
+	OutBuild.Equipped = ReadKeys(Object, TEXT("equipped"));
+	OutBuild.Nodes.Reset();
+
+	for (const TSharedPtr<FJsonValue>& Value : *Nodes)
+	{
+		const TSharedPtr<FJsonObject>* Read = nullptr;
+
+		if (!Value.IsValid() || !Value->TryGetObject(Read) || Read == nullptr)
+		{
+			continue;
+		}
+
+		FBackendWeaponNode& Node = OutBuild.Nodes.AddDefaulted_GetRef();
+		(*Read)->TryGetStringField(TEXT("key"), Node.Key);
+		(*Read)->TryGetStringField(TEXT("name"), Node.Name);
+		(*Read)->TryGetStringField(TEXT("treeKey"), Node.TreeKey);
+		(*Read)->TryGetStringField(TEXT("treeName"), Node.TreeName);
+		(*Read)->TryGetStringField(TEXT("upgrades"), Node.Upgrades);
+		(*Read)->TryGetStringField(TEXT("effect"), Node.Effect);
+
+		if (ReadInt64(*Read, TEXT("kind"), Number))
+		{
+			Node.Kind = static_cast<EBackendWeaponNodeKind>(Number);
+		}
+	}
+
+	return true;
+}
+
 bool FSpaceMMOBackendProtocol::ParseCombatStatus(const FString& Json, FBackendCombatStatus& OutStatus)
 {
 	const TSharedPtr<FJsonObject> Object = ParseObject(Json);
@@ -1711,6 +1821,8 @@ bool FSpaceMMOBackendProtocol::ParseCombatStatus(const FString& Json, FBackendCo
 		{
 			OutStatus.Weapon.RangeMetres = static_cast<int32>(Number);
 		}
+
+		OutStatus.Weapon.Abilities = ReadKeys(W, TEXT("abilities"));
 
 		// Heat and the heavy attack (task 232): objects, or null for a weapon without them, as with the weapon itself.
 		const TSharedPtr<FJsonObject>* HeatObject = nullptr;

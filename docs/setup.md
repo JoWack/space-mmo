@@ -460,7 +460,7 @@ gather), and it still listed keys that no longer existed:
 |---|---|
 | `Left mouse` | Fire Weapon 1, on foot; the rifle comes off the back and stays up 20 s |
 | `Z` | Draw or stow Weapon 1: drawn this way it stays up until `Z` again (task 230) |
-| `Q` | Pinpoint, with a Laser Rifle: a full-charge beam at once that marks the first it hits for 6 s, who takes 15% more from everyone; ready again after 12 s (task 233). In a ship it still rolls |
+| `Q`, `R`, `F` | The three abilities equipped for the weapon in hand (task 231), on foot; in a ship `Q` still rolls and `F` still steps out. Only Pinpoint is built: a full-charge beam at once that marks the first it hits for 6 s, who takes 15% more from everyone; ready again after 12 s (task 233). How to get it is below |
 | `L` | Equipment |
 | `Alt` (held) | Orbit the camera round the character |
 | `G` | Dock, at a docking station |
@@ -476,6 +476,19 @@ The station screen is worked with the mouse (task 173): click a market item for 
 Industry, click a recipe, choose how many with − and +, then Start, and Claim a finished job; on
 Quests, Hand in or Accept. The `R` `X` `Z` and `J` keys that used to do the last two were removed; `Z` now
 draws and stows the weapon.
+
+**Spending weapon points, until the skill tree screen is built** (task 231 step 4), is done in the console. The first
+point comes at weapon level 4. Nothing can be changed within ten seconds of a fight.
+
+```
+SpaceMMO.WeaponTree                      what there is, what is taken, what is on the keys
+SpaceMMO.WeaponTree.Take pinpoint        a point on each node named
+SpaceMMO.WeaponTree.Equip pinpoint - -   what Q, R and F do, a dash for nothing
+SpaceMMO.WeaponTree.Reset                every point back; from level 21 it wants its price: ...Reset 100
+```
+
+The trees are content, `data/weapons/`. A node removed there gives everybody their point back on the next seed. Every
+node can be taken, but **only Pinpoint does anything yet**.
 
 The ship starts 200 km from the planet, which is a long flight — use `-ShipStartX=178` to begin
 just above the surface instead. Flight assist is on by default, so releasing the stick slows you

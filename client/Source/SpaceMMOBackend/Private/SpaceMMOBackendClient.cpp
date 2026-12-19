@@ -1125,6 +1125,63 @@ void USpaceMMOBackendClient::Equip(
 		MoveTemp(OnFailure));
 }
 
+namespace
+{
+	FString WeaponTreePath(const int32 CharacterId, const FString& SkillKey, const TCHAR* What)
+	{
+		return FString::Printf(TEXT("/characters/%d/weapons/%s/tree/%s"), CharacterId, *SkillKey, What);
+	}
+
+	/** What all three of a weapon tree's calls do with an answer, which is the same one. */
+	TFunction<void(const FString&)> ReadsBuild(TFunction<void(const FBackendWeaponBuild&)> OnBuild)
+	{
+		return [OnBuild = MoveTemp(OnBuild)](const FString& ResponseBody)
+		{
+			FBackendWeaponBuild Build;
+
+			if (FSpaceMMOBackendProtocol::ParseWeaponBuild(ResponseBody, Build) && OnBuild)
+			{
+				OnBuild(Build);
+			}
+		};
+	}
+}
+
+void USpaceMMOBackendClient::FetchWeaponBuild(
+	const int32 CharacterId,
+	const FString& SkillKey,
+	TFunction<void(const FBackendWeaponBuild&)> OnBuild,
+	TFunction<void(const FBackendFailure&)> OnFailure)
+{
+	Send(TEXT("GET"), WeaponTreePath(CharacterId, SkillKey, TEXT("")), FString(), true, ReadsBuild(MoveTemp(OnBuild)),
+		FString(), MoveTemp(OnFailure));
+}
+
+void USpaceMMOBackendClient::ApplyWeaponBuild(
+	const int32 CharacterId,
+	const FString& SkillKey,
+	const TArray<FString>& Take,
+	const TOptional<TArray<FString>>& Equipped,
+	TFunction<void(const FBackendWeaponBuild&)> OnBuild,
+	TFunction<void(const FBackendFailure&)> OnFailure)
+{
+	Send(TEXT("POST"), WeaponTreePath(CharacterId, SkillKey, TEXT("apply")),
+		FSpaceMMOBackendProtocol::MakeWeaponBuildApplyBody(Take, Equipped), true, ReadsBuild(MoveTemp(OnBuild)),
+		FString(), MoveTemp(OnFailure));
+}
+
+void USpaceMMOBackendClient::ResetWeaponBuild(
+	const int32 CharacterId,
+	const FString& SkillKey,
+	const int64 PriceMinorUnits,
+	TFunction<void(const FBackendWeaponBuild&)> OnBuild,
+	TFunction<void(const FBackendFailure&)> OnFailure)
+{
+	Send(TEXT("POST"), WeaponTreePath(CharacterId, SkillKey, TEXT("reset")),
+		FString::Printf(TEXT("{\"resetMinorUnits\":%lld}"), PriceMinorUnits), true, ReadsBuild(MoveTemp(OnBuild)),
+		FString(), MoveTemp(OnFailure));
+}
+
 void USpaceMMOBackendClient::Unequip(
 	const int32 CharacterId,
 	const EBackendEquipmentSlot Slot,

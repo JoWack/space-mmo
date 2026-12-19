@@ -103,6 +103,9 @@ public sealed record CombatStatus(
     public bool IsProtected { get; init; }
 
     public IReadOnlyList<RecentAttack> RecentAttacks { get; init; } = [];
+
+    /// <summary>The actives on Q, R and F for the weapon held (task 231), by key; null for an empty one. Always three.</summary>
+    public IReadOnlyList<string?> Abilities { get; init; } = new string?[WeaponBuilds.EquippedCount];
 }
 
 /// <summary>One attack on record: who, on whom, and when (ADR-0009).</summary>
@@ -223,16 +226,32 @@ public sealed class CombatService(SpaceMmoDbContext database)
                 .Select(r => new RecentAttack(r.AttackerCharacterId, r.TargetCharacterId, r.AttackedAt))
                 .ToListAsync(cancellationToken);
 
+        WeaponLoadout? weapon = await LoadoutAsync(characterId, cancellationToken);
+
+        var abilities = new string?[WeaponBuilds.EquippedCount];
+
+        if (weapon is not null)
+        {
+            foreach (var on in await _database.CharacterWeaponNodes
+                .Where(n => n.CharacterId == characterId && n.Skill!.Key == weapon.SkillKey && n.EquippedSlot != null)
+                .Select(n => new { Slot = n.EquippedSlot!.Value, n.WeaponTreeNode!.Key })
+                .ToListAsync(cancellationToken))
+            {
+                abilities[on.Slot] = on.Key;
+            }
+        }
+
         return new CombatStatus(
             health,
             max,
             character.LastCombatAt,
-            await LoadoutAsync(characterId, cancellationToken),
+            weapon,
             StaminaPool.Max(await StaminaLevelAsync(characterId, cancellationToken)))
         {
             Faction = Races.FactionFor(character.Race),
             IsProtected = await IsProtectedAsync(characterId, cancellationToken),
             RecentAttacks = recent,
+            Abilities = abilities,
         };
     }
 

@@ -1417,6 +1417,59 @@ struct SPACEMMOBACKEND_API FBackendWeapon
 
 	/** Its heavy attack (task 232), the click held; a charge time of zero for a weapon without one. */
 	FSpaceMMOHeavyRates Heavy;
+
+	/** The abilities its holder has on Q, R and F, by tree node key, empty for none (task 231). None from an older API. */
+	TArray<FString> Abilities;
+};
+
+/** What a place in a weapon's tree is: the C#'s <c>WeaponNodeKind</c>, number for number. */
+enum class EBackendWeaponNodeKind : uint8
+{
+	Active = 0,
+	Upgrade = 1,
+	Passive = 2,
+	Capstone = 3,
+};
+
+/** A place in a weapon's tree, from /characters/{id}/weapons/{skill}/tree (task 231). */
+struct SPACEMMOBACKEND_API FBackendWeaponNode
+{
+	FString Key;
+	FString Name;
+	FString TreeKey;
+	FString TreeName;
+	EBackendWeaponNodeKind Kind = EBackendWeaponNodeKind::Passive;
+
+	/** The key of the active an upgrade belongs to; empty for every other kind. */
+	FString Upgrades;
+
+	/** What it does, for the player. */
+	FString Effect;
+};
+
+/** A weapon's trees, and what this character has taken and equipped (task 231). */
+struct SPACEMMOBACKEND_API FBackendWeaponBuild
+{
+	/** Abilities equipped at a time: Q, R and F. */
+	static constexpr int32 SlotCount = 3;
+
+	FString SkillKey;
+	FString Name;
+	int32 Level = 0;
+
+	/** Points its level has given, spent or not. One is spent for each node taken. */
+	int32 Points = 0;
+
+	TArray<FString> Taken;
+
+	/** By node key, empty for none. */
+	TArray<FString> Equipped;
+
+	/** What taking every point back costs now. */
+	int64 ResetMinorUnits = 0;
+
+	/** In the order to draw them, one tree after the other. */
+	TArray<FBackendWeaponNode> Nodes;
 };
 
 /** An attack on record, as a game server a character joins is told of it (task 205). */

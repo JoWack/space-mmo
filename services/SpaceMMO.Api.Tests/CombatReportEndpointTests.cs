@@ -83,6 +83,15 @@ public sealed partial class CombatEndpointTests
                 AttackerCharacterId = _intruder, TargetCharacterId = _local, AttackedAt = DateTimeOffset.UtcNow.AddSeconds(-12),
             });
 
+            // And the local has Pinpoint on R (task 231).
+            await SeedTreesAsync(context);
+            WeaponTreeNode pinpoint = await context.WeaponTreeNodes.SingleAsync(n => n.Key == "pinpoint");
+
+            context.CharacterWeaponNodes.Add(new CharacterWeaponNode
+            {
+                CharacterId = _local, WeaponTreeNodeId = pinpoint.Id, SkillId = pinpoint.SkillId, EquippedSlot = 1,
+            });
+
             await context.SaveChangesAsync();
         }
 
@@ -95,6 +104,9 @@ public sealed partial class CombatEndpointTests
             Assert.Equal(1, read.RootElement.GetProperty("faction").GetInt32());
             Assert.False(read.RootElement.GetProperty("protected").GetBoolean());
             Assert.Equal(55, read.RootElement.GetProperty("weapon").GetProperty("damage").GetInt32());
+            Assert.Equal(
+                new[] { null, "pinpoint", null },
+                read.RootElement.GetProperty("weapon").GetProperty("abilities").EnumerateArray().Select(a => a.GetString()));
 
             JsonElement attack = Assert.Single(read.RootElement.GetProperty("recentAttacks").EnumerateArray());
             Assert.Equal(_intruder, attack.GetProperty("attackerCharacterId").GetInt32());

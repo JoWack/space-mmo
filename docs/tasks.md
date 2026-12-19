@@ -12892,9 +12892,27 @@ so the scenario's first two checks failed while the game was right. It now waits
 
 **Decided by Joe, 17 December**, answering the three questions the mock left: the ability bar and the skill tree are
 right as drawn ("yes"); **heat sits at the crosshair**, the orange arc, not a bar beside the abilities; **a reset is
-free at low levels, then costs credits**. Where "low" ends and what the credits are is not decided: Claude's pick, for
+free at low levels, then costs credits** (built so in step 3, below). Where "low" ends and what the credits are is not decided: Claude's pick, for
 Joe to tune when points are built (step 3), is free through weapon level 20 (about the first five points) and then a
 price rising with the weapon's level. The mock's bar option for heat is dropped.
+
+**Step 3 built 18 December: points and the three equipped, kept by the API.** No screen yet; the console commands in
+setup.md do what the screen will, by the same calls.
+
+- **The trees are content** (`data/weapons/laser-rifle.json`, from the design page): 14 nodes a tree, checked on load
+  (an upgrade names an active in its own tree, one capstone a tree). The design page's numbers are in each node's text
+  and nowhere else yet: what a node does is code, written with the ability.
+- **The rules are in `WeaponBuilds`** (Domain): a node a point, an upgrade after its active, a capstone after ten others
+  in its tree, three actives equipped at most. **An apply is judged whole and is all or nothing**, which is what the
+  mock's pending points need.
+- **Equipping is per weapon skill, not per rifle**, so a second Laser Rifle has the same three.
+- **Nothing changes within ten seconds of a fight** (`in_combat`), from Joe's rule of 16 October that equipment is
+  changed out of combat. The wait is health's, 10 s.
+- **A reset is free through level 20 and then 100 credits for each level past it**: 100 at 21, 5,000 at 70. Claude's
+  pick, two numbers in `WeaponBuilds`, **for Joe to tune**. The player names the price they were shown, and is refused if
+  it is another by now. Ledger reason `WeaponReset`, a sink.
+- A node dropped from content is deleted on the next seed, and everyone who had it has the point back.
+- **A migration (`WeaponTrees`), so the database must be seeded before the API will start.**
 
 ## 232 — Heat and the heavy attack, decided on the game server
 
@@ -13134,7 +13152,7 @@ going through the same hit judgement as a bolt, and effects that change damage r
 2. Pinpoint end to end, on Q with nothing to spend yet (granted to any Laser Rifle by hand until 3 below): predicted
    activation, its 12 s cooldown effect, the instant full-charge beam through the existing judgement, the 6 s mark, and
    +15% damage taken while marked, read by the hit rule. Its look shown to Joe first.
-3. Points and the three equipped kept by the API (231 step 3), and the server granting from them.
+3. Points and the three equipped kept by the API (231 step 3), and the server granting from them. **Built 18 December.**
 
 Played in a fight before the other two actives are begun (231 step 5).
 
@@ -13155,9 +13173,9 @@ every client; its first run failed on the clients, which had it right and said n
 handler GAS does not go through. It is said from the component now, whichever way the body changed. GAS's cue folder is set to `/Game/GameplayCues`: unset, it searches all of `/Game` at startup. **Its
 settings class reads the `AbilitySystemGlobals` section, not one under its own name**, which is ignored silently.
 
-Left for later steps: signing in as another
-character on the same connection must clear the last one's effects (step 3, with the grants); reconnecting makes a new
-player state, so it does clear cooldowns.
+Signing in as another
+character on the same connection clears the last one's effects (step 3); reconnecting makes a new
+player state, so it does clear cooldowns, and nothing yet prevents that.
 
 **Step 2's look, mocked 18 December** (`docs/wip/233-pinpoint/`, not tracked, with the script). On the hit,
 the full-charge beam as built and four ice brackets that snap onto the target and fade. While marked, either A, an ice
@@ -13201,3 +13219,31 @@ diamond reading as a ring with a dot in it, its dark edge drawn over its fill; r
 the two to happen), a creature marked over the network (headless only), and a mark hidden by a building (the rule is
 tested; nobody has stood behind one). The message during a cooldown sits where every message does, over a target
 straight ahead, until the bar replaces it.
+
+**Step 3 built 18 December: the server grants what is equipped, and nothing else.** **A Laser Rifle alone no longer gives
+Pinpoint**: it takes a point (weapon level 4) and a key, through the console until 231 step 4.
+
+- The API's combat status carries `weapon.abilities`, three node keys for Q, R and F, so they arrive by the read the
+  server already makes when a weapon changes. `USpaceMMOAbilitySystemComponent::SetEquipped` turns keys into abilities;
+  one not built yet is logged and gives nothing. The key is the ability spec's input id, which replicates, so a client
+  presses what the server granted.
+- **Moving an ability to another key keeps it; taking it off and back does not reset its cooldown**, which is an effect
+  of the player's and not the ability's.
+- **Another character on the same connection starts clean**: abilities, cooldowns and marks go in `SetCharacter`, and an
+  answer about the last one that arrives late is dropped.
+- R and F are bound (`Ability2`, `Ability3`). F is still `Disembark` in a ship, where nobody has abilities.
+
+Checked 18 December: client 435 of 435, Domain 667, Data 375, API 144. The status, the build and the body that buys it
+are files each side's suite shares, written by the side that sends them or checked against what it sends. Seen failing
+against planted bugs: an empty key losing its place or sent as "" for null, a key not moved, a mark and a cooldown
+handed to the next character, a capstone counting both trees, the free levels off by one, an upgrade without its
+active, changes allowed in a fight, a reset at another price, a reset clearing everybody's points, one character shown
+another's keys, and a node dropped from content left standing (which the first version of its test missed).
+
+Played with three clients (`pinpoint`, passing): a rifle alone gives nothing, a point is refused at level 1, taken at
+21, equipped on R and then on Q with the server having each at once and R doing nothing after; then the whole fight of
+step 2 as before; then a change refused right after it, and a reset refused without its price. `board` passes, F
+stepping out and doing nothing on foot. Server rebuilt and cooked.
+
+**Not checked in play**: a reset that is paid for, signing in as another character on the same connection, and using an
+ability after boarding and stepping out (all three headless only).

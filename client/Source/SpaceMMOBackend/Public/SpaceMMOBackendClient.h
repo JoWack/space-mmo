@@ -529,6 +529,33 @@ public:
 		TFunction<void(const FBackendFailure&)> OnFailure = nullptr,
 		TFunction<void()> OnEquipped = nullptr);
 
+	/** Reads a weapon's trees and what this player's character has of them (task 231). */
+	void FetchWeaponBuild(
+		int32 CharacterId,
+		const FString& SkillKey,
+		TFunction<void(const FBackendWeaponBuild&)> OnBuild,
+		TFunction<void(const FBackendFailure&)> OnFailure = nullptr);
+
+	/**
+	 * Spends a point on each node, and puts abilities on Q, R and F when Equipped is set: all of it or none. The answer is
+	 * the whole build as it is now. The game server knows nothing of it until asked to read the loadout again.
+	 */
+	void ApplyWeaponBuild(
+		int32 CharacterId,
+		const FString& SkillKey,
+		const TArray<FString>& Take,
+		const TOptional<TArray<FString>>& Equipped,
+		TFunction<void(const FBackendWeaponBuild&)> OnBuild,
+		TFunction<void(const FBackendFailure&)> OnFailure = nullptr);
+
+	/** Takes every point of a weapon back, for the price the player was shown: refused if it is another by now. */
+	void ResetWeaponBuild(
+		int32 CharacterId,
+		const FString& SkillKey,
+		int64 PriceMinorUnits,
+		TFunction<void(const FBackendWeaponBuild&)> OnBuild,
+		TFunction<void(const FBackendFailure&)> OnFailure = nullptr);
+
 	/** Takes an item out of a slot, into the container named, or the pockets when it is zero. */
 	void Unequip(
 		int32 CharacterId,

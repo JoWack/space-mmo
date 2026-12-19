@@ -439,6 +439,9 @@ bool FSpaceMMOFightReadsTheApisAnswersTest::RunTest(const FString& Parameters)
 			TestEqual(TEXT("The weapon's damage"), Status.Weapon.Damage, 55);
 			TestEqual(TEXT("The skill it trains"), Status.Weapon.SkillKey, FString(TEXT("laser_rifle")));
 
+			// Task 231: Pinpoint on R, and the two empty keys keep their places.
+			TestEqual(TEXT("What is on Q, R and F"), FString::Join(Status.Weapon.Abilities, TEXT("|")), FString(TEXT("|pinpoint|")));
+
 			if (TestEqual(TEXT("One recent attack"), Status.RecentAttacks.Num(), 1))
 			{
 				TestEqual(TEXT("By the intruder"), Status.RecentAttacks[0].AttackerCharacterId, 102);
@@ -465,6 +468,68 @@ bool FSpaceMMOFightReadsTheApisAnswersTest::RunTest(const FString& Parameters)
 			TestTrue(TEXT("The intruder's maximum health"), Answer.MaxHealthByCharacter.FindRef(102) > 0);
 		}
 	}
+
+	return true;
+}
+
+/*
+ * A weapon's trees both ways (task 231): the body the API's suite posts as it stands, and the answer it gave, with the
+ * shipped Laser Rifle's trees in it.
+ */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FSpaceMMOWeaponBuildOnTheWireTest,
+	"SpaceMMO.Combat.WeaponBuildIsWhatTheApiSays",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSpaceMMOWeaponBuildOnTheWireTest::RunTest(const FString& Parameters)
+{
+	using namespace SpaceMMOFightTests;
+
+	FString Text;
+
+	if (LoadCase(*this, TEXT("WeaponBuildApplyBody.json"), Text))
+	{
+		const TArray<FString> Equipped = {FString(), TEXT("pinpoint"), FString()};
+		TestEqual(TEXT("The body the API's test posts is the one built here"),
+			FSpaceMMOBackendProtocol::MakeWeaponBuildApplyBody({TEXT("pinpoint"), TEXT("pinpoint_exposed")}, Equipped), Text.TrimEnd());
+	}
+
+	TestEqual(TEXT("Keys not spoken of are left out, not emptied"),
+		FSpaceMMOBackendProtocol::MakeWeaponBuildApplyBody({TEXT("vent")}, {}), FString(TEXT("{\"take\":[\"vent\"]}")));
+
+	FBackendWeaponBuild Build;
+
+	if (!LoadCase(*this, TEXT("WeaponBuildAnswer.json"), Text)
+		|| !TestTrue(TEXT("The build reads"), FSpaceMMOBackendProtocol::ParseWeaponBuild(Text, Build)))
+	{
+		return false;
+	}
+
+	TestEqual(TEXT("Whose trees"), Build.Name, FString(TEXT("Laser Rifle")));
+	TestEqual(TEXT("Its level"), Build.Level, 30);
+	TestEqual(TEXT("Its points"), Build.Points, 8);
+	TestEqual(TEXT("Taken"), FString::Join(Build.Taken, TEXT("|")), FString(TEXT("pinpoint|pinpoint_exposed")));
+	TestEqual(TEXT("On the keys"), FString::Join(Build.Equipped, TEXT("|")), FString(TEXT("|pinpoint|")));
+	TestEqual(TEXT("A reset's price"), Build.ResetMinorUnits, static_cast<int64>(100000));
+
+	const FBackendWeaponNode* const Exposed =
+		Build.Nodes.FindByPredicate([](const FBackendWeaponNode& Node) { return Node.Key == TEXT("pinpoint_exposed"); });
+	const FBackendWeaponNode* const Meltdown =
+		Build.Nodes.FindByPredicate([](const FBackendWeaponNode& Node) { return Node.Key == TEXT("meltdown"); });
+
+	if (TestNotNull(TEXT("An upgrade"), Exposed) && TestNotNull(TEXT("The second tree's capstone"), Meltdown))
+	{
+		TestTrue(TEXT("It is one"), Exposed->Kind == EBackendWeaponNodeKind::Upgrade);
+		TestEqual(TEXT("Of Pinpoint"), Exposed->Upgrades, FString(TEXT("pinpoint")));
+		TestTrue(TEXT("It says what it does"), Exposed->Effect.Contains(TEXT("through walls")));
+		TestTrue(TEXT("A capstone"), Meltdown->Kind == EBackendWeaponNodeKind::Capstone);
+		TestEqual(TEXT("Of Thermal"), Meltdown->TreeName, FString(TEXT("Thermal")));
+		TestTrue(TEXT("An upgrade of nothing"), Meltdown->Upgrades.IsEmpty());
+	}
+
+	FBackendWeaponBuild None;
+	TestFalse(TEXT("A refusal is not a build"),
+		FSpaceMMOBackendProtocol::ParseWeaponBuild(TEXT("{\"error\":\"No.\",\"reason\":\"in_combat\"}"), None));
 
 	return true;
 }

@@ -601,7 +601,9 @@ void USpaceMMOCombatComponent::BindInput(UInputComponent* InputComponent)
 	InputComponent->BindAction(TEXT("Fire"), IE_Pressed, this, &USpaceMMOCombatComponent::PressFire);
 	InputComponent->BindAction(TEXT("Fire"), IE_Released, this, &USpaceMMOCombatComponent::ReleaseFire);
 	InputComponent->BindAction(TEXT("DrawWeapon"), IE_Pressed, this, &USpaceMMOCombatComponent::RequestToggleDrawn);
-	InputComponent->BindAction(TEXT("Ability1"), IE_Pressed, this, &USpaceMMOCombatComponent::RequestAbility1);
+	InputComponent->BindAction(TEXT("Ability1"), IE_Pressed, this, &USpaceMMOCombatComponent::PressAbility1);
+	InputComponent->BindAction(TEXT("Ability2"), IE_Pressed, this, &USpaceMMOCombatComponent::PressAbility2);
+	InputComponent->BindAction(TEXT("Ability3"), IE_Pressed, this, &USpaceMMOCombatComponent::PressAbility3);
 
 	BoundInput = InputComponent;
 
@@ -631,6 +633,11 @@ void USpaceMMOCombatComponent::SetCharacter(const int32 InCharacterId, const FSt
 
 	if (bChanged)
 	{
+		if (USpaceMMOAbilitySystemComponent* const Abilities = USpaceMMOAbilitySystemComponent::Of(GetOwner()))
+		{
+			Abilities->SetCharacter(CharacterId);
+		}
+
 		bHealthHeld = false;
 		FetchStatus();
 	}
@@ -687,7 +694,8 @@ void USpaceMMOCombatComponent::FetchStatus()
 	{
 		USpaceMMOCombatComponent* Self = WeakThis.Get();
 
-		if (Self == nullptr)
+		// Nor an answer about somebody this player has since stopped being.
+		if (Self == nullptr || (Status.CharacterId != 0 && Status.CharacterId != Self->CharacterId))
 		{
 			return;
 		}
@@ -723,6 +731,7 @@ void USpaceMMOCombatComponent::FetchStatus()
 		Self->WeaponDamage = Status.bHasWeapon ? Status.Weapon.Damage : 0;
 		Self->WeaponSkillKey = Status.bHasWeapon ? Status.Weapon.SkillKey : FString();
 		Self->HeldWeaponKey = Status.bHasWeapon ? Status.Weapon.ItemKey : FString();
+		Self->EquippedAbilities = Status.bHasWeapon ? Status.Weapon.Abilities : TArray<FString>();
 		Self->Faction = Status.Faction;
 		Self->bProtected = Status.bProtected;
 		Self->GrantWeaponAbilities();
@@ -1027,26 +1036,11 @@ void USpaceMMOCombatComponent::ShowOwnShot(
 
 void USpaceMMOCombatComponent::GrantWeaponAbilities()
 {
-	USpaceMMOAbilitySystemComponent* const Abilities = USpaceMMOAbilitySystemComponent::Of(GetOwner());
-
-	if (Abilities == nullptr || !Abilities->IsOwnerActorAuthoritative())
+	if (USpaceMMOAbilitySystemComponent* const Abilities = USpaceMMOAbilitySystemComponent::Of(GetOwner()))
 	{
-		return;
-	}
-
-	// Any Laser Rifle has Pinpoint until points and the three equipped are kept by the API (task 231 step 3).
-	const bool bWanted = WeaponSkillKey == TEXT("laser_rifle") && HeavyRates.Has();
-	const FGameplayAbilitySpec* const Has = Abilities->FindAbilitySpecFromClass(USpaceMMOPinpointAbility::StaticClass());
-
-	if (bWanted && Has == nullptr)
-	{
-		Abilities->GiveAbility(FGameplayAbilitySpec(USpaceMMOPinpointAbility::StaticClass(), 1));
-		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Abilities: character %d has Pinpoint, with %s."), CharacterId, *WeaponName);
-	}
-	else if (!bWanted && Has != nullptr)
-	{
-		Abilities->ClearAbility(Has->Handle);
-		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Abilities: character %d no longer has Pinpoint."), CharacterId);
+		// Again here, for a player state that was not there yet when the character was said.
+		Abilities->SetCharacter(CharacterId);
+		Abilities->SetEquipped(EquippedAbilities);
 	}
 }
 
@@ -1066,7 +1060,7 @@ double USpaceMMOCombatComponent::PinpointCooldownSeconds() const
 		: -1.0;
 }
 
-void USpaceMMOCombatComponent::RequestAbility1()
+void USpaceMMOCombatComponent::RequestAbility(const int32 Slot)
 {
 	ASpaceMMOPlayerController* const Controller = OwningController();
 
@@ -1076,12 +1070,11 @@ void USpaceMMOCombatComponent::RequestAbility1()
 	}
 
 	USpaceMMOAbilitySystemComponent* const Abilities = USpaceMMOAbilitySystemComponent::Of(GetOwner());
-	const FGameplayAbilitySpec* const Pinpoint =
-		Abilities != nullptr ? Abilities->FindAbilitySpecFromClass(USpaceMMOPinpointAbility::StaticClass()) : nullptr;
+	const FGameplayAbilitySpec* const Equipped = Abilities != nullptr ? Abilities->FindAbilitySpecFromInputID(Slot) : nullptr;
 
-	if (Pinpoint == nullptr)
+	if (Equipped == nullptr)
 	{
-		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Abilities: Q pressed with no ability on it."));
+		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Abilities: %s pressed with no ability on it."), USpaceMMOAbilitySystemComponent::SlotKey(Slot));
 
 		if (WeaponName.IsEmpty())
 		{
@@ -1090,6 +1083,8 @@ void USpaceMMOCombatComponent::RequestAbility1()
 
 		return;
 	}
+
+	// Pinpoint is the only one there is, so what is on the key is it. The next is where this asks which.
 
 	// Said until the ability bar shows it (231 step 4): a key that does nothing reads as broken.
 	if (const double Left = PinpointCooldownSeconds(); Left > 0.0)

@@ -199,6 +199,15 @@ public:
 	 */
 	static FString MakeEquipBody(int64 ItemInstanceId, TOptional<EBackendEquipmentSlot> Slot);
 
+	/** A character's weapon trees, and what they have of them (task 231). False for a body that is not one. */
+	static bool ParseWeaponBuild(const FString& Json, FBackendWeaponBuild& OutBuild);
+
+	/**
+	 * Spending points and choosing abilities, in one go (task 231). Equipped is three node keys, empty for none on that
+	 * key; unset leaves the keys as they are, which is not the same as emptying them.
+	 */
+	static FString MakeWeaponBuildApplyBody(const TArray<FString>& Take, const TOptional<TArray<FString>>& Equipped);
+
 	/**
 	 * Taking an item out of a slot. A destination of zero names none, and the server puts it in the
 	 * pockets, or the docked hangar when they are full; a drag onto a container names that one.

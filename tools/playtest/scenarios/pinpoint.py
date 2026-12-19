@@ -3,6 +3,10 @@
 Needs `up --players 3 --races 0 3 3`: A (human, Faction A) shoots; B and C (orcs, Faction B) stand in line in front of
 A, as in the beam scenario, so the beam goes through B, whom it marks, into C, whom it does not.
 
+A buys it first (task 231, step 3), through the API as the skill tree's screen will, with the console's SpaceMMO.WeaponTree
+commands: a rifle alone gives nothing, a point is refused to somebody too new to the rifle, and what is equipped is on
+its key as soon as the server has read it again, with no rejoining. Right after the fight nothing may be changed.
+
 What it shows, which the headless tests cannot, being one machine:
 - Q, by its own binding, fires a full charge's beam at once, and the game server does the same from the press's message;
 - it marks the first it hits and no one else, and every machine shows it: a diamond over B on A's and C's, the brackets
@@ -22,6 +26,14 @@ from scenarios import beam
 SHOWN = r"Mark: ([^\n]+?) is shown marked\."
 GONE = r"Mark: ([^\n]+?) is no longer shown marked\."
 MARKED = r"Abilities: character (\d+) marked character (\d+) with shot (\d+) for ([\d.]+) s; they take (\d+)%\."
+
+
+def give_level(c, level):
+    """The Laser Rifle's XP for that level, by SkillCurve's formula: more than anybody could shoot their way to here."""
+    xp = sum(int(n + 300 * 2 ** (n / 7)) for n in range(1, level)) // 4 + 1
+    playtest.sql(
+        f"insert into character_skills(character_id, skill_id, xp) select {c}, id, {xp} from skills where key = 'laser_rifle' "
+        f"on conflict (character_id, skill_id) do update set xp = {xp}")
 
 
 def run(t):
@@ -59,8 +71,33 @@ def run(t):
     def said(p, pattern, since, seconds=4):
         return p.until(lambda s: re.findall(pattern, log(p)[since[p.name]:]) or None, seconds)
 
-    t.check("A's rifle gives A Pinpoint, ready", bool(t.A.until(lambda s: s["me"].get("pinpoint", -1) == 0 or None, 20)),
-            t.A.me.get("pinpoint"))
+    # Bought and put on a key, which is how it is come by.
+    def tree(command, pattern, seconds=8):
+        since = {"A": len(log(t.A))}
+        t.A.console(f"SpaceMMO.WeaponTree{command}")
+        got = said(t.A, pattern, since, seconds)
+        return got[-1] if got else None
+
+    t.check("A holds a rifle", bool(t.A.until(lambda s: s["me"].get("weapon"), 20)), t.A.me)
+    t.check("which alone gives A no Pinpoint", t.A.me.get("pinpoint", -1) < 0, t.A.me.get("pinpoint"))
+    t.check("a point is refused to somebody new to the rifle",
+            tree(".Take pinpoint", r"Weapon tree: refused, (\w+)") == "not_enough_points")
+
+    give_level(a, 21)
+    bought = tree(".Take pinpoint", r"Weapon tree: ([^\n]*)")
+    t.check("at level 21 it is taken", bool(bought) and "taken: pinpoint;" in bought, bought)
+    t.check("and is not on a key until put there", "Q nothing, R nothing, F nothing" in (bought or ""), bought)
+
+    for keys, on in (("- pinpoint -", "R"), ("pinpoint - -", "Q")):
+        since = beam.mark()
+        tree(f".Equip {keys}", r"Weapon tree: ([^\n]*)")
+        got = t.A.until(lambda s: beam.lines(rf"Abilities: character {a} has pinpoint on (\w)\.", since) or None, 10)
+        t.check(f"equipped on {on}, the game server has it there", got == [on], got)
+
+    t.check("and it is A's, ready", bool(t.A.until(lambda s: s["me"].get("pinpoint", -1) == 0 or None, 10)), t.A.me.get("pinpoint"))
+    empty = sizes()
+    t.A.key("R", held=0.05)
+    t.check("R, which it was taken off, does nothing", bool(said(t.A, r"Abilities: R pressed with no ability on it\.", empty)))
     t.check("B, with no rifle, has none", t.B.me.get("pinpoint", -1) < 0, t.B.me.get("pinpoint"))
 
     # Onto B, as the beam scenario does it: taps of the real button, turning left until one reaches B.
@@ -163,3 +200,15 @@ def run(t):
         t.A.do("wait", seconds=0.55)
     t.check("B is killed", bool(t.B.until(lambda s: s["me"].get("dead") or None, 2)), t.B.me)
     t.check("and is no longer marked", t.B.me.get("marked", 0) == 0, t.B.me.get("marked"))
+
+    # Nothing is changed in a fight, and the last bolt was a moment ago.
+    refused = None
+    for _ in range(4):
+        refused = tree(".Equip - - -", r"Weapon tree: (?:refused, )?(\w+)", 3)
+        if refused == "in_combat":
+            break
+        t.A.do("wait", seconds=1)
+    t.check("right after the fight the keys cannot be changed", refused == "in_combat", refused)
+    t.A.do("wait", seconds=11)
+    price = tree(".Reset", r"Weapon tree: (refused, \w+ \([^\n]*)")
+    t.check("a reset past the free levels is not made without its price", "price_changed" in (price or ""), price)

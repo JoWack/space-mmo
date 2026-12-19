@@ -119,6 +119,9 @@ public enum LedgerReason
     /// <summary>Materials and credits spent restoring a damaged item.</summary>
     RepairCost = 16,
 
+    /// <summary>Taking a weapon's skill points back, past the levels where it is free (task 231).</summary>
+    WeaponReset = 17,
+
     // ── Transfers: these move credits without changing the supply ────────────
 
     /// <summary>
@@ -192,7 +195,8 @@ public static class LedgerReasons
         LedgerReason.IndustryFee or
         LedgerReason.StationRent or
         LedgerReason.FuelPurchase or
-        LedgerReason.RepairCost => LedgerReasonKind.Sink,
+        LedgerReason.RepairCost or
+        LedgerReason.WeaponReset => LedgerReasonKind.Sink,
 
         LedgerReason.MarketEscrowLocked or
         LedgerReason.MarketEscrowReleased or

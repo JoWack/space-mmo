@@ -56,6 +56,7 @@ public static class ContentValidator
 
         ValidateItems(pack, errors);
         ValidateWeaponSkills(pack, errors);
+        ValidateWeaponTrees(pack, errors);
         ValidatePoolSkill(pack, errors);
         ValidateRecipes(pack, skillKeys, itemKeys, toolKeys, errors);
         ValidateQuests(pack, skillKeys, questKeys, errors);
@@ -940,6 +941,63 @@ public static class ContentValidator
         {
             errors.Add(new ContentError(
                 "skill", CombatXp.ConstitutionSkillKey, "Weapons exist, so constitution must: it earns a third of their XP."));
+        }
+    }
+
+    /// <summary>
+    /// A weapon's trees are what ADR-0015 says they are: two, under a weapon's skill, each with a capstone that can be
+    /// reached, every upgrade on an active beside it, and more nodes than there are points.
+    /// </summary>
+    private static void ValidateWeaponTrees(ContentPack pack, List<ContentError> errors)
+    {
+        CollectKeys(pack.WeaponTrees.Select(t => t.Skill), "weapon tree", errors);
+
+        foreach (WeaponTreesContent weapon in pack.WeaponTrees)
+        {
+            void Wrong(string message) => errors.Add(new ContentError("weapon tree", weapon.Skill, message));
+
+            if (pack.Skills.FirstOrDefault(s => s.Key == weapon.Skill)?.Weapon is null)
+            {
+                Wrong("Its skill is not a weapon's, so nothing would ever earn its points.");
+            }
+
+            if (weapon.Trees.Count != 2 || weapon.Trees[0].Key == weapon.Trees[1].Key)
+            {
+                Wrong("A weapon has two different trees (ADR-0015).");
+            }
+
+            WeaponNode[] nodes = [.. weapon.Nodes()];
+            CollectKeys(nodes.Select(n => n.Key), $"weapon tree {weapon.Skill}", errors);
+
+            if (nodes.Length <= WeaponTree.PointCount)
+            {
+                Wrong($"{nodes.Length} nodes for {WeaponTree.PointCount} points: both trees could be filled, so no two builds would differ.");
+            }
+
+            foreach (WeaponTreeContent tree in weapon.Trees)
+            {
+                int capstones = tree.Nodes.Count(n => n.Kind == WeaponNodeKind.Capstone);
+
+                if (capstones != 1 || tree.Nodes.Count - capstones < WeaponBuilds.PointsBeforeCapstone)
+                {
+                    Wrong($"{tree.Key} needs one capstone and at least {WeaponBuilds.PointsBeforeCapstone} nodes before it.");
+                }
+
+                foreach (WeaponNodeContent node in tree.Nodes)
+                {
+                    if (string.IsNullOrWhiteSpace(node.Name) || string.IsNullOrWhiteSpace(node.Effect))
+                    {
+                        Wrong($"{node.Key} needs a name and what it does.");
+                    }
+
+                    bool onAnActive = tree.Nodes.Any(n => n.Key == node.Upgrades && n.Kind == WeaponNodeKind.Active);
+
+                    if (node.Kind == WeaponNodeKind.Upgrade ? !onAnActive : node.Upgrades is not null)
+                    {
+                        Wrong($"{node.Key}: an upgrade, and only an upgrade, names an active in its own tree.");
+                    }
+                }
+            }
         }
     }
 

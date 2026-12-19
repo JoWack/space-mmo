@@ -110,9 +110,12 @@ public sealed record StaminaSpentResponse(int CharacterId, long XpAwarded, int L
 
 /// <param name="Heat">How it heats, or null (task 232): the game server holds the heat itself, by these rates.</param>
 /// <param name="Heavy">Its heavy attack, or null (task 232).</param>
+/// <param name="Abilities">
+/// The actives on Q, R and F by node key, null for an empty one, always three (task 231): what the game server grants.
+/// </param>
 public sealed record WeaponResponse(
     long ItemInstanceId, string ItemKey, string Name, string SkillKey, int Damage, int CooldownMs, int RangeMetres,
-    WeaponHeatContent? Heat, WeaponHeavyContent? Heavy);
+    WeaponHeatContent? Heat, WeaponHeavyContent? Heavy, IReadOnlyList<string?> Abilities);
 
 /// <summary>
 /// Hits, health and respawning (task 194).
@@ -400,7 +403,8 @@ public static class CombatEndpoints
 
         WeaponResponse? weapon = status.Weapon is { } w
             ? new WeaponResponse(
-                w.ItemInstanceId, w.ItemKey, w.Name, w.SkillKey, w.Damage, w.CooldownMs, w.RangeMetres, w.Heat, w.Heavy)
+                w.ItemInstanceId, w.ItemKey, w.Name, w.SkillKey, w.Damage, w.CooldownMs, w.RangeMetres, w.Heat, w.Heavy,
+                status.Abilities)
             : null;
 
         double? since = status.LastCombatAt is { } at ? Math.Max(0.0, (now - at).TotalSeconds) : null;

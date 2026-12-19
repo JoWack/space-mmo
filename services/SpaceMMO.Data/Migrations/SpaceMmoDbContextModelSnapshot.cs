@@ -507,6 +507,43 @@ namespace SpaceMMO.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("SpaceMMO.Data.Entities.CharacterWeaponNode", b =>
+                {
+                    b.Property<int>("CharacterId")
+                        .HasColumnType("integer")
+                        .HasColumnName("character_id");
+
+                    b.Property<int>("WeaponTreeNodeId")
+                        .HasColumnType("integer")
+                        .HasColumnName("weapon_tree_node_id");
+
+                    b.Property<int?>("EquippedSlot")
+                        .HasColumnType("integer")
+                        .HasColumnName("equipped_slot");
+
+                    b.Property<int>("SkillId")
+                        .HasColumnType("integer")
+                        .HasColumnName("skill_id");
+
+                    b.HasKey("CharacterId", "WeaponTreeNodeId")
+                        .HasName("pk_character_weapon_nodes");
+
+                    b.HasIndex("SkillId")
+                        .HasDatabaseName("ix_character_weapon_nodes_skill_id");
+
+                    b.HasIndex("WeaponTreeNodeId")
+                        .HasDatabaseName("ix_character_weapon_nodes_weapon_tree_node_id");
+
+                    b.HasIndex("CharacterId", "SkillId", "EquippedSlot")
+                        .IsUnique()
+                        .HasDatabaseName("ix_character_weapon_nodes_character_id_skill_id_equipped_slot");
+
+                    b.ToTable("character_weapon_nodes", null, t =>
+                        {
+                            t.HasCheckConstraint("ck_character_weapon_nodes_slot", "equipped_slot BETWEEN 0 AND 2");
+                        });
+                });
+
             modelBuilder.Entity("SpaceMMO.Data.Entities.CreatureKind", b =>
                 {
                     b.Property<int>("Id")
@@ -2187,6 +2224,73 @@ namespace SpaceMMO.Data.Migrations
                         });
                 });
 
+            modelBuilder.Entity("SpaceMMO.Data.Entities.WeaponTreeNode", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("integer")
+                        .HasColumnName("id");
+
+                    NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
+
+                    b.Property<string>("Effect")
+                        .IsRequired()
+                        .HasColumnType("text")
+                        .HasColumnName("effect");
+
+                    b.Property<string>("Key")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("key");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(48)
+                        .HasColumnType("character varying(48)")
+                        .HasColumnName("kind");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("name");
+
+                    b.Property<int>("Ordinal")
+                        .HasColumnType("integer")
+                        .HasColumnName("ordinal");
+
+                    b.Property<int>("SkillId")
+                        .HasColumnType("integer")
+                        .HasColumnName("skill_id");
+
+                    b.Property<string>("TreeKey")
+                        .IsRequired()
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("tree_key");
+
+                    b.Property<string>("TreeName")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("tree_name");
+
+                    b.Property<string>("Upgrades")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)")
+                        .HasColumnName("upgrades");
+
+                    b.HasKey("Id")
+                        .HasName("pk_weapon_tree_nodes");
+
+                    b.HasIndex("SkillId", "Key")
+                        .IsUnique()
+                        .HasDatabaseName("ix_weapon_tree_nodes_skill_id_key");
+
+                    b.ToTable("weapon_tree_nodes", (string)null);
+                });
+
             modelBuilder.Entity("SpaceMMO.Data.Entities.AttackRecord", b =>
                 {
                     b.HasOne("SpaceMMO.Data.Entities.Character", null)
@@ -2333,6 +2437,36 @@ namespace SpaceMMO.Data.Migrations
                     b.Navigation("Character");
 
                     b.Navigation("Skill");
+                });
+
+            modelBuilder.Entity("SpaceMMO.Data.Entities.CharacterWeaponNode", b =>
+                {
+                    b.HasOne("SpaceMMO.Data.Entities.Character", "Character")
+                        .WithMany()
+                        .HasForeignKey("CharacterId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_character_weapon_nodes_characters_character_id");
+
+                    b.HasOne("SpaceMMO.Data.Entities.Skill", "Skill")
+                        .WithMany()
+                        .HasForeignKey("SkillId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_character_weapon_nodes_skills_skill_id");
+
+                    b.HasOne("SpaceMMO.Data.Entities.WeaponTreeNode", "WeaponTreeNode")
+                        .WithMany()
+                        .HasForeignKey("WeaponTreeNodeId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_character_weapon_nodes_weapon_tree_nodes_weapon_tree_node_id");
+
+                    b.Navigation("Character");
+
+                    b.Navigation("Skill");
+
+                    b.Navigation("WeaponTreeNode");
                 });
 
             modelBuilder.Entity("SpaceMMO.Data.Entities.CreatureZone", b =>
@@ -2818,6 +2952,18 @@ namespace SpaceMMO.Data.Migrations
                         .HasConstraintName("fk_trades_item_defs_item_def_id");
 
                     b.Navigation("ItemDef");
+                });
+
+            modelBuilder.Entity("SpaceMMO.Data.Entities.WeaponTreeNode", b =>
+                {
+                    b.HasOne("SpaceMMO.Data.Entities.Skill", "Skill")
+                        .WithMany()
+                        .HasForeignKey("SkillId")
+                        .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired()
+                        .HasConstraintName("fk_weapon_tree_nodes_skills_skill_id");
+
+                    b.Navigation("Skill");
                 });
 
             modelBuilder.Entity("SpaceMMO.Data.Entities.Account", b =>

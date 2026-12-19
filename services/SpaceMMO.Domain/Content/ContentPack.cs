@@ -85,6 +85,24 @@ public sealed record WeaponHeatContent(int PerShot, int DrainPerSecond, int Drai
 /// <param name="Pierces">How many targets a full charge goes through before the one it stops in.</param>
 public sealed record WeaponHeavyContent(int ChargeMs, int DamagePercent, int Heat, int Pierces);
 
+/// <summary>One place in a weapon's tree (task 231), as authored in <c>data/weapons/</c>.</summary>
+/// <param name="Key">Unique among the weapon's nodes, and permanent: the game server grants an ability by it.</param>
+/// <param name="Effect">What it does, for the player to read.</param>
+/// <param name="Upgrades">The active an upgrade belongs to, in the same tree; null for every other kind.</param>
+public sealed record WeaponNodeContent(
+    string Key, string Name, WeaponNodeKind Kind, string Effect, string? Upgrades = null);
+
+/// <summary>One of a weapon's two themed trees (ADR-0015).</summary>
+public sealed record WeaponTreeContent(string Key, string Name, IReadOnlyList<WeaponNodeContent> Nodes);
+
+/// <summary>A weapon's trees, under the skill whose levels give its points.</summary>
+public sealed record WeaponTreesContent(string Skill, IReadOnlyList<WeaponTreeContent> Trees)
+{
+    /// <summary>Every node of both trees, as the rules see them.</summary>
+    public IEnumerable<WeaponNode> Nodes() =>
+        Trees.SelectMany(t => t.Nodes.Select(n => new WeaponNode(n.Key, t.Key, n.Kind, n.Upgrades)));
+}
+
 /// <summary>An item definition, as authored in <c>data/items/</c>.</summary>
 /// <param name="FactionBuyPrice">
 /// Whole credits a faction standing order pays per unit, or null if no faction buys this.
@@ -538,6 +556,9 @@ public sealed record ContentPack(
     /// <summary>Where creatures live (task 216).</summary>
     public IReadOnlyList<CreatureZoneContent> CreatureZones { get; init; } = [];
 
+    /// <summary>Weapons' trees (task 231). A weapon without one has no points to spend.</summary>
+    public IReadOnlyList<WeaponTreesContent> WeaponTrees { get; init; } = [];
+
     /// <summary>Combines two packs, so content can be split across many files.</summary>
     public ContentPack Concat(ContentPack other)
     {
@@ -557,6 +578,7 @@ public sealed record ContentPack(
             FactionSpace = FactionSpace ?? other.FactionSpace,
             Creatures = [.. Creatures, .. other.Creatures],
             CreatureZones = [.. CreatureZones, .. other.CreatureZones],
+            WeaponTrees = [.. WeaponTrees, .. other.WeaponTrees],
         };
     }
 }

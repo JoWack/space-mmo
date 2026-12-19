@@ -79,6 +79,23 @@ public:
 	 */
 	virtual void InitAbilityActorInfo(AActor* InOwnerActor, AActor* InAvatarActor) override;
 
+	/** The key an equipped ability is on, by slot: Q, R, F. */
+	static const TCHAR* SlotKey(int32 Slot);
+
+	/**
+	 * Server: whose abilities these are from now on. A connection can sign in as somebody else, and this outlives the
+	 * body, so what the last one had -- abilities, cooldowns, a mark -- is taken off here and nowhere else.
+	 */
+	void SetCharacter(int32 InCharacterId);
+
+	/**
+	 * Server: gives the abilities equipped, one to a key in order, and takes away any other (task 231). By tree node key,
+	 * empty for none, as the API sends them with the weapon. One whose ability is not built yet gives nothing and is
+	 * logged. A cooldown is an effect and not the ability's own, so taking one off a key and putting it back does not
+	 * reset it.
+	 */
+	void SetEquipped(const TArray<FString>& NodeKeys);
+
 	/** Server: marks this one, by that one's doing, for FSpaceMMOPinpoint::MarkSeconds. */
 	void Mark(UAbilitySystemComponent* By);
 
@@ -96,6 +113,10 @@ private:
 
 	/** The body last said, kept to say each change once. */
 	TWeakObjectPtr<AActor> SaidBody;
+
+	/** Server: whose these are, and what was last equipped, to act only on a change. */
+	int32 CharacterId = 0;
+	TArray<FString> Equipped;
 
 	/** The server's clock when the last mark ends; negative for none. */
 	UPROPERTY(Replicated)

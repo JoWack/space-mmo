@@ -37,6 +37,7 @@ public sealed class LedgerReasonTests
     [InlineData(LedgerReason.StationRent, LedgerReasonKind.Sink)]
     [InlineData(LedgerReason.FuelPurchase, LedgerReasonKind.Sink)]
     [InlineData(LedgerReason.RepairCost, LedgerReasonKind.Sink)]
+    [InlineData(LedgerReason.WeaponReset, LedgerReasonKind.Sink)]
     [InlineData(LedgerReason.MarketEscrowLocked, LedgerReasonKind.Transfer)]
     [InlineData(LedgerReason.MarketEscrowReleased, LedgerReasonKind.Transfer)]
     [InlineData(LedgerReason.MarketSale, LedgerReasonKind.Transfer)]

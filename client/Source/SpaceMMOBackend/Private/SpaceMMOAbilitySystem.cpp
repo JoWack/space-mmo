@@ -8,6 +8,7 @@
 #include "Net/UnrealNetwork.h"
 #include "SpaceMMOBackendLog.h"
 #include "SpaceMMOCombatRules.h"
+#include "SpaceMMOPinpointAbility.h"
 
 namespace SpaceMMO::AbilityTags
 {
@@ -24,6 +25,12 @@ namespace
 		FInheritedTagContainer Tags;
 		Tags.Added.AddTag(Tag);
 		Part.SetAndApplyTargetTagChanges(Tags);
+	}
+
+	/** What each active in the weapons' trees (data/weapons/) is here; none for one not built yet. */
+	UClass* AbilityFor(const FString& NodeKey)
+	{
+		return NodeKey == TEXT("pinpoint") ? USpaceMMOPinpointAbility::StaticClass() : nullptr;
 	}
 }
 
@@ -97,6 +104,90 @@ double USpaceMMOAbilitySystemComponent::ServerNowSeconds() const
 	const AGameStateBase* const GameState = World != nullptr ? World->GetGameState() : nullptr;
 
 	return GameState != nullptr ? GameState->GetServerWorldTimeSeconds() : World != nullptr ? World->GetTimeSeconds() : 0.0;
+}
+
+const TCHAR* USpaceMMOAbilitySystemComponent::SlotKey(const int32 Slot)
+{
+	static const TCHAR* const Keys[] = {TEXT("Q"), TEXT("R"), TEXT("F")};
+
+	return Slot >= 0 && Slot < UE_ARRAY_COUNT(Keys) ? Keys[Slot] : TEXT("no key");
+}
+
+void USpaceMMOAbilitySystemComponent::SetCharacter(const int32 InCharacterId)
+{
+	if (!IsOwnerActorAuthoritative() || InCharacterId == CharacterId)
+	{
+		return;
+	}
+
+	if (CharacterId != 0)
+	{
+		SetEquipped({});
+		RemoveActiveEffects(FGameplayEffectQuery());
+		ClearMarks();
+
+		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Abilities: character %d's are put away; this player is character %d now."),
+			CharacterId, InCharacterId);
+	}
+
+	CharacterId = InCharacterId;
+}
+
+void USpaceMMOAbilitySystemComponent::SetEquipped(const TArray<FString>& NodeKeys)
+{
+	if (!IsOwnerActorAuthoritative() || NodeKeys == Equipped)
+	{
+		return;
+	}
+
+	Equipped = NodeKeys;
+
+	TMap<UClass*, int32> Wanted;
+
+	for (int32 Slot = 0; Slot < NodeKeys.Num(); ++Slot)
+	{
+		if (UClass* const Ability = AbilityFor(NodeKeys[Slot]))
+		{
+			Wanted.Add(Ability, Slot);
+		}
+		else if (!NodeKeys[Slot].IsEmpty())
+		{
+			UE_LOG(LogSpaceMMOBackend, Log, TEXT("Abilities: character %d has %s on %s, which is not built yet."),
+				CharacterId, *NodeKeys[Slot], SlotKey(Slot));
+		}
+	}
+
+	TArray<FGameplayAbilitySpecHandle> Gone;
+
+	for (FGameplayAbilitySpec& Spec : GetActivatableAbilities())
+	{
+		int32 Slot = INDEX_NONE;
+
+		if (Spec.Ability == nullptr || !Wanted.RemoveAndCopyValue(Spec.Ability->GetClass(), Slot))
+		{
+			Gone.Add(Spec.Handle);
+		}
+		else if (Spec.InputID != Slot)
+		{
+			// The same one on another key: kept, so nothing it is in the middle of is cut short.
+			Spec.InputID = Slot;
+			MarkAbilitySpecDirty(Spec);
+			UE_LOG(LogSpaceMMOBackend, Log, TEXT("Abilities: character %d has %s on %s."), CharacterId, *NodeKeys[Slot], SlotKey(Slot));
+		}
+	}
+
+	for (const FGameplayAbilitySpecHandle& Handle : Gone)
+	{
+		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Abilities: character %d no longer has %s."), CharacterId,
+			*GetNameSafe(FindAbilitySpecFromHandle(Handle)->Ability));
+		ClearAbility(Handle);
+	}
+
+	for (const TPair<UClass*, int32>& New : Wanted)
+	{
+		GiveAbility(FGameplayAbilitySpec(New.Key, 1, New.Value));
+		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Abilities: character %d has %s on %s."), CharacterId, *NodeKeys[New.Value], SlotKey(New.Value));
+	}
 }
 
 void USpaceMMOAbilitySystemComponent::Mark(UAbilitySystemComponent* By)

@@ -7,6 +7,7 @@
 #include "Serialization/MemoryReader.h"
 #include "Serialization/MemoryWriter.h"
 #include "SpaceMMOAbilitySystem.h"
+#include "SpaceMMOBackendTypes.h"
 #include "SpaceMMOCharge.h"
 #include "SpaceMMOCombatRules.h"
 #include "SpaceMMOCombatTestWorld.h"
@@ -113,6 +114,9 @@ namespace SpaceMMOPinpointTests
 		World.GetSubsystem<USpaceMMOFightSubsystem>()->SetSpaceForTest(Space);
 	}
 
+	/** Pinpoint on Q and nothing else, as the API sends it. */
+	const TArray<FString> OnQ = {TEXT("pinpoint"), FString(), FString()};
+
 	struct FSpot
 	{
 		FVector At;
@@ -165,9 +169,11 @@ bool FSpaceMMOPinpointMarksTheFirstTest::RunTest(const FString& Parameters)
 
 	// Having it.
 	TestTrue(TEXT("Nobody has it before the server gives it"), Shooter.Combat->PinpointCooldownSeconds() < 0.0);
-	Shooter.Combat->GrantWeaponAbilitiesForTest();
-	Shooter.Combat->GrantWeaponAbilitiesForTest();
-	TestEqual(TEXT("A Laser Rifle gives it, once however often its status is read"), Shooter.Abilities->GetActivatableAbilities().Num(), 1);
+	Shooter.Combat->EquipForTest({FString(), FString(), FString()});
+	TestTrue(TEXT("Nor does a Laser Rifle give it with nothing equipped"), Shooter.Combat->PinpointCooldownSeconds() < 0.0);
+	Shooter.Combat->EquipForTest(OnQ);
+	Shooter.Combat->EquipForTest(OnQ);
+	TestEqual(TEXT("Equipped, they have it, once however often their status is read"), Shooter.Abilities->GetActivatableAbilities().Num(), 1);
 	TestEqual(TEXT("Ready"), Shooter.Combat->PinpointCooldownSeconds(), 0.0, 1e-6);
 
 	const FVector Aim = Chest(*Far.Pawn);
@@ -228,7 +234,7 @@ bool FSpaceMMOPinpointMarksTheFirstTest::RunTest(const FString& Parameters)
 	TestTrue(TEXT("Used again"), Shooter.Combat->UsePinpointForTest(Aim));
 	TestEqual(TEXT("They are marked again"), Near.Abilities->DamageTakenPercent(), 115);
 
-	Near.Combat->GrantWeaponAbilitiesForTest();
+	Near.Combat->EquipForTest(OnQ);
 	TestTrue(TEXT("The near one uses theirs"), Near.Combat->UsePinpointForTest(Chest(*Shooter.Pawn)));
 
 	Ready(Shooter);
@@ -242,7 +248,7 @@ bool FSpaceMMOPinpointMarksTheFirstTest::RunTest(const FString& Parameters)
 
 	// Put away.
 	Shooter.Combat->ArmForTest(1, FString(), 0, Plenty, FSpaceMMOHeavyRates(), FSpaceMMOHeatRates());
-	Shooter.Combat->GrantWeaponAbilitiesForTest();
+	Shooter.Combat->EquipForTest({});
 	TestTrue(TEXT("Without the rifle, they do not have it"), Shooter.Combat->PinpointCooldownSeconds() < 0.0);
 	TestFalse(TEXT("And cannot use it"), Shooter.Combat->UsePinpointForTest(Aim));
 
@@ -314,7 +320,7 @@ bool FSpaceMMOPinpointMarksACreatureTest::RunTest(const FString& Parameters)
 		return false;
 	}
 
-	Shooter.Combat->GrantWeaponAbilitiesForTest();
+	Shooter.Combat->EquipForTest(OnQ);
 	TestTrue(TEXT("Pinpoint is used on it"), Shooter.Combat->UsePinpointForTest(Aim));
 
 	const int32 First = Plenty - Predator->GetHealth();
@@ -469,6 +475,87 @@ bool FSpaceMMOPinpointMarkIsDrawnTest::RunTest(const FString& Parameters)
 	Mesh->SetCollisionProfileName(TEXT("BlockAll"));
 
 	TestFalse(TEXT("Through a wall it is not"), Looker.Combat->IsClearBetween(From, To));
+
+	return true;
+}
+
+/*
+ * The abilities are what the API says is equipped (task 231 step 3): on the key it says, kept through a change of key, and
+ * with a cooldown that no change of key or weapon shortens. And they are the character's, not the connection's.
+ */
+IMPLEMENT_SIMPLE_AUTOMATION_TEST(
+	FSpaceMMOAbilitiesAreWhatIsEquippedTest,
+	"SpaceMMO.Abilities.TheyAreWhatIsEquipped",
+	EAutomationTestFlags::EditorContext | EAutomationTestFlags::EngineFilter)
+
+bool FSpaceMMOAbilitiesAreWhatIsEquippedTest::RunTest(const FString& Parameters)
+{
+	using namespace SpaceMMOPinpointTests;
+
+	FScopedWorld Scoped;
+	const ASpaceMMOPlanetActor* const Planet = Scoped.Planet();
+
+	if (!TestNotNull(TEXT("The world has its planet"), Planet))
+	{
+		return false;
+	}
+
+	const FSpot Spot = OnThePlanet(*Planet);
+	const FPerson Person = Join(*Scoped.World, *Planet, Spot.At, Spot.Across, 0.0, EBackendFaction::A, 1);
+
+	if (!TestTrue(TEXT("They stand there with abilities"), Person.IsWhole()))
+	{
+		return false;
+	}
+
+	const auto OnKeys = [&Person]()
+	{
+		FString Said;
+
+		for (int32 Slot = 0; Slot < FBackendWeaponBuild::SlotCount; ++Slot)
+		{
+			const FGameplayAbilitySpec* const Spec = Person.Abilities->FindAbilitySpecFromInputID(Slot);
+			Said += Spec == nullptr ? TEXT("-") : Spec->Ability->IsA<USpaceMMOPinpointAbility>() ? TEXT("P") : TEXT("?");
+		}
+
+		return Said;
+	};
+
+	const FVector Aim = Chest(*Person.Pawn) + Spot.Across * 0.05;
+
+	Person.Combat->EquipForTest({FString(), TEXT("pinpoint"), FString()});
+	TestEqual(TEXT("On R, where it was equipped, and on no other key"), OnKeys(), FString(TEXT("-P-")));
+	TestTrue(TEXT("Used"), Person.Combat->UsePinpointForTest(Aim));
+	TestEqual(TEXT("It waits twelve seconds"), Person.Combat->PinpointCooldownSeconds(), 12.0, 1e-3);
+
+	const FGameplayAbilitySpecHandle Was = Person.Abilities->FindAbilitySpecFromInputID(1)->Handle;
+	Person.Combat->EquipForTest({FString(), FString(), TEXT("pinpoint")});
+	TestEqual(TEXT("Moved to F"), OnKeys(), FString(TEXT("--P")));
+	TestNotNull(TEXT("It is the same one"), Person.Abilities->FindAbilitySpecFromHandle(Was));
+
+	// Off and on again, with one nobody has built in its place meanwhile.
+	Person.Combat->EquipForTest({TEXT("vent"), FString(), FString()});
+	TestEqual(TEXT("One not built yet gives nothing, and the other is off"), OnKeys(), FString(TEXT("---")));
+	Person.Combat->EquipForTest(OnQ);
+	TestEqual(TEXT("Back, on Q"), OnKeys(), FString(TEXT("P--")));
+	TestEqual(TEXT("It has as long to wait as it had"), Person.Combat->PinpointCooldownSeconds(), 12.0, 1e-3);
+	TestFalse(TEXT("So it cannot be used"), Person.Combat->UsePinpointForTest(Aim));
+
+	// Marked, and then the same connection signs in as somebody else.
+	Person.Abilities->Mark(nullptr);
+	TestEqual(TEXT("Marked"), Person.Abilities->DamageTakenPercent(), 115);
+
+	Person.Combat->SetCharacter(1, TEXT("The same"));
+	TestEqual(TEXT("The same character said again keeps it all"), OnKeys(), FString(TEXT("P--")));
+	TestEqual(TEXT("The mark with it"), Person.Abilities->DamageTakenPercent(), 115);
+
+	Person.Combat->SetCharacter(2, TEXT("Somebody else"));
+	TestEqual(TEXT("Somebody else has none of it"), OnKeys(), FString(TEXT("---")));
+	TestEqual(TEXT("Nor the mark"), Person.Abilities->DamageTakenPercent(), 100);
+	TestEqual(TEXT("Nor one to draw"), Person.Abilities->MarkSecondsLeft(), 0.0, 1e-6);
+
+	Person.Combat->EquipForTest(OnQ);
+	TestEqual(TEXT("And theirs is ready, whatever the other had used"), Person.Combat->PinpointCooldownSeconds(), 0.0, 1e-6);
 
 	return true;
 }

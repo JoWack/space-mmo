@@ -106,6 +106,7 @@ public sealed class ContentLoader(SpaceMmoDbContext database)
                 FactionSpace = file.FactionSpace,
                 Creatures = file.Creatures ?? [],
                 CreatureZones = file.CreatureZones ?? [],
+                WeaponTrees = file.WeaponTrees ?? [],
             });
         }
 
@@ -128,6 +129,7 @@ public sealed class ContentLoader(SpaceMmoDbContext database)
             await _database.Database.BeginTransactionAsync(cancellationToken);
 
         Dictionary<string, int> skillIds = await UpsertSkillsAsync(pack, cancellationToken);
+        await UpsertWeaponTreesAsync(pack, skillIds, cancellationToken);
         Dictionary<string, int> itemIds = await UpsertItemsAsync(pack, skillIds, cancellationToken);
 
         // Universe before the rest only because stations reference bodies reference systems.
@@ -187,6 +189,73 @@ public sealed class ContentLoader(SpaceMmoDbContext database)
         await _database.SaveChangesAsync(cancellationToken);
 
         return existing.ToDictionary(e => e.Key, e => e.Value.Id, StringComparer.Ordinal);
+    }
+
+    /// <summary>
+    /// Writes weapons' trees (task 231). A node the pack stops naming is removed, not retired, and off everyone who had
+    /// it: points spent are counted from the nodes taken, so theirs comes back to spend again.
+    /// </summary>
+    private async Task UpsertWeaponTreesAsync(
+        ContentPack pack, Dictionary<string, int> skillIds, CancellationToken cancellationToken)
+    {
+        // A pack without trees is one that does not author them, as with creatures; not one that takes them all away.
+        if (pack.WeaponTrees.Count == 0)
+        {
+            return;
+        }
+
+        Dictionary<(int SkillId, string Key), WeaponTreeNode> existing = await _database.WeaponTreeNodes
+            .ToDictionaryAsync(n => (n.SkillId, n.Key), cancellationToken);
+
+        var authored = new HashSet<(int SkillId, string Key)>();
+
+        foreach (WeaponTreesContent weapon in pack.WeaponTrees)
+        {
+            int skillId = skillIds[weapon.Skill];
+            int ordinal = 0;
+
+            foreach (WeaponTreeContent tree in weapon.Trees)
+            {
+                foreach (WeaponNodeContent content in tree.Nodes)
+                {
+                    authored.Add((skillId, content.Key));
+
+                    if (!existing.TryGetValue((skillId, content.Key), out WeaponTreeNode? node))
+                    {
+                        node = new WeaponTreeNode
+                        {
+                            SkillId = skillId,
+                            Key = content.Key,
+                            Name = content.Name,
+                            TreeKey = tree.Key,
+                            TreeName = tree.Name,
+                            Effect = content.Effect,
+                        };
+
+                        _database.WeaponTreeNodes.Add(node);
+                    }
+
+                    node.Name = content.Name;
+                    node.TreeKey = tree.Key;
+                    node.TreeName = tree.Name;
+                    node.Kind = content.Kind;
+                    node.Upgrades = content.Upgrades;
+                    node.Effect = content.Effect;
+                    node.Ordinal = ordinal++;
+                }
+            }
+        }
+
+        WeaponTreeNode[] dropped = [.. existing.Where(e => !authored.Contains(e.Key)).Select(e => e.Value)];
+        int[] droppedIds = [.. dropped.Select(n => n.Id)];
+
+        await _database.CharacterWeaponNodes
+            .Where(t => droppedIds.Contains(t.WeaponTreeNodeId))
+            .ExecuteDeleteAsync(cancellationToken);
+
+        _database.WeaponTreeNodes.RemoveRange(dropped);
+
+        await _database.SaveChangesAsync(cancellationToken);
     }
 
     /// <summary>
@@ -903,5 +972,6 @@ public sealed class ContentLoader(SpaceMmoDbContext database)
         IReadOnlyList<ResourceNodeContent>? ResourceNodes,
         FactionSpaceContent? FactionSpace = null,
         IReadOnlyList<CreatureContent>? Creatures = null,
-        IReadOnlyList<CreatureZoneContent>? CreatureZones = null);
+        IReadOnlyList<CreatureZoneContent>? CreatureZones = null,
+        IReadOnlyList<WeaponTreesContent>? WeaponTrees = null);
 }

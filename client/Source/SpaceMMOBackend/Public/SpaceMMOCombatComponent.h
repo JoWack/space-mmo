@@ -197,8 +197,8 @@ public:
 	/** Server: takes a draw-or-stow choice as the owner's client would send it. For tests and the console. */
 	void ChooseDrawnOnServer(bool bDrawn, uint8 Serial);
 
-	/** Q (task 233): the first equipped ability. Pinpoint, until points choose it (231 step 3). */
-	void RequestAbility1();
+	/** Q, R or F (tasks 231 and 233): the ability equipped there, if any. */
+	void RequestAbility(int32 Slot);
 
 	/**
 	 * Whether an ability that fires the weapon's focused beam may be used now, by this machine's account: alive, with a
@@ -277,11 +277,11 @@ public:
 	/** For the tests (task 232): the Fire key's press arriving at the server, and the server's watch over it. */
 	void BeginChargeForTest() { ServerBeginCharge_Implementation(); }
 	void WatchChargeForTest() { WatchChargeOnServer(); }
-	void GrantWeaponAbilitiesForTest() { GrantWeaponAbilities(); }
 
 	/** What the API says of a character with a Laser Rifle, or with nothing for a skill key of nothing. */
 	void ArmForTest(int32 InCharacterId, const FString& InWeaponSkillKey, int32 InWeaponDamage, int32 Health,
 		const FSpaceMMOHeavyRates& Heavy, const FSpaceMMOHeatRates& Heat);
+	void EquipForTest(const TArray<FString>& NodeKeys) { EquippedAbilities = NodeKeys; GrantWeaponAbilities(); }
 	bool IsDeadForTest() const { return bDead; }
 	bool UsePinpointForTest(const FVector& AimPointKilometres) { return UsePinpoint(AimPointKilometres); }
 	const FSpaceMMOHeatState& GetHeatStateForTest() const { return HeatState; }
@@ -550,7 +550,12 @@ private:
 	/** Owner: asks GAS for Pinpoint at a place, which predicts it here and sends it. False if it would not. */
 	bool UsePinpoint(const FVector& AimPointKilometres);
 
-	/** Server: gives the weapon's abilities to its player, and takes back those of one put away. */
+	/** Q, R and F as the engine's input wants them: one function to a key. */
+	void PressAbility1() { RequestAbility(0); }
+	void PressAbility2() { RequestAbility(1); }
+	void PressAbility3() { RequestAbility(2); }
+
+	/** Server: gives the abilities equipped for the weapon in hand, and takes back those of one put away. */
 	void GrantWeaponAbilities();
 
 	/** Server: marks whoever a Pinpoint reached, and tells its owner. */
@@ -742,6 +747,9 @@ private:
 	/** Server: what Weapon 1 does and trains, for judging hits here (task 205). Not replicated: no client needs it. */
 	int32 WeaponDamage = 0;
 	FString WeaponSkillKey;
+
+	/** Server: what its holder has equipped for it, by tree node key in the keys' order (task 231); none without one. */
+	TArray<FString> EquippedAbilities;
 
 	/**
 	 * Their side, from the API; replicated so the shooter's own screen draws a shot through an ally as the server

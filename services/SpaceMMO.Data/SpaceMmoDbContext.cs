@@ -44,6 +44,10 @@ public class SpaceMmoDbContext(DbContextOptions<SpaceMmoDbContext> options) : Db
 
     public DbSet<CharacterSkill> CharacterSkills => Set<CharacterSkill>();
 
+    public DbSet<WeaponTreeNode> WeaponTreeNodes => Set<WeaponTreeNode>();
+
+    public DbSet<CharacterWeaponNode> CharacterWeaponNodes => Set<CharacterWeaponNode>();
+
     public DbSet<ItemDef> ItemDefs => Set<ItemDef>();
 
     public DbSet<Recipe> Recipes => Set<Recipe>();
@@ -392,6 +396,29 @@ public class SpaceMmoDbContext(DbContextOptions<SpaceMmoDbContext> options) : Db
             // Level is derived from XP (ADR-0004), so negative XP is not a low level — it is
             // a bug that would throw the moment anything read it.
             entity.ToTable(t => t.HasCheckConstraint("ck_character_skills_xp_non_negative", "xp >= 0"));
+        });
+
+        modelBuilder.Entity<WeaponTreeNode>(entity =>
+        {
+            entity.Property(e => e.Key).HasMaxLength(KeyLength);
+            entity.Property(e => e.Name).HasMaxLength(NameLength);
+            entity.Property(e => e.TreeKey).HasMaxLength(KeyLength);
+            entity.Property(e => e.TreeName).HasMaxLength(NameLength);
+            entity.Property(e => e.Upgrades).HasMaxLength(KeyLength);
+            entity.HasOne(e => e.Skill).WithMany().HasForeignKey(e => e.SkillId);
+            entity.HasIndex(e => new { e.SkillId, e.Key }).IsUnique();
+        });
+
+        modelBuilder.Entity<CharacterWeaponNode>(entity =>
+        {
+            entity.HasKey(e => new { e.CharacterId, e.WeaponTreeNodeId });
+            entity.HasOne(e => e.Character).WithMany().HasForeignKey(e => e.CharacterId);
+            entity.HasOne(e => e.WeaponTreeNode).WithMany().HasForeignKey(e => e.WeaponTreeNodeId);
+            entity.HasOne(e => e.Skill).WithMany().HasForeignKey(e => e.SkillId);
+
+            // Nulls are distinct in Postgres, so any number of nodes may be on no key.
+            entity.HasIndex(e => new { e.CharacterId, e.SkillId, e.EquippedSlot }).IsUnique();
+            entity.ToTable(t => t.HasCheckConstraint("ck_character_weapon_nodes_slot", "equipped_slot BETWEEN 0 AND 2"));
         });
     }
 
