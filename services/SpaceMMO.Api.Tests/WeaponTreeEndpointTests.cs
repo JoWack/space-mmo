@@ -7,6 +7,7 @@ using Microsoft.EntityFrameworkCore;
 using SpaceMMO.Data;
 using SpaceMMO.Data.Content;
 using SpaceMMO.Data.Entities;
+using SpaceMMO.Domain.Combat;
 using SpaceMMO.Domain.Content;
 using SpaceMMO.Domain.Progression;
 using Xunit;
@@ -42,9 +43,19 @@ public sealed partial class CombatEndpointTests
             Assert.Equal("pinpoint pinpoint_exposed", string.Join(' ', root.GetProperty("taken").EnumerateArray().Select(t => t.GetString())));
             Assert.Equal(new[] { null, "pinpoint", null }, root.GetProperty("equipped").EnumerateArray().Select(t => t.GetString()));
             Assert.Equal(1_000_00, root.GetProperty("resetMinorUnits").GetInt64());
+            Assert.Equal(WeaponTree.LevelOfPoint(root.GetProperty("points").GetInt32() + 1), root.GetProperty("nextPointLevel").GetInt32());
         }
 
         await KeepForTheClientAsync("WeaponBuildAnswer.json", body);
+
+        // The skills screen opens a tree for the skills that say they have one, and no other.
+        using (JsonDocument skills = JsonDocument.Parse(
+            await (await AsPlayer(HttpMethod.Get, $"/characters/{characterId}/skills", token)).Content.ReadAsStringAsync()))
+        {
+            Assert.Equal("laser_rifle", Assert.Single(
+                skills.RootElement.EnumerateArray(), s => s.GetProperty("hasTree").GetBoolean()).GetProperty("key").GetString());
+            await KeepForTheClientAsync("SkillsAnswer.json", skills.RootElement.GetRawText());
+        }
 
         HttpResponseMessage poor = await AsPlayer(HttpMethod.Post, $"{tree}/reset", token, new { resetMinorUnits = 0 });
         Assert.Equal(HttpStatusCode.Conflict, poor.StatusCode);
@@ -131,6 +142,7 @@ public sealed partial class CombatEndpointTests
                 context.WeaponTreeNodes.Add(new WeaponTreeNode
                 {
                     SkillId = skillId, Key = node.Key, Name = node.Name, TreeKey = tree.Key, TreeName = tree.Name,
+                    TreeTheme = tree.Theme, CooldownSeconds = node.CooldownSeconds,
                     Kind = node.Kind, Upgrades = node.Upgrades, Effect = node.Effect, Ordinal = ordinal++,
                 });
             }

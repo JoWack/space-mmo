@@ -404,6 +404,7 @@ public class SpaceMmoDbContext(DbContextOptions<SpaceMmoDbContext> options) : Db
             entity.Property(e => e.Name).HasMaxLength(NameLength);
             entity.Property(e => e.TreeKey).HasMaxLength(KeyLength);
             entity.Property(e => e.TreeName).HasMaxLength(NameLength);
+            entity.Property(e => e.TreeTheme).HasMaxLength(NameLength);
             entity.Property(e => e.Upgrades).HasMaxLength(KeyLength);
             entity.HasOne(e => e.Skill).WithMany().HasForeignKey(e => e.SkillId);
             entity.HasIndex(e => new { e.SkillId, e.Key }).IsUnique();

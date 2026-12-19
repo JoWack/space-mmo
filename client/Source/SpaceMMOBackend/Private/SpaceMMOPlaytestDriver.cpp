@@ -35,6 +35,7 @@
 #include "SpaceMMOLootCrateActor.h"
 #include "SpaceMMOShipPawn.h"
 #include "SpaceMMOStationActor.h"
+#include "SpaceMMOWeaponTreeScreen.h"
 #include "UObject/UObjectIterator.h"
 #include "UnrealClient.h"
 #include "Widgets/SViewport.h"
@@ -171,6 +172,15 @@ namespace
 				Words = Box->GetIsPassword()
 					? FString(TEXT("[password box]"))
 					: FString::Printf(TEXT("[text box: %s]"), *Box->GetText().ToString());
+			}
+			// Painted, with no words of their own (task 231): a person goes by the picture.
+			else if (const USpaceMMOTreeNodeWidget* const Node = Cast<USpaceMMOTreeNodeWidget>(Widget))
+			{
+				Words = Node->Spoken();
+			}
+			else if (const USpaceMMOAbilityKeyWidget* const Key = Cast<USpaceMMOAbilityKeyWidget>(Widget))
+			{
+				Words = Key->Spoken();
 			}
 			else
 			{
@@ -593,6 +603,22 @@ bool USpaceMMOPlaytestDriver::StepState()
 
 			// Pinpoint (task 233): seconds until it can be used, negative for not having it; and of a mark on this player.
 			Me->SetNumberField(TEXT("pinpoint"), Combat->PinpointCooldownSeconds());
+
+			// What the ability bar has on Q, R and F (task 231).
+			TArray<TSharedPtr<FJsonValue>> OnKeys;
+
+			for (int32 Slot = 0; Slot < FBackendWeaponBuild::SlotCount; ++Slot)
+			{
+				const FSpaceMMOAbilityOnKey On = Combat->AbilityOn(Slot);
+				const TSharedRef<FJsonObject> Key = MakeShared<FJsonObject>();
+				Key->SetStringField(TEXT("node"), On.NodeKey);
+				Key->SetBoolField(TEXT("granted"), On.bGranted);
+				Key->SetNumberField(TEXT("left"), On.SecondsLeft);
+				Key->SetNumberField(TEXT("cooldown"), On.CooldownSeconds);
+				OnKeys.Add(MakeShared<FJsonValueObject>(Key));
+			}
+
+			Me->SetArrayField(TEXT("abilities"), OnKeys);
 
 			if (const USpaceMMOAbilitySystemComponent* const Effects = USpaceMMOAbilitySystemComponent::Of(Pawn))
 			{
@@ -1098,6 +1124,36 @@ bool USpaceMMOPlaytestDriver::StepShot()
 		IFileManager::Get().Delete(*ShotPath, false, true, true);
 		IFileManager::Get().MakeDirectory(*FPaths::GetPath(ShotPath), true);
 
+		// With the mouse over something, for what only shows then. Put there as Slate is about to draw: earlier in the frame
+		// it reads the real cursor, which is somewhere else on the desktop.
+		if (!Text(TEXT("text")).IsEmpty())
+		{
+			FString Why;
+
+			if (!FindPoint(FString(), PointFrom, Why))
+			{
+				return Fail(Why);
+			}
+
+			HoverHandle = FSlateApplication::Get().OnPreTick().AddWeakLambda(this, [this](float)
+			{
+				FSlateApplication::Get().ProcessMouseMoveEvent(PointerAt(PointFrom, false, EKeys::LeftMouseButton));
+			});
+		}
+
+		return false;
+	}
+
+	// A few frames on, so whatever the mouse brings up has been laid out.
+	constexpr int32 AskFrame = 4;
+
+	if (Frames < AskFrame)
+	{
+		return false;
+	}
+
+	if (Frames == AskFrame)
+	{
 		FScreenshotRequest::RequestScreenshot(ShotPath, /* bShowUI */ true, /* bAddFilenameSuffix */ false);
 
 		return false;
@@ -1105,10 +1161,29 @@ bool USpaceMMOPlaytestDriver::StepShot()
 
 	if (IFileManager::Get().FileSize(*ShotPath) > 0)
 	{
+		StopHovering();
+
 		Reply->SetStringField(TEXT("path"), ShotPath);
 
 		return true;
 	}
 
-	return Elapsed() > 20.0 ? Fail(TEXT("the picture never arrived")) : false;
+	if (Elapsed() > 20.0)
+	{
+		StopHovering();
+
+		return Fail(TEXT("the picture never arrived"));
+	}
+
+	return false;
+}
+
+void USpaceMMOPlaytestDriver::StopHovering()
+{
+	if (HoverHandle.IsValid() && FSlateApplication::IsInitialized())
+	{
+		FSlateApplication::Get().OnPreTick().Remove(HoverHandle);
+	}
+
+	HoverHandle.Reset();
 }

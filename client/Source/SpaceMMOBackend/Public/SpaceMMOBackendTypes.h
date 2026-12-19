@@ -247,6 +247,10 @@ struct SPACEMMOBACKEND_API FBackendSkill
 	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Backend")
 	float ProgressToNextLevel = -1.0f;
 
+	/** Whether it is a weapon with a tree to spend points in (task 231): its row opens that. */
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|Backend")
+	bool bHasTree = false;
+
 	/** Whether the server sent progress figures at all. */
 	bool HasProgress() const { return ProgressToNextLevel >= 0.0f; }
 };
@@ -1438,6 +1442,10 @@ struct SPACEMMOBACKEND_API FBackendWeaponNode
 	FString Name;
 	FString TreeKey;
 	FString TreeName;
+
+	/** What the tree is about, beside its name: "Every shot counts". */
+	FString TreeTheme;
+
 	EBackendWeaponNodeKind Kind = EBackendWeaponNodeKind::Passive;
 
 	/** The key of the active an upgrade belongs to; empty for every other kind. */
@@ -1445,6 +1453,9 @@ struct SPACEMMOBACKEND_API FBackendWeaponNode
 
 	/** What it does, for the player. */
 	FString Effect;
+
+	/** How long an active waits between uses, for the player to read; nothing for every other kind. */
+	int32 CooldownSeconds = 0;
 };
 
 /** A weapon's trees, and what this character has taken and equipped (task 231). */
@@ -1459,6 +1470,13 @@ struct SPACEMMOBACKEND_API FBackendWeaponBuild
 
 	/** Points its level has given, spent or not. One is spent for each node taken. */
 	int32 Points = 0;
+
+	/** Points the weapon gives in all, and the level of the next; nothing once it has given them all. */
+	int32 PointCount = 0;
+	int32 NextPointLevel = 0;
+
+	/** Points in a tree, other than the capstone's own, before its capstone opens. */
+	int32 PointsBeforeCapstone = 0;
 
 	TArray<FString> Taken;
 

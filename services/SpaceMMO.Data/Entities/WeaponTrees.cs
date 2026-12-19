@@ -25,6 +25,9 @@ public class WeaponTreeNode
 
     public required string TreeName { get; set; }
 
+    /// <summary>What the tree is about, beside its name on the screen.</summary>
+    public required string TreeTheme { get; set; }
+
     public WeaponNodeKind Kind { get; set; }
 
     /// <summary>The key of the active an upgrade belongs to; null for every other kind.</summary>
@@ -32,6 +35,9 @@ public class WeaponTreeNode
 
     /// <summary>What it does, for the player to read.</summary>
     public required string Effect { get; set; }
+
+    /// <summary>How long an active waits between uses, as the player is told; null for every other kind.</summary>
+    public int? CooldownSeconds { get; set; }
 
     /// <summary>Its place in the authored order, across both trees.</summary>
     public int Ordinal { get; set; }

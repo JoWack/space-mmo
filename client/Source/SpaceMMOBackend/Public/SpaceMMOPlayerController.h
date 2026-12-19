@@ -155,6 +155,13 @@ public:
 	void ToggleSkillsScreen();
 
 	/**
+	 * Opens a weapon's skill trees over the skills screen, by the weapon's skill (task 231); closing them goes back to it.
+	 * Every other screen is put away: this one fills the window.
+	 */
+	void OpenWeaponTree(const FString& SkillKey);
+	void CloseWeaponTree();
+
+	/**
 	 * Plays a character: closes the menus and presents the claim to the server (task 110).
 	 *
 	 * The only way a menu enters the game, so the claim is made in one place whichever screen asked.
@@ -394,6 +401,10 @@ public:
 	UPROPERTY()
 	TObjectPtr<class USpaceMMOSkillsScreen> SkillsScreen;
 
+	/** A weapon's skill trees (task 231), built in C++ and so always there. */
+	UPROPERTY()
+	TObjectPtr<class USpaceMMOWeaponTreeScreen> WeaponTreeScreen;
+
 	/**
 	 * Messages floating above the pawn, or null when none is configured.
 	 *
@@ -446,6 +457,16 @@ public:
 	 * closed and so cannot be asked anything about itself.
 	 */
 	bool bSkillsScreenOpen = false;
+
+	/** Whether a weapon's trees are open; the skills screen under them keeps its own flag, as the station overlay does. */
+	bool bWeaponTreeOpen = false;
+
+	/** Another screen takes their place: the skills screen they would go back to is closed with them. */
+	void LeaveWeaponTree();
+
+	/** Enter and X, which are the trees' only while they are open. */
+	void ApplyWeaponTree();
+	void ResetWeaponTree();
 
 	/** Whether the station overlay is open. Same reasoning as bSkillsScreenOpen. */
 	bool bStationOverlayOpen = false;

@@ -46,6 +46,7 @@
 #include "SpaceMMOShipPawn.h"
 #include "SpaceMMOStationActor.h"
 #include "SpaceMMOSkillsScreen.h"
+#include "SpaceMMOWeaponTreeScreen.h"
 #include "SpaceMMOStationOverlay.h"
 #include "SpaceMMOTransientMessages.h"
 
@@ -178,6 +179,14 @@ void ASpaceMMOPlayerController::CreateHud()
 	SkillsScreen = CreateHudWidget<USpaceMMOSkillsScreen>(
 		this, Settings->SkillsScreen, TEXT("skills screen"));
 
+	// Its class is C++, so there is nothing to configure. Before the messages, which are read over it.
+	WeaponTreeScreen = CreateWidget<USpaceMMOWeaponTreeScreen>(this, USpaceMMOWeaponTreeScreen::StaticClass());
+
+	if (WeaponTreeScreen != nullptr)
+	{
+		WeaponTreeScreen->AddToViewport();
+	}
+
 	TransientMessages = CreateHudWidget<USpaceMMOTransientMessages>(
 		this, Settings->TransientMessages, TEXT("transient messages"));
 
@@ -252,7 +261,7 @@ void ASpaceMMOPlayerController::ApplyMouseCapture()
 	UUserWidget* const Menu = MenuWidget(ActiveMenu);
 
 	const bool bScreenWantsCursor = bAwaitingSignIn || Menu != nullptr || bInventoryScreenOpen || bStationOverlayOpen
-		|| bEquipmentScreenOpen || bLootScreenOpen || bShowingDeath;
+		|| bEquipmentScreenOpen || bLootScreenOpen || bSkillsScreenOpen || bWeaponTreeOpen || bShowingDeath;
 
 	if (bMouseCaptured && !bScreenWantsCursor)
 	{
@@ -314,7 +323,8 @@ void ASpaceMMOPlayerController::ToggleMouseCapture()
 
 	// What actually happened, not what was asked for. An open screen keeps the cursor either way,
 	// and "Mouse captured" over a cursor still sitting on the screen reads as a broken key.
-	const bool bHeldByScreen = bInventoryScreenOpen || bStationOverlayOpen || bEquipmentScreenOpen || bLootScreenOpen;
+	const bool bHeldByScreen = bInventoryScreenOpen || bStationOverlayOpen || bEquipmentScreenOpen || bLootScreenOpen
+		|| bSkillsScreenOpen || bWeaponTreeOpen;
 
 	if (bMouseCaptured && bHeldByScreen)
 	{
@@ -395,6 +405,10 @@ void ASpaceMMOPlayerController::SetupInputComponent()
 
 		InputComponent->BindAction(
 			TEXT("GameMenu"), IE_Pressed, this, &ASpaceMMOPlayerController::HandleEscape);
+
+		// Left for whatever else wants them: they mean nothing here unless a weapon's trees are open.
+		InputComponent->BindKey(EKeys::Enter, IE_Pressed, this, &ASpaceMMOPlayerController::ApplyWeaponTree).bConsumeInput = false;
+		InputComponent->BindKey(EKeys::X, IE_Pressed, this, &ASpaceMMOPlayerController::ResetWeaponTree).bConsumeInput = false;
 	}
 }
 
@@ -1014,6 +1028,7 @@ void ASpaceMMOPlayerController::UpdateHudContext()
 		Show(Crosshair, false);
 		Show(DepositPrompt, false);
 		Show(SkillsScreen, false);
+		Show(WeaponTreeScreen, false);
 		Show(InventoryScreen, false);
 		Show(EquipmentScreen, false);
 		Show(CombatHud, false);
@@ -1026,12 +1041,13 @@ void ASpaceMMOPlayerController::UpdateHudContext()
 
 	// Exactly one of these two, never both: they share a corner deliberately, because a pilot and
 	// somebody on foot are never the same moment.
-	Show(FlightReadout, bFlying);
-	Show(OnFootReadout, !bFlying);
+	Show(FlightReadout, bFlying && !bWeaponTreeOpen);
+	Show(OnFootReadout, !bFlying && !bWeaponTreeOpen);
 
 	// Fighting is on foot (task 194). Self-hit-test-invisible, as the paired panels are: only the death panel's
 	// button takes a click, never the empty screen around it.
-	Show(CombatHud, !bFlying, ESlateVisibility::SelfHitTestInvisible);
+	// Not under a weapon's trees, whose glass it would show through; nor are the readouts above.
+	Show(CombatHud, !bFlying && !bWeaponTreeOpen, ESlateVisibility::SelfHitTestInvisible);
 
 	// Dead, the cursor is freed for the Respawn button, and taken back once they are up again.
 	const APawn* const Possessed = GetPawn();
@@ -1042,6 +1058,13 @@ void ASpaceMMOPlayerController::UpdateHudContext()
 	if (bDeadNow != bShowingDeath)
 	{
 		bShowingDeath = bDeadNow;
+
+		// The death panel is on the combat HUD, which the trees hide.
+		if (bDeadNow)
+		{
+			CloseWeaponTree();
+		}
+
 		ApplyMouseCapture();
 	}
 
@@ -1055,13 +1078,16 @@ void ASpaceMMOPlayerController::UpdateHudContext()
 
 	// Gathering happens on foot — the component lives on the character pawn, and a ship has nothing
 	// to pick up with — so the prompt has nothing to say in flight whatever is beneath the ship.
-	Show(DepositPrompt, !bFlying);
+	Show(DepositPrompt, !bFlying && !bWeaponTreeOpen);
 
 	// A crate's prompt (task 103), on foot as the deposit's, and not over its own window once that is open.
-	Show(LootPrompt, !bFlying && !bLootScreenOpen);
+	Show(LootPrompt, !bFlying && !bLootScreenOpen && !bWeaponTreeOpen);
 
 	// Skills are global, so K works in the air as well as on the ground.
-	Show(SkillsScreen, bSkillsScreenOpen);
+	//
+	// SelfHitTestInvisible since a weapon's row opens its trees (task 231), for the inventory's reason below.
+	Show(SkillsScreen, bSkillsScreenOpen && !bWeaponTreeOpen, ESlateVisibility::SelfHitTestInvisible);
+	Show(WeaponTreeScreen, bWeaponTreeOpen, ESlateVisibility::SelfHitTestInvisible);
 
 	// So is what you own, and where it is is the whole point -- so I works in flight too, which is
 	// where a hauler most wants to know what is still sitting in a hangar.
@@ -1086,7 +1112,7 @@ void ASpaceMMOPlayerController::UpdateHudContext()
 	//
 	// A crate's window (task 103) takes the same place again, over both: it is what E was just pressed for.
 	const bool bEquipmentShows = bEquipmentScreenOpen && !bLootScreenOpen;
-	const bool bStationShows = bStationOverlayOpen && !bEquipmentScreenOpen && !bLootScreenOpen;
+	const bool bStationShows = bStationOverlayOpen && !bEquipmentScreenOpen && !bLootScreenOpen && !bWeaponTreeOpen;
 	const bool bLeftTaken = bStationShows || bEquipmentShows || bLootScreenOpen;
 	const bool bPaired = bLeftTaken && bInventoryScreenOpen;
 
@@ -1144,7 +1170,7 @@ void ASpaceMMOPlayerController::UpdateHudContext()
 	// two order buttons are all clicked, but the empty half of a full-screen root must not be.
 	//
 	// Recomputed after the docking checks above, which can close it, so a closed overlay is never shown.
-	const bool bStationShowsNow = bStationOverlayOpen && !bEquipmentScreenOpen && !bLootScreenOpen;
+	const bool bStationShowsNow = bStationOverlayOpen && !bEquipmentScreenOpen && !bLootScreenOpen && !bWeaponTreeOpen;
 
 	Show(StationOverlay, bStationShowsNow, ESlateVisibility::SelfHitTestInvisible);
 
@@ -1166,9 +1192,11 @@ void ASpaceMMOPlayerController::ToggleStationOverlay()
 
 	// Tab over the equipment screen brings the station back rather than closing the station underneath
 	// it (Joe, 16 October): the overlay is what Tab is about, and it was hidden, not closed.
-	if (bEquipmentScreenOpen)
+	// The trees hide it the same way.
+	if (bEquipmentScreenOpen || bWeaponTreeOpen)
 	{
 		bEquipmentScreenOpen = false;
+		LeaveWeaponTree();
 		bStationOverlayOpen = true;
 	}
 	else
@@ -1186,7 +1214,7 @@ void ASpaceMMOPlayerController::ToggleStationOverlay()
 bool ASpaceMMOPlayerController::IsAnyScreenOpen() const
 {
 	return bAwaitingSignIn || ActiveMenu != ESpaceMMOMenu::None || bInventoryScreenOpen || bStationOverlayOpen
-		|| bEquipmentScreenOpen || bSkillsScreenOpen || bLootScreenOpen;
+		|| bEquipmentScreenOpen || bSkillsScreenOpen || bWeaponTreeOpen || bLootScreenOpen;
 }
 
 void ASpaceMMOPlayerController::OpenLootScreen(ASpaceMMOLootCrateActor* Crate)
@@ -1241,6 +1269,7 @@ void ASpaceMMOPlayerController::ToggleEquipmentScreen()
 	}
 
 	bEquipmentScreenOpen = !bEquipmentScreenOpen;
+	LeaveWeaponTree();
 
 	UE_LOG(LogSpaceMMOBackend, Log, TEXT("HUD: equipment screen %s (station %s)."),
 		bEquipmentScreenOpen ? TEXT("opened") : TEXT("closed"),
@@ -1406,6 +1435,7 @@ void ASpaceMMOPlayerController::ToggleInventoryScreen()
 	}
 
 	bInventoryScreenOpen = !bInventoryScreenOpen;
+	LeaveWeaponTree();
 
 	// Dragging needs a cursor, and the game holds the mouse by default. ApplyMouseCapture reads the
 	// screen flags, so this neither takes nor restores the preference -- somebody who pressed M for
@@ -1428,9 +1458,81 @@ void ASpaceMMOPlayerController::ToggleSkillsScreen()
 {
 	bSkillsScreenOpen = !bSkillsScreenOpen;
 
+	// K over a weapon's trees closes both: they are the skills screen's.
+	CloseWeaponTree();
+
+	// Its weapons' rows are clicked (task 231).
+	ApplyMouseCapture();
+
 	// Applied immediately rather than waiting for the next tick, so the screen answers the keypress
 	// in the frame it was pressed.
 	UpdateHudContext();
+}
+
+void ASpaceMMOPlayerController::OpenWeaponTree(const FString& SkillKey)
+{
+	if (WeaponTreeScreen == nullptr || bShowingDeath)
+	{
+		return;
+	}
+
+	CloseLootScreen();
+	bInventoryScreenOpen = false;
+	bEquipmentScreenOpen = false;
+	bSkillsScreenOpen = true;
+	bWeaponTreeOpen = true;
+
+	UE_LOG(LogSpaceMMOBackend, Log, TEXT("HUD: %s's skill trees opened."), *SkillKey);
+
+	WeaponTreeScreen->Open(SkillKey);
+
+	ApplyMouseCapture();
+	UpdateHudContext();
+}
+
+void ASpaceMMOPlayerController::CloseWeaponTree()
+{
+	if (!bWeaponTreeOpen)
+	{
+		return;
+	}
+
+	bWeaponTreeOpen = false;
+
+	UE_LOG(LogSpaceMMOBackend, Log, TEXT("HUD: the skill trees closed."));
+
+	if (WeaponTreeScreen != nullptr)
+	{
+		WeaponTreeScreen->Closed();
+	}
+
+	ApplyMouseCapture();
+	UpdateHudContext();
+}
+
+void ASpaceMMOPlayerController::LeaveWeaponTree()
+{
+	if (bWeaponTreeOpen)
+	{
+		bSkillsScreenOpen = false;
+		CloseWeaponTree();
+	}
+}
+
+void ASpaceMMOPlayerController::ApplyWeaponTree()
+{
+	if (bWeaponTreeOpen && WeaponTreeScreen != nullptr)
+	{
+		WeaponTreeScreen->Apply();
+	}
+}
+
+void ASpaceMMOPlayerController::ResetWeaponTree()
+{
+	if (bWeaponTreeOpen && WeaponTreeScreen != nullptr)
+	{
+		WeaponTreeScreen->Reset();
+	}
 }
 
 void ASpaceMMOPlayerController::OnRep_CharacterId()
@@ -1882,15 +1984,23 @@ void ASpaceMMOPlayerController::HandleEscape()
 	// Logged with everything it decides on. Esc that "did nothing" on 1 October left no trace at all,
 	// and from the outside a key that never arrives and a key that arrives and is refused look the same.
 	UE_LOG(LogSpaceMMOBackend, Log,
-		TEXT("Menus: Esc pressed (playing %d, inventory %d, equipment %d, station %d, skills %d, menu %s)."),
+		TEXT("Menus: Esc pressed (playing %d, inventory %d, equipment %d, station %d, skills %d, trees %d, menu %s)."),
 		bPresented ? 1 : 0, bInventoryScreenOpen ? 1 : 0, bEquipmentScreenOpen ? 1 : 0, bStationOverlayOpen ? 1 : 0,
-		bSkillsScreenOpen ? 1 : 0,
+		bSkillsScreenOpen ? 1 : 0, bWeaponTreeOpen ? 1 : 0,
 		*UEnum::GetValueAsString(ActiveMenu));
 
 	// A crate's window first, with the inventory it opened beside it: the two came together.
 	if (bLootScreenOpen)
 	{
 		CloseLootScreen();
+
+		return;
+	}
+
+	// Back to the skills screen it was opened from.
+	if (bWeaponTreeOpen)
+	{
+		CloseWeaponTree();
 
 		return;
 	}

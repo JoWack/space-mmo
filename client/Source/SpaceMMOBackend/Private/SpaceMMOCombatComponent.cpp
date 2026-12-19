@@ -202,6 +202,7 @@ void USpaceMMOCombatComponent::GetLifetimeReplicatedProps(TArray<FLifetimeProper
 	DOREPLIFETIME_CONDITION(USpaceMMOCombatComponent, HeatRates, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(USpaceMMOCombatComponent, HeatState, COND_OwnerOnly);
 	DOREPLIFETIME_CONDITION(USpaceMMOCombatComponent, HeavyRates, COND_OwnerOnly);
+	DOREPLIFETIME_CONDITION(USpaceMMOCombatComponent, EquippedAbilities, COND_OwnerOnly);
 	// A charge is for everyone else to see coming; its owner draws its own the moment it presses (task 232).
 	DOREPLIFETIME_CONDITION(USpaceMMOCombatComponent, ChargeTell, COND_SkipOwner);
 	DOREPLIFETIME(USpaceMMOCombatComponent, HeldWeaponKey);
@@ -1049,6 +1050,37 @@ bool USpaceMMOCombatComponent::MayUseFocusedAbility() const
 	return !bDead && !WeaponName.IsEmpty() && HeavyRates.Has() && !IsOverheatedNow();
 }
 
+FSpaceMMOAbilityOnKey USpaceMMOCombatComponent::AbilityOn(const int32 Slot) const
+{
+	FSpaceMMOAbilityOnKey On;
+
+	if (!EquippedAbilities.IsValidIndex(Slot) || EquippedAbilities[Slot].IsEmpty())
+	{
+		return On;
+	}
+
+	On.NodeKey = EquippedAbilities[Slot];
+
+	USpaceMMOAbilitySystemComponent* const Abilities = USpaceMMOAbilitySystemComponent::Of(GetOwner());
+	const FGameplayAbilitySpec* const Granted = Abilities != nullptr ? Abilities->FindAbilitySpecFromInputID(Slot) : nullptr;
+
+	if (Granted != nullptr && Granted->Ability != nullptr)
+	{
+		float Left = 0.0f;
+		float Whole = 0.0f;
+		Granted->Ability->GetCooldownTimeRemainingAndDuration(Granted->Handle, Abilities->AbilityActorInfo.Get(), Left, Whole);
+
+		On.bGranted = true;
+
+		// Never more than the whole of it: just used, it is reckoned by this machine's guess at the server's clock, which
+		// can put it a fraction of a second over, and a twelve-second cooldown would begin by saying thirteen.
+		On.SecondsLeft = FMath::Clamp(Left, 0.0f, Whole);
+		On.CooldownSeconds = Whole;
+	}
+
+	return On;
+}
+
 double USpaceMMOCombatComponent::PinpointCooldownSeconds() const
 {
 	USpaceMMOAbilitySystemComponent* const Abilities = USpaceMMOAbilitySystemComponent::Of(GetOwner());
@@ -1086,12 +1118,10 @@ void USpaceMMOCombatComponent::RequestAbility(const int32 Slot)
 
 	// Pinpoint is the only one there is, so what is on the key is it. The next is where this asks which.
 
-	// Said until the ability bar shows it (231 step 4): a key that does nothing reads as broken.
+	// The ability bar shows it running and how long is left.
 	if (const double Left = PinpointCooldownSeconds(); Left > 0.0)
 	{
 		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Abilities: Pinpoint is %.1f s from ready."), Left);
-		Controller->ShowTransientMessage(
-			FString::Printf(TEXT("Pinpoint ready in %d s"), FMath::CeilToInt32(Left)), ESpaceMMOMessageTone::Warning);
 
 		return;
 	}

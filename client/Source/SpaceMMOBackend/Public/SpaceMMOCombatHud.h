@@ -207,6 +207,10 @@ private:
 	UPROPERTY()
 	TObjectPtr<class USpaceMMOMarkLayer> MarkLayer;
 
+	/** The weapons and the abilities on Q, R and F, under health (task 231), made at run time likewise. */
+	UPROPERTY()
+	TObjectPtr<class USpaceMMOAbilityBar> AbilityBar;
+
 	void StyleBar(class UProgressBar* Bar, class UImage* Glow, float Fraction, double Now) const;
 
 	TArray<FTargetMark> Marks;

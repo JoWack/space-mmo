@@ -39,6 +39,10 @@ struct SPACEMMOBACKEND_API FSpaceMMOSkillRowText
 	/** Whether any XP has been earned, for dimming the untouched ones. */
 	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|HUD")
 	bool bTrained = false;
+
+	/** The skill to open the tree of when clicked (task 231); empty for a skill without one. */
+	UPROPERTY(BlueprintReadOnly, Category = "SpaceMMO|HUD")
+	FString TreeSkill;
 };
 
 /**
@@ -76,6 +80,12 @@ public:
 
 protected:
 	virtual void StyleTexts(SpaceMMO::Style::ERowLook InLook) override;
+
+	/** A weapon's row opens its tree. */
+	virtual FReply NativeOnMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event) override;
+
+	/** The skill this row opens the tree of; empty for none. */
+	FString TreeSkill;
 
 	UPROPERTY(meta = (BindWidgetOptional))
 	TObjectPtr<class UTextBlock> NameText;

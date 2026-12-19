@@ -525,7 +525,21 @@ bool FSpaceMMOAbilitiesAreWhatIsEquippedTest::RunTest(const FString& Parameters)
 
 	Person.Combat->EquipForTest({FString(), TEXT("pinpoint"), FString()});
 	TestEqual(TEXT("On R, where it was equipped, and on no other key"), OnKeys(), FString(TEXT("-P-")));
+
+	// What the ability bar draws (task 231).
+	TestTrue(TEXT("The bar has it on R, ready"), Person.Combat->AbilityOn(1).NodeKey == TEXT("pinpoint")
+		&& Person.Combat->AbilityOn(1).bGranted && Person.Combat->AbilityOn(1).SecondsLeft == 0.0);
+	TestTrue(TEXT("And nothing on Q"), Person.Combat->AbilityOn(0).NodeKey.IsEmpty() && !Person.Combat->AbilityOn(0).bGranted);
+
 	TestTrue(TEXT("Used"), Person.Combat->UsePinpointForTest(Aim));
+	TestEqual(TEXT("The bar counts down from twelve"), static_cast<double>(Person.Combat->AbilityOn(1).SecondsLeft), 12.0, 1e-3);
+	TestEqual(TEXT("Out of twelve"), static_cast<double>(Person.Combat->AbilityOn(1).CooldownSeconds), 12.0, 1e-3);
+
+	// A client's clock is a guess at the server's, and was 0.2 s behind it in the playtest.
+	Scoped.World->TimeSeconds -= 0.2;
+	TestTrue(TEXT("With the clock a little behind, GAS says more than twelve"), Person.Combat->PinpointCooldownSeconds() > 12.1);
+	TestEqual(TEXT("And the bar twelve"), static_cast<double>(Person.Combat->AbilityOn(1).SecondsLeft), 12.0, 1e-3);
+	Scoped.World->TimeSeconds += 0.2;
 	TestEqual(TEXT("It waits twelve seconds"), Person.Combat->PinpointCooldownSeconds(), 12.0, 1e-3);
 
 	const FGameplayAbilitySpecHandle Was = Person.Abilities->FindAbilitySpecFromInputID(1)->Handle;
@@ -536,6 +550,8 @@ bool FSpaceMMOAbilitiesAreWhatIsEquippedTest::RunTest(const FString& Parameters)
 	// Off and on again, with one nobody has built in its place meanwhile.
 	Person.Combat->EquipForTest({TEXT("vent"), FString(), FString()});
 	TestEqual(TEXT("One not built yet gives nothing, and the other is off"), OnKeys(), FString(TEXT("---")));
+	TestTrue(TEXT("The bar shows it, as one that cannot be used"),
+		Person.Combat->AbilityOn(0).NodeKey == TEXT("vent") && !Person.Combat->AbilityOn(0).bGranted);
 	Person.Combat->EquipForTest(OnQ);
 	TestEqual(TEXT("Back, on Q"), OnKeys(), FString(TEXT("P--")));
 	TestEqual(TEXT("It has as long to wait as it had"), Person.Combat->PinpointCooldownSeconds(), 12.0, 1e-3);

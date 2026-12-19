@@ -16,6 +16,7 @@
 #include "Engine/World.h"
 #include "EngineUtils.h"
 #include "GameFramework/Pawn.h"
+#include "SpaceMMOAbilityBar.h"
 #include "SpaceMMOCombatComponent.h"
 #include "SpaceMMOCreatureActor.h"
 #include "SpaceMMODeathWire.h"
@@ -341,6 +342,26 @@ void USpaceMMOCombatHud::NativeConstruct()
 			LayerSlot->SetAnchors(FAnchors(0.0f, 0.0f, 1.0f, 1.0f));
 			LayerSlot->SetOffsets(FMargin(0.0f));
 			LayerSlot->SetZOrder(1);
+		}
+	}
+
+	if (MarksCanvas != nullptr && WidgetTree != nullptr && AbilityBar == nullptr)
+	{
+		AbilityBar = WidgetTree->ConstructWidget<USpaceMMOAbilityBar>();
+		AbilityBar->SetVisibility(ESlateVisibility::HitTestInvisible);
+
+		if (UCanvasPanelSlot* const BarSlot = MarksCanvas->AddChildToCanvas(AbilityBar))
+		{
+			BarSlot->SetAnchors(FAnchors(0.0f, 0.0f, 1.0f, 1.0f));
+			BarSlot->SetOffsets(FMargin(0.0f));
+			BarSlot->SetZOrder(2);
+		}
+
+		// Health and stamina move up to make its room. Here rather than in the Blueprint, for the reason the death
+		// panel's table is: a binary asset two branches change cannot be merged.
+		if (UCanvasPanelSlot* const HealthSlot = HealthPanel != nullptr ? Cast<UCanvasPanelSlot>(HealthPanel->Slot) : nullptr)
+		{
+			HealthSlot->SetPosition(FVector2D(0.0, -USpaceMMOAbilityBar::HealthAboveBottom));
 		}
 	}
 }

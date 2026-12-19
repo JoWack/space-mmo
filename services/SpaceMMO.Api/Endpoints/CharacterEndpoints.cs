@@ -95,7 +95,8 @@ public sealed record SkillResponse(
     long Xp,
     int Level,
     long XpToNextLevel,
-    double ProgressToNextLevel);
+    double ProgressToNextLevel,
+    bool HasTree);
 
 /// <param name="FactionBuyPriceMinorUnits">
 /// What a faction standing order pays per unit, or null if none buys it. Carried on the stack so a
@@ -402,6 +403,7 @@ public static class CharacterEndpoints
                     .Where(cs => cs.CharacterId == characterId && cs.SkillId == s.Id)
                     .Select(cs => (long?)cs.Xp)
                     .FirstOrDefault(),
+                HasTree = database.WeaponTreeNodes.Any(n => n.SkillId == s.Id),
             })
             .ToListAsync(cancellation);
 
@@ -421,7 +423,8 @@ public static class CharacterEndpoints
                     xp,
                     progress.Level,
                     progress.XpToNextLevel,
-                    progress.ProgressToNextLevel);
+                    progress.ProgressToNextLevel,
+                    r.HasTree);
             })
             .ToList());
     }

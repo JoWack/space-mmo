@@ -2233,6 +2233,10 @@ namespace SpaceMMO.Data.Migrations
 
                     NpgsqlPropertyBuilderExtensions.UseIdentityByDefaultColumn(b.Property<int>("Id"));
 
+                    b.Property<int?>("CooldownSeconds")
+                        .HasColumnType("integer")
+                        .HasColumnName("cooldown_seconds");
+
                     b.Property<string>("Effect")
                         .IsRequired()
                         .HasColumnType("text")
@@ -2275,6 +2279,12 @@ namespace SpaceMMO.Data.Migrations
                         .HasMaxLength(128)
                         .HasColumnType("character varying(128)")
                         .HasColumnName("tree_name");
+
+                    b.Property<string>("TreeTheme")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("tree_theme");
 
                     b.Property<string>("Upgrades")
                         .HasMaxLength(64)

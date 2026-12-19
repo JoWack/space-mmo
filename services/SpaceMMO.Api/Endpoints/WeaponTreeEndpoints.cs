@@ -9,10 +9,21 @@ namespace SpaceMMO.Api.Endpoints;
 /// <summary>A place in a weapon's tree, as the tree screen draws it. In the authored order, one tree after the other.</summary>
 /// <param name="Upgrades">The key of the active an upgrade belongs to, or null.</param>
 public sealed record WeaponNodeResponse(
-    string Key, string Name, string TreeKey, string TreeName, WeaponNodeKind Kind, string? Upgrades, string Effect);
+    string Key,
+    string Name,
+    string TreeKey,
+    string TreeName,
+    string TreeTheme,
+    WeaponNodeKind Kind,
+    string? Upgrades,
+    string Effect,
+    int? CooldownSeconds);
 
 /// <summary>A weapon's trees, and what this character has taken and equipped.</summary>
 /// <param name="Points">Points its level has given, spent or not; one is spent per node taken.</param>
+/// <param name="PointCount">Points a weapon gives in all.</param>
+/// <param name="NextPointLevel">The level of the next point, or null once it has given them all.</param>
+/// <param name="PointsBeforeCapstone">Points in a tree, other than the capstone's own, before its capstone opens.</param>
 /// <param name="Equipped">The actives on Q, R and F by key, null for an empty one. Always three.</param>
 /// <param name="ResetMinorUnits">What a reset costs now; send it back with the reset.</param>
 public sealed record WeaponBuildResponse(
@@ -20,6 +31,9 @@ public sealed record WeaponBuildResponse(
     string Name,
     int Level,
     int Points,
+    int PointCount,
+    int? NextPointLevel,
+    int PointsBeforeCapstone,
     IReadOnlyList<string> Taken,
     IReadOnlyList<string?> Equipped,
     long ResetMinorUnits,
@@ -93,11 +107,14 @@ public static class WeaponTreeEndpoints
                 build.Name,
                 build.Level,
                 build.Points,
+                WeaponTree.PointCount,
+                build.Points < WeaponTree.PointCount ? WeaponTree.LevelOfPoint(build.Points + 1) : null,
+                WeaponBuilds.PointsBeforeCapstone,
                 build.Taken,
                 build.Equipped,
                 build.ResetPrice.MinorUnits,
                 [.. build.Nodes.Select(n => new WeaponNodeResponse(
-                    n.Key, n.Name, n.TreeKey, n.TreeName, n.Kind, n.Upgrades, n.Effect))]));
+                    n.Key, n.Name, n.TreeKey, n.TreeName, n.TreeTheme, n.Kind, n.Upgrades, n.Effect, n.CooldownSeconds))]));
         }
         catch (WeaponTreeRefusedException refused) when (refused.Reason == "no_tree")
         {

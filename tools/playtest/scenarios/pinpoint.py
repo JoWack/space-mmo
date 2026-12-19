@@ -1,10 +1,10 @@
 """Pinpoint: the Laser Rifle's first active ability, through GAS (task 233, step 2; ADR-0019).
 
 Needs `up --players 3 --races 0 3 3`: A (human, Faction A) shoots; B and C (orcs, Faction B) stand in line in front of
-A, as in the beam scenario, so the beam goes through B, whom it marks, into C, whom it does not.
+A, as in the beam scenario, so the beam goes through B, whom it marks, into C, whom it does not. It ends with B dead, so
+`up` again before a second run.
 
-A buys it first (task 231, step 3), through the API as the skill tree's screen will, with the console's SpaceMMO.WeaponTree
-commands: a rifle alone gives nothing, a point is refused to somebody too new to the rifle, and what is equipped is on
+A buys it first (task 231, step 3) with the console's SpaceMMO.WeaponTree commands; weapon_tree.py does it on the screen: a rifle alone gives nothing, a point is refused to somebody too new to the rifle, and what is equipped is on
 its key as soon as the server has read it again, with no rejoining. Right after the fight nothing may be changed.
 
 What it shows, which the headless tests cannot, being one machine:
@@ -47,6 +47,10 @@ def run(t):
     for who in (a, b, c):
         beam.finish_story(who)
     beam.arm(a)
+
+    # New to the rifle, whatever was played before this.
+    playtest.sql(f"delete from character_weapon_nodes where character_id = {a}")
+    playtest.sql(f"delete from character_skills where character_id = {a} and skill_id in (select id from skills where key = 'laser_rifle')")
 
     centre = (-120.0, 60.0, 0.0)
 
@@ -132,6 +136,19 @@ def run(t):
     t.shot("B", "marked-seen-by-B")
     t.shot("C", "marked-seen-by-C")
 
+    # The cooldown, on the owner's machine: a press now says so and does nothing. Before what is read from the logs, which
+    # took the whole twelve seconds on a busy machine.
+    # How much is left depends on how long the pictures took; what it is out of does not.
+    on_q = t.A.until(lambda s: s["me"]["abilities"][0]["left"] > 0 and s["me"]["abilities"][0], 2)
+    t.check("A's machine counts its cooldown down from twelve",
+            bool(on_q) and on_q["left"] <= 12.0 and on_q["cooldown"] == 12.0, on_q)
+    t.shot("A", "half-gone")
+    mid, begun = sizes(), beam.mark()
+    t.A.key("Q", held=0.05)
+    early = said(t.A, r"Abilities: Pinpoint is ([\d.]+) s from ready\.", mid)
+    t.shot("A", "cooling-down")
+    t.check("a press during it says how long is left", bool(early), re.findall(r"Abilities: [^\n]*", log(t.A)[mid["A"]:]))
+
     used = beam.lines(rf"Abilities: character {a} used Pinpoint with shot (\d+): (\d+) weapon damage, ([\d.]+) heat, pierces (\d+)\.", since)
     t.check("Q fires it on the server as a full charge: 165 weapon damage, 25 heat, pierces 1",
             bool(used) and used[0][1:] == ("165", "25.0", "1"), used or beam.lines(r"(?:Abilities|Combat): [^\n]*", since)[-4:])
@@ -149,16 +166,6 @@ def run(t):
     t.check("and for nobody else", all("The brackets' target" not in log(p)[drew[p.name]:] for p in (t.B, t.C)), "")
     t.check("B's own machine says MARKED", "This player" in (said(t.B, SHOWN, drew) or []), re.findall(r"Mark: [^\n]*", log(t.B)[drew["B"]:]))
     t.check("C, hit by the same beam, is not marked", "This player" not in re.findall(SHOWN, log(t.C)[drew["C"]:]), "")
-
-    # The cooldown, on the owner's machine: a press now says so and does nothing.
-    left = t.A.until(lambda s: s["me"].get("pinpoint", 0) > 0 and s["me"]["pinpoint"], 2)
-    t.check("A's machine counts its cooldown down from twelve", bool(left) and 5.0 < left <= 12.0, left)
-    t.shot("A", "half-gone")
-    mid, begun = sizes(), beam.mark()
-    t.A.key("Q", held=0.05)
-    early = said(t.A, r"Abilities: Pinpoint is ([\d.]+) s from ready\.", mid)
-    t.shot("A", "cooling-down")
-    t.check("a press during it says how long is left", bool(early), re.findall(r"Abilities: [^\n]*", log(t.A)[mid["A"]:]))
 
     # It runs out everywhere together: timed by each machine's own log against the server's mark.
     for p, who in ((t.A, names["B"]), (t.C, names["B"]), (t.B, "This player")):

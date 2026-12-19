@@ -1,5 +1,5 @@
 {
-  "$comment": "The Laser Rifle's two trees (task 231 step 3; docs/weapons/laser-rifle.md, agreed by Joe, and that document's words are these). Order is the order the tree screen draws. Keys are permanent: they are in the database and in the game server's code, which grants an ability by its key. A node taken out of here is taken off everyone who had it and its point comes back to them. 'upgrades' names the active an upgrade belongs to. What a node does is the game's code, not this file; most are not built yet (Pinpoint is).",
+  "$comment": "The Laser Rifle's two trees (task 231 step 3; docs/weapons/laser-rifle.md, agreed by Joe, and that document's words are these). Order is the order the tree screen draws. Keys are permanent: they are in the database and in the game server's code, which grants an ability by its key. 'cooldownSeconds' is what the screens say; the ability itself is the game server's code, and a test there holds the two together. A node taken out of here is taken off everyone who had it and its point comes back to them. 'upgrades' names the active an upgrade belongs to. What a node does is the game's code, not this file; most are not built yet (Pinpoint is).",
   "weaponTrees": [
     {
       "skill": "laser_rifle",
@@ -7,14 +7,15 @@
         {
           "key": "marksman",
           "name": "Marksman",
+          "theme": "Every shot counts",
           "nodes": [
-            { "key": "pinpoint", "name": "Pinpoint", "kind": "Active", "effect": "A focused beam that charges instantly and marks its target for 6 s: marked targets take 15% more damage from everyone." },
+            { "key": "pinpoint", "name": "Pinpoint", "kind": "Active", "cooldownSeconds": 12, "effect": "A focused beam that charges instantly and marks its target for 6 s: marked targets take 15% more damage from everyone." },
             { "key": "pinpoint_exposed", "name": "Exposed", "kind": "Upgrade", "upgrades": "pinpoint", "effect": "The mark also shows the target to your allies through walls." },
             { "key": "pinpoint_shared_aim", "name": "Shared aim", "kind": "Upgrade", "upgrades": "pinpoint", "effect": "Allies' hits on a marked target refund them 10% of their cooldowns, once a second." },
-            { "key": "steady_stance", "name": "Steady stance", "kind": "Active", "effect": "For 6 s you cannot move, but your bolts add no heat and your range grows 50%. Moving ends it." },
+            { "key": "steady_stance", "name": "Steady stance", "kind": "Active", "cooldownSeconds": 20, "effect": "For 6 s you cannot move, but your bolts add no heat and your range grows 50%. Moving ends it." },
             { "key": "steady_stance_braced", "name": "Braced", "kind": "Upgrade", "upgrades": "steady_stance", "effect": "Damage taken while in the stance is reduced 20%." },
             { "key": "steady_stance_quick_set", "name": "Quick set", "kind": "Upgrade", "upgrades": "steady_stance", "effect": "You may take three steps without ending it." },
-            { "key": "disruptor_bolt", "name": "Disruptor bolt", "kind": "Active", "effect": "A bolt that interrupts whatever the target is doing and slows them 30% for 3 s." },
+            { "key": "disruptor_bolt", "name": "Disruptor bolt", "kind": "Active", "cooldownSeconds": 15, "effect": "A bolt that interrupts whatever the target is doing and slows them 30% for 3 s." },
             { "key": "disruptor_bolt_feedback", "name": "Feedback", "kind": "Upgrade", "upgrades": "disruptor_bolt", "effect": "An interrupted ability goes on cooldown for 3 s longer." },
             { "key": "disruptor_bolt_snare", "name": "Snare", "kind": "Upgrade", "upgrades": "disruptor_bolt", "effect": "The slow becomes a 1 s root." },
             { "key": "long_sight", "name": "Long sight", "kind": "Passive", "effect": "+10% damage against targets more than 30 m away." },
@@ -27,14 +28,15 @@
         {
           "key": "thermal",
           "name": "Thermal",
+          "theme": "Run hot and burn",
           "nodes": [
-            { "key": "sweep", "name": "Sweep", "kind": "Active", "effect": "A continuous beam for 2 s, swept with the camera, burning everything it crosses. +40 heat." },
+            { "key": "sweep", "name": "Sweep", "kind": "Active", "cooldownSeconds": 18, "effect": "A continuous beam for 2 s, swept with the camera, burning everything it crosses. +40 heat." },
             { "key": "sweep_wide_arc", "name": "Wide arc", "kind": "Upgrade", "upgrades": "sweep", "effect": "The beam is twice as wide." },
             { "key": "sweep_afterglow", "name": "Afterglow", "kind": "Upgrade", "upgrades": "sweep", "effect": "Anyone the sweep touches is scorched twice." },
-            { "key": "vent", "name": "Vent", "kind": "Active", "effect": "Dumps all your heat at once in a blast around you: damage scaling with the heat dumped, and a knockback." },
+            { "key": "vent", "name": "Vent", "kind": "Active", "cooldownSeconds": 16, "effect": "Dumps all your heat at once in a blast around you: damage scaling with the heat dumped, and a knockback." },
             { "key": "vent_flash", "name": "Flash", "kind": "Upgrade", "upgrades": "vent", "effect": "Enemies caught in it are blinded (their screens wash white) for 1.5 s." },
             { "key": "vent_recycle", "name": "Recycle", "kind": "Upgrade", "upgrades": "vent", "effect": "Each enemy hit takes 2 s off Sweep's cooldown." },
-            { "key": "incendiary_shot", "name": "Incendiary shot", "kind": "Active", "effect": "A bolt that leaves a burning patch 4 m across for 5 s. Anyone standing in it is scorched each second." },
+            { "key": "incendiary_shot", "name": "Incendiary shot", "kind": "Active", "cooldownSeconds": 14, "effect": "A bolt that leaves a burning patch 4 m across for 5 s. Anyone standing in it is scorched each second." },
             { "key": "incendiary_shot_spread_fire", "name": "Spread fire", "kind": "Upgrade", "upgrades": "incendiary_shot", "effect": "The patch grows to 6 m." },
             { "key": "incendiary_shot_smoke", "name": "Smoke", "kind": "Upgrade", "upgrades": "incendiary_shot", "effect": "The patch also blocks sight while it burns." },
             { "key": "scorch", "name": "Scorch", "kind": "Passive", "effect": "Bolts scorch: a burn of 2% of the hit's damage a second for 4 s, stacking three times." },

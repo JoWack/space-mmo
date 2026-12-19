@@ -89,11 +89,13 @@ public sealed record WeaponHeavyContent(int ChargeMs, int DamagePercent, int Hea
 /// <param name="Key">Unique among the weapon's nodes, and permanent: the game server grants an ability by it.</param>
 /// <param name="Effect">What it does, for the player to read.</param>
 /// <param name="Upgrades">The active an upgrade belongs to, in the same tree; null for every other kind.</param>
+/// <param name="CooldownSeconds">How long an active waits between uses, as the player is told; null for every other kind.</param>
 public sealed record WeaponNodeContent(
-    string Key, string Name, WeaponNodeKind Kind, string Effect, string? Upgrades = null);
+    string Key, string Name, WeaponNodeKind Kind, string Effect, string? Upgrades = null, int? CooldownSeconds = null);
 
 /// <summary>One of a weapon's two themed trees (ADR-0015).</summary>
-public sealed record WeaponTreeContent(string Key, string Name, IReadOnlyList<WeaponNodeContent> Nodes);
+/// <param name="Theme">What it is about in a few words, beside its name on the tree screen.</param>
+public sealed record WeaponTreeContent(string Key, string Name, string Theme, IReadOnlyList<WeaponNodeContent> Nodes);
 
 /// <summary>A weapon's trees, under the skill whose levels give its points.</summary>
 public sealed record WeaponTreesContent(string Skill, IReadOnlyList<WeaponTreeContent> Trees)

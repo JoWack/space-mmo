@@ -89,12 +89,13 @@ public sealed class WeaponBuildsTests
 
     // ── The content that gives them ──────────────────────────────────────────
 
-    private static WeaponNodeContent AsContent(WeaponNode n) => new(n.Key, n.Key, n.Kind, "Does something.", n.Upgrades);
+    private static WeaponNodeContent AsContent(WeaponNode n) => new(
+        n.Key, n.Key, n.Kind, "Does something.", n.Upgrades, n.Kind == WeaponNodeKind.Active ? 12 : null);
 
     private static WeaponTreesContent Trees(Func<WeaponNodeContent, WeaponNodeContent>? change = null) => new(
         "rifle",
         [.. Nodes.GroupBy(n => n.Tree).Select(t => new WeaponTreeContent(
-            t.Key, t.Key, [.. t.Select(AsContent).Select(change ?? (n => n))]))]);
+            t.Key, t.Key, "A theme", [.. t.Select(AsContent).Select(change ?? (n => n))]))]);
 
     private static string[] Problems(params WeaponTreesContent[] trees) =>
     [
@@ -123,6 +124,7 @@ public sealed class WeaponBuildsTests
         Assert.Contains("not a weapon's", Assert.Single(Problems(good with { Skill = "mining" })), StringComparison.Ordinal);
         Assert.Contains("two different trees", Problems(good with { Trees = [good.Trees[0]] })[0], StringComparison.Ordinal);
         Assert.NotEmpty(Problems(good, good));
+        Assert.Contains("a theme", Assert.Single(Problems(good with { Trees = [good.Trees[0] with { Theme = "" }, good.Trees[1]] })), StringComparison.Ordinal);
 
         // An upgrade on the other tree's active, and a passive that claims to be on one.
         Assert.Contains("a.up1", Assert.Single(Problems(Trees(n => n.Key == "a.up1" ? n with { Upgrades = "b.active" } : n))), StringComparison.Ordinal);
@@ -130,5 +132,9 @@ public sealed class WeaponBuildsTests
 
         Assert.Contains("one capstone", Assert.Single(Problems(Trees(n => n.Key == "b.cap" ? n with { Kind = WeaponNodeKind.Passive } : n))), StringComparison.Ordinal);
         Assert.Contains("what it does", Assert.Single(Problems(Trees(n => n.Key == "b.p2" ? n with { Effect = " " } : n))), StringComparison.Ordinal);
+
+        // Nothing to wait for, and a wait nothing would use.
+        Assert.Contains("a cooldown", Assert.Single(Problems(Trees(n => n.Key == "a.active" ? n with { CooldownSeconds = null } : n))), StringComparison.Ordinal);
+        Assert.Contains("b.p1", Assert.Single(Problems(Trees(n => n.Key == "b.p1" ? n with { CooldownSeconds = 5 } : n))), StringComparison.Ordinal);
     }
 }

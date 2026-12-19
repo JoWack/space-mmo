@@ -477,8 +477,9 @@ Industry, click a recipe, choose how many with − and +, then Start, and Claim 
 Quests, Hand in or Accept. The `R` `X` `Z` and `J` keys that used to do the last two were removed; `Z` now
 draws and stows the weapon.
 
-**Spending weapon points, until the skill tree screen is built** (task 231 step 4), is done in the console. The first
-point comes at weapon level 4. Nothing can be changed within ten seconds of a fight.
+**Spending weapon points** (task 231): `K`, then click the weapon's row. Click nodes to plan points and `Enter` to learn
+them; drag a learned ability onto Q, R or F; `X` twice takes every point back, at the price it shows; `Esc` goes back. The
+first point comes at weapon level 4. Nothing can be changed within ten seconds of a fight. The console does the same:
 
 ```
 SpaceMMO.WeaponTree                      what there is, what is taken, what is on the keys

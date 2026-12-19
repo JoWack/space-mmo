@@ -18,7 +18,10 @@ void USpaceMMOSkillRow::SetRow(const FSpaceMMOSkillRowText& Row)
 		}
 	};
 
-	Set(NameText, Row.Name);
+	TreeSkill = Row.TreeSkill;
+
+	// The mark of a row that goes somewhere: nothing else says these can be clicked.
+	Set(NameText, TreeSkill.IsEmpty() ? Row.Name : Row.Name + TEXT("  \u203A"));
 	Set(LevelText, Row.Level);
 	Set(XpText, Row.Xp);
 	Set(ToNextText, Row.ToNext);
@@ -41,6 +44,20 @@ void USpaceMMOSkillRow::SetRow(const FSpaceMMOSkillRowText& Row)
 	}
 
 	RequestRestyle();
+}
+
+FReply USpaceMMOSkillRow::NativeOnMouseButtonDown(const FGeometry& Geometry, const FPointerEvent& Event)
+{
+	ASpaceMMOPlayerController* const Controller = Cast<ASpaceMMOPlayerController>(GetOwningPlayer());
+
+	if (TreeSkill.IsEmpty() || Controller == nullptr || Event.GetEffectingButton() != EKeys::LeftMouseButton)
+	{
+		return Super::NativeOnMouseButtonDown(Geometry, Event);
+	}
+
+	Controller->OpenWeaponTree(TreeSkill);
+
+	return FReply::Handled();
 }
 
 void USpaceMMOSkillRow::StyleTexts(const SpaceMMO::Style::ERowLook InLook)
@@ -91,6 +108,7 @@ TArray<FSpaceMMOSkillRowText> USpaceMMOSkillsScreen::Build(const TArray<FBackend
 		Row.Level = FString::Printf(TEXT("lv %d"), Skill.Level);
 		Row.Xp = FString::Printf(TEXT("%s xp"), *ASpaceMMOPlayerController::GroupDigits(Skill.Xp));
 		Row.bTrained = Skill.Xp > 0;
+		Row.TreeSkill = Skill.bHasTree ? Skill.Key : FString();
 		Row.Progress = Skill.HasProgress() ? Skill.ProgressToNextLevel : -1.0f;
 
 		// Nothing to say at the cap, and nothing to say if the server never sent the figures. Both
@@ -154,7 +172,7 @@ void USpaceMMOSkillsScreen::NativeTick(const FGeometry& Geometry, const float De
 
 	for (const FSpaceMMOSkillRowText& Row : Rows)
 	{
-		Signature += Row.Name + Row.Level + Row.Xp + Row.ToNext + TEXT("|");
+		Signature += Row.Name + Row.Level + Row.Xp + Row.ToNext + Row.TreeSkill + TEXT("|");
 	}
 
 	if (Signature == RowSignature)

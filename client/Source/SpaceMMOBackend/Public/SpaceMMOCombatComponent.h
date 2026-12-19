@@ -34,6 +34,20 @@ struct SPACEMMOBACKEND_API FSpaceMMODealtHit
 	TWeakObjectPtr<AActor> Target;
 };
 
+/** What is on one of the ability keys, for the bar (task 231 step 4). */
+struct FSpaceMMOAbilityOnKey
+{
+	/** The tree node's key; empty for nothing on it. */
+	FString NodeKey;
+
+	/** Whether the server has given it: one whose ability is not built yet stands on its key and cannot be used. */
+	bool bGranted = false;
+
+	/** Until it can be used again, nothing for ready; and how long its whole cooldown is. */
+	double SecondsLeft = 0.0;
+	double CooldownSeconds = 0.0;
+};
+
 /**
  * Fighting on foot (task 194): health, the fire key, the shot, and dying and coming back.
  *
@@ -218,6 +232,9 @@ public:
 	/** Owner: whom this player's Pinpoint last marked, and when by this machine's clock, for the brackets. */
 	AActor* GetLastMarked() const { return LastMarked.Get(); }
 	double GetLastMarkedSeconds() const { return LastMarkedSeconds; }
+
+	/** What is on a key, 0 to 2 for Q, R and F, and when it can be used: the ability bar's. Owner and server. */
+	FSpaceMMOAbilityOnKey AbilityOn(int32 Slot) const;
 
 	/** Seconds until Pinpoint can be used again; nothing for ready, negative for not having it. Owner and server. */
 	double PinpointCooldownSeconds() const;
@@ -748,7 +765,11 @@ private:
 	int32 WeaponDamage = 0;
 	FString WeaponSkillKey;
 
-	/** Server: what its holder has equipped for it, by tree node key in the keys' order (task 231); none without one. */
+	/**
+	 * What its holder has equipped for it, by tree node key in the keys' order (task 231); none without one. To its owner
+	 * too, for the ability bar: GAS tells an owner only of the abilities granted, and one not built yet never is.
+	 */
+	UPROPERTY(Replicated)
 	TArray<FString> EquippedAbilities;
 
 	/**

@@ -983,6 +983,11 @@ public static class ContentValidator
                     Wrong($"{tree.Key} needs one capstone and at least {WeaponBuilds.PointsBeforeCapstone} nodes before it.");
                 }
 
+                if (string.IsNullOrWhiteSpace(tree.Name) || string.IsNullOrWhiteSpace(tree.Theme))
+                {
+                    Wrong($"{tree.Key} needs a name and a theme.");
+                }
+
                 foreach (WeaponNodeContent node in tree.Nodes)
                 {
                     if (string.IsNullOrWhiteSpace(node.Name) || string.IsNullOrWhiteSpace(node.Effect))
@@ -995,6 +1000,11 @@ public static class ContentValidator
                     if (node.Kind == WeaponNodeKind.Upgrade ? !onAnActive : node.Upgrades is not null)
                     {
                         Wrong($"{node.Key}: an upgrade, and only an upgrade, names an active in its own tree.");
+                    }
+
+                    if (node.Kind == WeaponNodeKind.Active ? node.CooldownSeconds is not > 0 : node.CooldownSeconds is not null)
+                    {
+                        Wrong($"{node.Key}: an active, and only an active, has a cooldown.");
                     }
                 }
             }

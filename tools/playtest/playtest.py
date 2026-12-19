@@ -420,8 +420,9 @@ class Client:
     def console(self, command):
         return self.do("console", command=command)["output"]
 
-    def shot(self, name):
-        return self.do("shot", name=name)["path"]
+    def shot(self, name, over=None):
+        """A picture, with the mouse over something if it is named."""
+        return self.do("shot", name=name, **({"text": over} if over else {}))["path"]
 
     def words(self):
         """Everything written on the screen."""
@@ -472,8 +473,8 @@ class Playtest:
         print(f"  {'PASS' if passed else 'FAIL'}  {what}{f'  ({detail})' if detail != '' else ''}", flush=True)
         return bool(passed)
 
-    def shot(self, player, name):
-        path = getattr(self, player).shot(f"{self.name}-{name}")
+    def shot(self, player, name, over=None):
+        path = getattr(self, player).shot(f"{self.name}-{name}", over)
         self.shots.append(path)
         return path
 

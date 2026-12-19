@@ -7,6 +7,7 @@
 #include "Framework/Application/SlateApplication.h"
 #include "GameFramework/PlayerController.h"
 #include "Rendering/DrawElements.h"
+#include "SpaceMMOAbilityIcons.h"
 #include "SpaceMMOAbilitySystem.h"
 #include "SpaceMMOBackendLog.h"
 #include "SpaceMMOCharacterPawn.h"
@@ -44,35 +45,6 @@ namespace
 			Elements, Layer + 1, Paint, Points, ESlateDrawEffect::None, SpaceMMO::Style::Ice(Opacity), true, LineThickness);
 	}
 
-	/** A flat shape from its corners in order, which have to be convex. */
-	void Fill(FSlateWindowElementList& Elements, const int32 Layer, const FGeometry& Geometry, const TArray<FVector2D>& Corners,
-		const FLinearColor& Colour)
-	{
-		if (Corners.Num() < 3)
-		{
-			return;
-		}
-
-		const FSlateResourceHandle White =
-			FSlateApplication::Get().GetRenderer()->GetResourceHandle(*FCoreStyle::Get().GetBrush("WhiteBrush"));
-
-		TArray<FSlateVertex> Vertices;
-		TArray<SlateIndex> Indices;
-
-		for (const FVector2D& Corner : Corners)
-		{
-			Vertices.Add(FSlateVertex::Make<ESlateVertexRounding::Disabled>(
-				Geometry.GetAccumulatedRenderTransform(), FVector2f(Corner), FVector2f(0.5f, 0.5f), Colour.ToFColor(true)));
-		}
-
-		for (int32 Index = 1; Index + 1 < Corners.Num(); ++Index)
-		{
-			Indices.Append({0, static_cast<SlateIndex>(Index), static_cast<SlateIndex>(Index + 1)});
-		}
-
-		FSlateDrawElement::MakeCustomVerts(Elements, Layer, White, Vertices, Indices, nullptr, 0, 0);
-	}
-
 	void Diamond(FSlateWindowElementList& Elements, const int32 Layer, const FGeometry& Geometry, const FVector2D& Centre,
 		const double HalfHeight, const double Left)
 	{
@@ -87,8 +59,8 @@ namespace
 		// The dark edge lowest, so it shows only outside: over the fill it cut a ring between that and the outline, and
 		// at this size what is left read as a dot rather than a level (the first playtest's pictures, 18 December).
 		FSlateDrawElement::MakeLines(Elements, Layer, Paint, Edge, ESlateDrawEffect::None, Dark(1.0f), true, LineThickness + LineEdge);
-		Fill(Elements, Layer + 1, Geometry, Whole, Dark(0.8f));
-		Fill(Elements, Layer + 2, Geometry, USpaceMMOMarkLayer::DiamondFill(Centre, HalfHeight, Left), SpaceMMO::Style::Ice());
+		SpaceMMO::Painting::Fill(Elements, Layer + 1, Geometry, Whole, Dark(0.8f));
+		SpaceMMO::Painting::Fill(Elements, Layer + 2, Geometry, USpaceMMOMarkLayer::DiamondFill(Centre, HalfHeight, Left), SpaceMMO::Style::Ice());
 		FSlateDrawElement::MakeLines(Elements, Layer + 3, Paint, Edge, ESlateDrawEffect::None, SpaceMMO::Style::Ice(), true, LineThickness);
 	}
 }

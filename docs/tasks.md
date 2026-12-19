@@ -12823,7 +12823,7 @@ also set the hotkey of 'z' for stowing/unstowing the equipped weapon?"
 
 ## 231 — The weapon skill tree screen and the ability bar
 
-**Both screens approved by Joe, 17 December, as mocked; not built.** Belongs to **M6**. Joe, 17 December: "I think we'll need a skill tree
+**Both screens approved by Joe, 17 December, as mocked; built 18 December (step 4, below), waiting for Joe's look.** Belongs to **M6**. Joe, 17 December: "I think we'll need a skill tree
 UI, and a UI that contains the active abilities we've chosen for that weapon with cooldowns, etc. I'm thinking
 something similar to New World UI for both", and then visuals of the abilities. The trees, the points and the three
 equipped actives are 192's design ([weapons/laser-rifle.md](weapons/laser-rifle.md), ADR-0015); none of it is
@@ -12913,6 +12913,45 @@ setup.md do what the screen will, by the same calls.
   it is another by now. Ledger reason `WeaponReset`, a sink.
 - A node dropped from content is deleted on the next seed, and everyone who had it has the point back.
 - **A migration (`WeaponTrees`), so the database must be seeded before the API will start.**
+
+**Step 4 built 18 December: both screens.** K, then the weapon's row, opens its trees.
+
+- **The trees are `USpaceMMOWeaponTreeScreen`, made in C++** on the mock's 1920 x 1080 pixels and scaled down together on a
+  smaller screen, where every other screen is a Blueprint: nearly all of it follows from the trees the API sends. Its rules
+  and words are `FSpaceMMOWeaponTreePlan`, with no widget in it. The API still judges; these are its rules again, so a
+  click answers at once.
+- **The bar is `USpaceMMOAbilityBar`**, painted, made by the combat HUD. The equipped keys now replicate to their owner
+  (`EquippedAbilities`), so an ability nobody has built yet shows dim on its key rather than as an empty one.
+- **Cooldowns and each tree's line are content now** (`cooldownSeconds`, `theme`), sent with the build. A test holds
+  Pinpoint's to the ability's own, since nothing else would.
+- Icons are the mock's, as strokes in code (`SpaceMMOAbilityIcons.cpp`). **Placeholders**, as the mock said.
+- **Differs from the mock, for Joe to say yes or no to**: a reset asks for a second press, which names its price;
+  taking a planned ability back takes its upgrades too, and a capstone left short of ten; the weapon slots carry no 1 and
+  2, as nothing switches weapons yet; the skills row has a "›"; no draining line for an ability with a duration, as
+  none has one before step 5; the on-foot and flight readouts are hidden behind the trees.
+- "Pinpoint ready in 8 s" is gone from the messages: the bar says it.
+- **A migration (`WeaponNodeCooldowns`), so the database must be seeded before the API will start.**
+
+**Found by playing it, not by the tests**: nothing in the trees could be clicked. A user widget made in C++ lets the mouse
+through to whatever is behind it unless told otherwise, and the headless test had called what a click calls. It asks now
+whether the mouse reaches each node. The first guess, that a moved cursor was dropping the press, was wrong and cost a
+build and a run, though what it changed (a press is kept if the mouse slips off and back, as on any button) is right. Also:
+the bar would have begun a cooldown by saying 13, since a client's guess at the server's clock can be a fraction behind.
+
+Checked by `SpaceMMO.WeaponTree.*`, `SpaceMMO.AbilityBar.*` and `SpaceMMO.Abilities.TheyAreWhatIsEquipped`, against the
+answers the API's suite writes, and seen failing against planted bugs (ten in C++, four in C#). Played with
+`tools/playtest/scenarios/weapon_tree.py`: opened, planned, taken back, applied, dragged on and between keys, used, cooled,
+reset at a changed price and then for nothing. The driver's `shot` takes `over=`, a picture with the mouse on something.
+
+**Not checked in play**: a reset paid for, a refusal in a fight said on the screen (the same refusal is played through the
+console by `pinpoint`), the trees opened in flight or docked, and more than one weapon's tab.
+
+**A client crashed once during these runs, not explained**: an access violation in the engine's renderer
+(`FSceneExtensionsUpdaters::End`, freeing a render graph on a background worker), with none of our code on the stack, on
+a machine 98% busy and standing still with no screen open. It did not repeat. Recorded so a second one is recognised.
+
+**Seen while there, not changed**: the skills screen has more rows than its panel has room for, so the last few run off the
+bottom of it. Grouping or scrolling them is interface, so Joe's to choose.
 
 ## 232 — Heat and the heavy attack, decided on the game server
 
@@ -13202,7 +13241,7 @@ Rifle until step 3 has points choose it.
 - **A marked target behind cover shows no diamond**, since seeing it through walls is what Exposed is to buy.
 - Held back by being dead or overheated, as a shot is; a bolt's cooldown does not hold it, so it is not swallowed just
   after one. It drops a charge in progress. With the API deciding hits (`SpaceMMO.Combat.ServerDecides 0`) it marks nobody.
-- **Until the ability bar is built (231 step 4) the cooldown is words**: pressing Q during it says "Pinpoint ready in 8 s".
+- The cooldown was words ("Pinpoint ready in 8 s") until the ability bar was built (231 step 4).
 
 Checked by `SpaceMMO.Pinpoint.*` (used through GAS on people and on a Predator in a test world), each seen failing
 against its own planted bug: everyone hit marked, the 15% missing on a person and on a creature, the mark kept after
@@ -13221,7 +13260,7 @@ tested; nobody has stood behind one). The message during a cooldown sits where e
 straight ahead, until the bar replaces it.
 
 **Step 3 built 18 December: the server grants what is equipped, and nothing else.** **A Laser Rifle alone no longer gives
-Pinpoint**: it takes a point (weapon level 4) and a key, through the console until 231 step 4.
+Pinpoint**: it takes a point (weapon level 4) and a key, on the weapon's trees (231 step 4) or through the console.
 
 - The API's combat status carries `weapon.abilities`, three node keys for Q, R and F, so they arrive by the read the
   server already makes when a weapon changes. `USpaceMMOAbilitySystemComponent::SetEquipped` turns keys into abilities;

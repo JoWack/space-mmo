@@ -229,6 +229,7 @@ public sealed class ContentLoader(SpaceMmoDbContext database)
                             Name = content.Name,
                             TreeKey = tree.Key,
                             TreeName = tree.Name,
+                            TreeTheme = tree.Theme,
                             Effect = content.Effect,
                         };
 
@@ -238,8 +239,10 @@ public sealed class ContentLoader(SpaceMmoDbContext database)
                     node.Name = content.Name;
                     node.TreeKey = tree.Key;
                     node.TreeName = tree.Name;
+                    node.TreeTheme = tree.Theme;
                     node.Kind = content.Kind;
                     node.Upgrades = content.Upgrades;
+                    node.CooldownSeconds = content.CooldownSeconds;
                     node.Effect = content.Effect;
                     node.Ordinal = ordinal++;
                 }

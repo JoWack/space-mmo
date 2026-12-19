@@ -77,6 +77,9 @@ private:
 	bool StepPointer();
 	bool StepShot();
 
+	/** Lets go of the mouse a picture was taken with. */
+	void StopHovering();
+
 	void Answer();
 
 	bool Fail(const FString& Why);
@@ -102,6 +105,9 @@ private:
 	FPointerEvent PointerAt(const FVector2D& Where, bool bHeld, const FKey& Button) const;
 
 	FString Directory;
+
+	/** Holds the mouse still over something while its picture is taken. */
+	FDelegateHandle HoverHandle;
 
 	int32 NextCommand = 1;
 

@@ -622,6 +622,7 @@ bool FSpaceMMOBackendProtocol::ParseSkills(const FString& Json, TArray<FBackendS
 		}
 
 		ReadInt64(Object, TEXT("xpToNextLevel"), Skill.XpToNextLevel);
+		Object->TryGetBoolField(TEXT("hasTree"), Skill.bHasTree);
 
 		// Left at its sentinel when absent, so a server too old to send it produces a skills screen
 		// with no bars rather than one where every skill claims to have just started its level.
@@ -1733,6 +1734,9 @@ bool FSpaceMMOBackendProtocol::ParseWeaponBuild(const FString& Json, FBackendWea
 	Object->TryGetStringField(TEXT("name"), OutBuild.Name);
 	OutBuild.Level = ReadInt64(Object, TEXT("level"), Number) ? static_cast<int32>(Number) : 0;
 	OutBuild.Points = ReadInt64(Object, TEXT("points"), Number) ? static_cast<int32>(Number) : 0;
+	OutBuild.PointCount = ReadInt64(Object, TEXT("pointCount"), Number) ? static_cast<int32>(Number) : 0;
+	OutBuild.NextPointLevel = ReadInt64(Object, TEXT("nextPointLevel"), Number) ? static_cast<int32>(Number) : 0;
+	OutBuild.PointsBeforeCapstone = ReadInt64(Object, TEXT("pointsBeforeCapstone"), Number) ? static_cast<int32>(Number) : 0;
 	OutBuild.ResetMinorUnits = ReadInt64(Object, TEXT("resetMinorUnits"), Number) ? Number : 0;
 	OutBuild.Taken = ReadKeys(Object, TEXT("taken"));
 	OutBuild.Equipped = ReadKeys(Object, TEXT("equipped"));
@@ -1754,6 +1758,8 @@ bool FSpaceMMOBackendProtocol::ParseWeaponBuild(const FString& Json, FBackendWea
 		(*Read)->TryGetStringField(TEXT("treeName"), Node.TreeName);
 		(*Read)->TryGetStringField(TEXT("upgrades"), Node.Upgrades);
 		(*Read)->TryGetStringField(TEXT("effect"), Node.Effect);
+		(*Read)->TryGetStringField(TEXT("treeTheme"), Node.TreeTheme);
+		Node.CooldownSeconds = ReadInt64(*Read, TEXT("cooldownSeconds"), Number) ? static_cast<int32>(Number) : 0;
 
 		if (ReadInt64(*Read, TEXT("kind"), Number))
 		{
