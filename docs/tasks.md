@@ -12953,6 +12953,22 @@ a machine 98% busy and standing still with no screen open. It did not repeat. Re
 **Seen while there, not changed**: the skills screen has more rows than its panel has room for, so the last few run off the
 bottom of it. Grouping or scrolling them is interface, so Joe's to choose.
 
+**Step 5 begun 18 December: Vent and Disruptor bolt proposed and mocked; nothing built, waiting for Joe's choices.** Why
+these two: with Pinpoint they fill the bar, one is close defence and one is control, they come one from each tree, and
+between them they teach the walk model the two things most later abilities need (a shove, a speed factor). ADR-0019 had
+already named Vent a good second.
+
+The mock is `docs/wip/231-vent-disruptor/` (git-ignored; `mock.html` plays, `*-sheet.png` are stills), on playtest frames.
+- *Vent*: the shroud flares for 0.25 s, then a blast along the ground. **A** hot air and dust; **B** a ring of fire.
+  Proposed: A, since flames on the ground should mean burning ground (Incendiary shot) and Vent does not burn.
+- *Disruptor bolt*: arcs round the bolt, a burst where it lands, a charge at the muzzle bursting, arcs over the body for the
+  3 s of the slow. **A** ice; **B** violet. Proposed: A, keeping orange for heat and ice for precision, and violet free
+  for the Resonance family. The one hit sees INTERRUPTED under the crosshair and SLOWED counting where MARKED does;
+  the shooter sees INTERRUPTED beside the damage.
+- **Numbers the design page does not give, Claude's picks for Joe to tune**: Vent reaches 5 m, does twice a bolt's damage
+  at 100 heat and in proportion below it, and shoves about 3 m; Disruptor does a bolt's damage for a bolt's heat.
+- **Asked**: whether Vent works while overheated and ends the lock. Proposed: yes, so overheating on purpose can be a play.
+
 ## 232 — Heat and the heavy attack, decided on the game server
 
 **Begun 17 December.** Belongs to **M6**; step 1 of 231's order, which the actives of step 5 lean on (Vent dumps heat,
