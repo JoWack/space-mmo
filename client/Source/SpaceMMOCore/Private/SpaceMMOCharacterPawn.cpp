@@ -1058,6 +1058,7 @@ void ASpaceMMOCharacterPawn::PublishNetState()
 	NetState.ShoveCentimetres = static_cast<float>(WalkState.ShoveCentimetres);
 	NetState.ShoveSeconds = static_cast<float>(WalkState.ShoveSeconds);
 	NetState.ShovesStarted = WalkState.ShovesStarted;
+	NetState.SpeedFactor = static_cast<float>(WalkState.SpeedFactor);
 
 	const UWorld* World = GetWorld();
 
@@ -1112,6 +1113,9 @@ void ASpaceMMOCharacterPawn::ReconcileWithServer(const double DeltaSeconds)
 	// The pool is the server's: this client predicts it between states, and takes the server's when they part by
 	// more than the prediction can account for (task 195). Its size comes from the character's stamina level.
 	WalkConfig.StaminaMax = NetState.StaminaMax;
+
+	// And how slowed they are (task 231), for every step from here.
+	WalkState.SpeedFactor = NetState.SpeedFactor;
 
 	if (FMath::Abs(NetState.Stamina - WalkState.Stamina) > 2.0)
 	{
@@ -1232,6 +1236,7 @@ void ASpaceMMOCharacterPawn::FollowServerState(const double DeltaSeconds)
 	WalkState.ShoveCentimetres = NetState.ShoveCentimetres;
 	WalkState.ShoveSeconds = NetState.ShoveSeconds;
 	WalkState.ShovesStarted = NetState.ShovesStarted;
+	WalkState.SpeedFactor = NetState.SpeedFactor;
 
 	// Which way is up where they are drawn, by the call their own client and the server take it from (task
 	// 182). Nothing else told this copy: it kept the up BeginPlay found at the system origin, where it began

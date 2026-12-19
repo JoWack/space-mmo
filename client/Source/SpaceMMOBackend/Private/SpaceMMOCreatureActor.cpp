@@ -16,6 +16,7 @@
 #include "SpaceMMOPlanetActor.h"
 #include "SpaceMMOPlanetTerrain.h"
 #include "SpaceMMORenderOrigin.h"
+#include "SpaceMMOShockActor.h"
 
 namespace SpaceMMOCreature
 {
@@ -377,6 +378,7 @@ void ASpaceMMOCreatureActor::Tick(const float DeltaSeconds)
 	if (GetNetMode() != NM_DedicatedServer)
 	{
 		Draw(DeltaSeconds);
+		ASpaceMMOShockActor::FollowSlow(*this, Body, ShockLook);
 	}
 }
 
@@ -479,8 +481,13 @@ void ASpaceMMOCreatureActor::ThinkOnServer(const double DeltaSeconds)
 		Mind.SecondsToAttack = FMath::Max(Mind.SecondsToAttack, 2.0 * DeltaSeconds);
 	}
 
+	// Slowed (task 231), all of its going about is: the same creature with slower legs. Its attacks are not.
+	FBackendCreatureKind Now = Kind;
+	Now.WalkMetresPerSecond *= Effects->SpeedFactor();
+	Now.RunMetresPerSecond *= Effects->SpeedFactor();
+
 	const ECreatureEvent Event =
-		FCreatureBrain::Step(Mind, Zone, Kind, RadiusMetres, Sightings, Kin, Random, DeltaSeconds);
+		FCreatureBrain::Step(Mind, Zone, Now, RadiusMetres, Sightings, Kin, Random, DeltaSeconds);
 
 	if (IsShoved())
 	{
@@ -614,6 +621,24 @@ void ASpaceMMOCreatureActor::Shove(const FVector& Way, const double Metres)
 	}
 }
 
+bool ASpaceMMOCreatureActor::Interrupt()
+{
+	if (!HasAuthority() || bDead || BlowsDue.IsEmpty())
+	{
+		return false;
+	}
+
+	BlowsDue.Reset();
+
+	// Stood through the flinch rather than through the swing it was stopped in. The time to its next was set as this one
+	// began, so it is out a whole attack.
+	const FString Flinch = TEXT("Hurt");
+	Mind.SecondsHeld = ClipSeconds(Asset, Flinch);
+	MulticastPlay(Flinch);
+
+	return true;
+}
+
 void ASpaceMMOCreatureActor::CarryShove(const FVector& Stood, const double DeltaSeconds, const double RadiusMetres)
 {
 	const FWalkConfig Walk;
@@ -687,8 +712,8 @@ FCreatureHitResult ASpaceMMOCreatureActor::TakeHit(const USpaceMMOCombatComponen
 		Fight->NoteCreatureKill(Kill);
 	}
 
-	// Nothing marks a corpse, nor what stands up in its place.
-	Effects->ClearMarks();
+	// Nothing marks or slows a corpse, nor what stands up in its place.
+	Effects->ClearAfflictions();
 
 	bDead = true;
 	SecondsDead = 0.0;

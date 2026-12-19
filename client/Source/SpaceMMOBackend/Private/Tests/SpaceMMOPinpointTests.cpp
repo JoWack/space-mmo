@@ -431,10 +431,10 @@ bool FSpaceMMOAbilitiesAreWhatIsEquippedTest::RunTest(const FString& Parameters)
 	TestNotNull(TEXT("It is the same one"), Person.Abilities->FindAbilitySpecFromHandle(Was));
 
 	// Off and on again, with one nobody has built in its place meanwhile.
-	Person.Combat->EquipForTest({TEXT("disruptor_bolt"), FString(), FString()});
+	Person.Combat->EquipForTest({TEXT("steady_stance"), FString(), FString()});
 	TestEqual(TEXT("One not built yet gives nothing, and the other is off"), OnKeys(), FString(TEXT("---")));
 	TestTrue(TEXT("The bar shows it, as one that cannot be used"),
-		Person.Combat->AbilityOn(0).NodeKey == TEXT("disruptor_bolt") && !Person.Combat->AbilityOn(0).bGranted);
+		Person.Combat->AbilityOn(0).NodeKey == TEXT("steady_stance") && !Person.Combat->AbilityOn(0).bGranted);
 	Person.Combat->EquipForTest(OnQ);
 	TestEqual(TEXT("Back, on Q"), OnKeys(), FString(TEXT("P--")));
 	TestEqual(TEXT("It has as long to wait as it had"), Person.Combat->PinpointCooldownSeconds(), 12.0, 1e-3);

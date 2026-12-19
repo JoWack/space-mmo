@@ -115,6 +115,12 @@ public:
 
 	/** How long a damage number floats before it is gone, and how long a target's bar stays after the last hit. */
 	static constexpr double NumberSeconds = 0.9;
+
+	/**
+	 * INTERRUPTED under a hit's number, so long after it (task 231): how far it has risen from where it began, in this
+	 * HUD's units, and how solid it is, nothing once gone. Pure, for the tests.
+	 */
+	static void InterruptedAt(double SecondsSince, double& OutRisen, float& OutOpacity);
 	static constexpr double TargetBarSeconds = 5.0;
 
 	/**
@@ -201,7 +207,7 @@ private:
 
 	FTargetMark& MarkFor(AActor* Target);
 
-	class UTextBlock* NumberAt(int32 Index);
+	class UTextBlock* TextAt(TArray<TObjectPtr<class UTextBlock>>& Pool, int32 Index);
 
 	/** Pinpoint's marks, over the bars (task 233). Made at run time for the reason the death panel's table is. */
 	UPROPERTY()
@@ -234,4 +240,8 @@ private:
 
 	UPROPERTY()
 	TArray<TObjectPtr<class UTextBlock>> Numbers;
+
+	/** INTERRUPTED, for each hit that did: kept apart from the numbers, as its font is its own. */
+	UPROPERTY()
+	TArray<TObjectPtr<class UTextBlock>> Words;
 };

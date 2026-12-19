@@ -12,6 +12,8 @@
  *
  * Run from PowerShell with the editor closed, quoted, as the other builders.
  *
+ * With -vent it makes only Vent's, and with -shock only Disruptor bolt's (task 231).
+ *
  * With -dump, it only prints every editable property of the objects inside the named assets (-assets=a,b), so a
  * template's settings are read before any are changed.
  */

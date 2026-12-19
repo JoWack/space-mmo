@@ -514,9 +514,17 @@ USpaceMMOCombatHud::FTargetMark& USpaceMMOCombatHud::MarkFor(AActor* Target)
 	return Marks.Add_GetRef(Made);
 }
 
-UTextBlock* USpaceMMOCombatHud::NumberAt(const int32 Index)
+void USpaceMMOCombatHud::InterruptedAt(const double SecondsSince, double& OutRisen, float& OutOpacity)
 {
-	while (Numbers.Num() <= Index)
+	const double Through = FMath::Clamp(SecondsSince / 0.6, 0.0, 1.0);
+
+	OutRisen = 27.0 * (1.0 - FMath::Square(1.0 - Through));
+	OutOpacity = SecondsSince < 0.0 ? 0.0f : static_cast<float>(1.0 - FMath::Clamp((SecondsSince - 0.8) / 0.4, 0.0, 1.0));
+}
+
+UTextBlock* USpaceMMOCombatHud::TextAt(TArray<TObjectPtr<UTextBlock>>& Pool, const int32 Index)
+{
+	while (Pool.Num() <= Index)
 	{
 		UTextBlock* Made = WidgetTree->ConstructWidget<UTextBlock>();
 
@@ -528,10 +536,10 @@ UTextBlock* USpaceMMOCombatHud::NumberAt(const int32 Index)
 			NumberSlot->SetAutoSize(true);
 		}
 
-		Numbers.Add(Made);
+		Pool.Add(Made);
 	}
 
-	return Numbers[Index];
+	return Pool[Index];
 }
 
 void USpaceMMOCombatHud::NativeTick(const FGeometry& Geometry, const float DeltaSeconds)
@@ -623,6 +631,7 @@ void USpaceMMOCombatHud::NativeTick(const FGeometry& Geometry, const float Delta
 	// then the numbers where each hit landed.
 	TArray<const AActor*> Shown;
 	int32 NumbersUsed = 0;
+	int32 WordsUsed = 0;
 
 	const USpaceMMORenderOriginSubsystem* Origin =
 		World != nullptr ? World->GetSubsystem<USpaceMMORenderOriginSubsystem>() : nullptr;
@@ -719,7 +728,11 @@ void USpaceMMOCombatHud::NativeTick(const FGeometry& Geometry, const float Delta
 			const FSpaceMMODealtHit& Hit = Hits[Index];
 			const double Age = Now - Hit.ArrivedSeconds;
 
-			if (Age > NumberSeconds || Origin == nullptr)
+			double Risen = 0.0;
+			float WordOpacity = 0.0f;
+			InterruptedAt(Hit.bInterrupted ? Age : -1.0, Risen, WordOpacity);
+
+			if ((Age > NumberSeconds && WordOpacity <= 0.0f) || Origin == nullptr)
 			{
 				continue;
 			}
@@ -732,11 +745,27 @@ void USpaceMMOCombatHud::NativeTick(const FGeometry& Geometry, const float Delta
 				continue;
 			}
 
+			// Their charge, their Vent or its blow, stopped (task 231): under what it hurt them, and staying a little longer.
+			if (WordOpacity > 0.0f)
+			{
+				UTextBlock* const Word = TextAt(Words, WordsUsed++);
+
+				Word->SetText(NSLOCTEXT("SpaceMMO", "Interrupted", "INTERRUPTED"));
+				Word->SetFont(FCoreStyle::GetDefaultFontStyle("Bold", 14));
+				Word->SetColorAndOpacity(FSlateColor(SpaceMMO::Style::Ice(WordOpacity)));
+				SpaceMMO::Hud::PlaceAt(Word, Point + FVector2D(24.0, 27.0 - Risen));
+				Word->SetVisibility(ESlateVisibility::HitTestInvisible);
+			}
+
+			if (Age > NumberSeconds)
+			{
+				continue;
+			}
 
 			// Floats up and fades over its life.
 			const float Life = static_cast<float>(Age / NumberSeconds);
 
-			UTextBlock* Number = NumberAt(NumbersUsed++);
+			UTextBlock* Number = TextAt(Numbers, NumbersUsed++);
 			FLinearColor Colour = Hit.Zone == EBackendHitZone::Head ? HeadGold : SpaceMMO::Style::TextPrimary();
 			Colour.A = 1.0f - Life * Life;
 
@@ -759,5 +788,10 @@ void USpaceMMOCombatHud::NativeTick(const FGeometry& Geometry, const float Delta
 	for (int32 Index = NumbersUsed; Index < Numbers.Num(); ++Index)
 	{
 		Numbers[Index]->SetVisibility(ESlateVisibility::Collapsed);
+	}
+
+	for (int32 Index = WordsUsed; Index < Words.Num(); ++Index)
+	{
+		Words[Index]->SetVisibility(ESlateVisibility::Collapsed);
 	}
 }

@@ -625,6 +625,7 @@ bool USpaceMMOPlaytestDriver::StepState()
 			if (const USpaceMMOAbilitySystemComponent* const Effects = USpaceMMOAbilitySystemComponent::Of(Pawn))
 			{
 				Me->SetNumberField(TEXT("marked"), Effects->MarkSecondsLeft());
+				Me->SetNumberField(TEXT("slowed"), Effects->SlowSecondsLeft());
 			}
 		}
 

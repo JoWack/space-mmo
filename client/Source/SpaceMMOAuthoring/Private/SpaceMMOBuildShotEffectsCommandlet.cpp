@@ -11,9 +11,11 @@
 #include "Materials/MaterialExpressionAdd.h"
 #include "Materials/MaterialExpressionConstant.h"
 #include "Materials/MaterialExpressionConstant2Vector.h"
+#include "Materials/MaterialExpressionComponentMask.h"
 #include "Materials/MaterialExpressionConstant3Vector.h"
 #include "Materials/MaterialExpressionDepthFade.h"
 #include "Materials/MaterialExpressionDistance.h"
+#include "Materials/MaterialExpressionLinearInterpolate.h"
 #include "Materials/MaterialExpressionMultiply.h"
 #include "Materials/MaterialExpressionOneMinus.h"
 #include "Materials/MaterialExpressionParticleColor.h"
@@ -900,9 +902,136 @@ namespace
 			return Material;
 		}
 
-		int32 Run(const bool bVentOnly)
+		/**
+		 * One strip of an arc (USpaceMMOShockArcs): a white core down the middle of the plane's V, in a soft ice glow to its
+		 * edges, at the game's Strength. Over many instances of one plane, and seen from either side.
+		 */
+		UMaterial* ShockArc()
 		{
-			// The bolt's are left as they are when only Vent's are asked for.
+			UMaterial* const Material = NewMaterial(TEXT("M_ShockArc"));
+
+			if (Material == nullptr)
+			{
+				Fail(TEXT("could not make the arc material."));
+
+				return nullptr;
+			}
+
+			Material->MaterialDomain = MD_Surface;
+			Material->BlendMode = BLEND_Translucent;
+			Material->SetShadingModel(MSM_Unlit);
+			Material->TwoSided = true;
+			Material->bUsedWithInstancedStaticMeshes = true;
+
+			// Nothing along the middle of V, one at either edge.
+			auto* const UV = Node<UMaterialExpressionTextureCoordinate>(Material, -1500, 0);
+			auto* const V = Node<UMaterialExpressionComponentMask>(Material, -1380, 0);
+			V->R = false;
+			V->G = true;
+			V->B = false;
+			V->A = false;
+			auto* const Off = Node<UMaterialExpressionSubtract>(Material, -1260, 0);
+			Off->ConstB = 0.5f;
+			auto* const Either = Node<UMaterialExpressionAbs>(Material, -1140, 0);
+			auto* const D = Node<UMaterialExpressionMultiply>(Material, -1020, 0);
+			D->ConstB = 2.0f;
+
+			UMaterialExpression* const Core = Falloff(Material, D, 3.2f, 0.7f, 250);
+			UMaterialExpression* const Round = Falloff(Material, D, 1.0f, 2.0f, 0);
+
+			auto* const Ice = Node<UMaterialExpressionConstant3Vector>(Material, -540, 450);
+			Ice->Constant = FLinearColor(3.4f, 8.4f, 12.0f);
+			auto* const White = Node<UMaterialExpressionConstant3Vector>(Material, -540, 550);
+			White->Constant = FLinearColor(17.0f, 19.0f, 20.0f);
+			auto* const Colour = Node<UMaterialExpressionLinearInterpolate>(Material, -300, 450);
+
+			auto* const Strength = Node<UMaterialExpressionScalarParameter>(Material, -540, -150);
+			Strength->ParameterName = TEXT("Strength");
+			Strength->DefaultValue = 1.0f;
+			auto* const Faint = Node<UMaterialExpressionMultiply>(Material, -400, 0);
+			Faint->ConstB = 0.55f;
+			auto* const Sum = Node<UMaterialExpressionAdd>(Material, -300, 100);
+			auto* const Whole = Node<UMaterialExpressionSaturate>(Material, -200, 100);
+			auto* const Opacity = Node<UMaterialExpressionMultiply>(Material, -100, 0);
+
+			Wire(UMaterialEditingLibrary::ConnectMaterialExpressions(UV, TEXT(""), V, TEXT(""))
+				&& UMaterialEditingLibrary::ConnectMaterialExpressions(V, TEXT(""), Off, TEXT("A"))
+				&& UMaterialEditingLibrary::ConnectMaterialExpressions(Off, TEXT(""), Either, TEXT(""))
+				&& UMaterialEditingLibrary::ConnectMaterialExpressions(Either, TEXT(""), D, TEXT("A"))
+				&& UMaterialEditingLibrary::ConnectMaterialExpressions(Ice, TEXT(""), Colour, TEXT("A"))
+				&& UMaterialEditingLibrary::ConnectMaterialExpressions(White, TEXT(""), Colour, TEXT("B"))
+				&& UMaterialEditingLibrary::ConnectMaterialExpressions(Core, TEXT(""), Colour, TEXT("Alpha"))
+				&& UMaterialEditingLibrary::ConnectMaterialExpressions(Round, TEXT(""), Faint, TEXT("A"))
+				&& UMaterialEditingLibrary::ConnectMaterialExpressions(Faint, TEXT(""), Sum, TEXT("A"))
+				&& UMaterialEditingLibrary::ConnectMaterialExpressions(Core, TEXT(""), Sum, TEXT("B"))
+				&& UMaterialEditingLibrary::ConnectMaterialExpressions(Sum, TEXT(""), Whole, TEXT(""))
+				&& UMaterialEditingLibrary::ConnectMaterialExpressions(Whole, TEXT(""), Opacity, TEXT("A"))
+				&& UMaterialEditingLibrary::ConnectMaterialExpressions(Strength, TEXT(""), Opacity, TEXT("B"))
+				&& UMaterialEditingLibrary::ConnectMaterialProperty(Colour, TEXT(""), MP_EmissiveColor)
+				&& UMaterialEditingLibrary::ConnectMaterialProperty(Opacity, TEXT(""), MP_Opacity),
+				TEXT("M_ShockArc"));
+
+			UMaterialEditingLibrary::RecompileMaterial(Material);
+			Save(Material);
+
+			return Material;
+		}
+
+		/** The light at the feet of somebody slowed: a soft round of ice on the ground, at the game's Strength. */
+		UMaterial* ShockPool()
+		{
+			UMaterial* const Material = NewMaterial(TEXT("M_ShockPool"));
+
+			if (Material == nullptr)
+			{
+				Fail(TEXT("could not make the pool material."));
+
+				return nullptr;
+			}
+
+			Material->MaterialDomain = MD_DeferredDecal;
+			Material->BlendMode = BLEND_Translucent;
+
+			UMaterialExpression* const Soft = Falloff(Material, FromCentre(Material), 1.0f, 1.8f, 0);
+
+			auto* const Strength = Node<UMaterialExpressionScalarParameter>(Material, -540, 200);
+			Strength->ParameterName = TEXT("Strength");
+			Strength->DefaultValue = 1.0f;
+			auto* const Lit = Node<UMaterialExpressionMultiply>(Material, -400, 100);
+			auto* const Ice = Node<UMaterialExpressionConstant3Vector>(Material, -400, 250);
+			Ice->Constant = FLinearColor(0.9f, 2.4f, 3.5f);
+			auto* const Out = Node<UMaterialExpressionMultiply>(Material, -250, 150);
+			auto* const Opacity = Node<UMaterialExpressionConstant>(Material, -250, 300);
+			Opacity->R = 1.0f;
+
+			Wire(UMaterialEditingLibrary::ConnectMaterialExpressions(Soft, TEXT(""), Lit, TEXT("A"))
+				&& UMaterialEditingLibrary::ConnectMaterialExpressions(Strength, TEXT(""), Lit, TEXT("B"))
+				&& UMaterialEditingLibrary::ConnectMaterialExpressions(Lit, TEXT(""), Out, TEXT("A"))
+				&& UMaterialEditingLibrary::ConnectMaterialExpressions(Ice, TEXT(""), Out, TEXT("B"))
+				&& UMaterialEditingLibrary::ConnectMaterialProperty(Out, TEXT(""), MP_EmissiveColor)
+				&& UMaterialEditingLibrary::ConnectMaterialProperty(Opacity, TEXT(""), MP_Opacity),
+				TEXT("M_ShockPool"));
+
+			UMaterialEditingLibrary::RecompileMaterial(Material);
+			Save(Material);
+
+			return Material;
+		}
+
+		int32 Run(const bool bVentOnly, const bool bShockOnly)
+		{
+			// The others are left as they are when only one ability's are asked for.
+			if (!bVentOnly)
+			{
+				ShockArc();
+				ShockPool();
+			}
+
+			if (bShockOnly)
+			{
+				return Done();
+			}
+
 			if (!bVentOnly)
 			{
 				UMaterial* const DustLook = DustMaterial();
@@ -919,6 +1048,11 @@ namespace
 			VentJets();
 			VentSteam(PuffLook);
 
+			return Done();
+		}
+
+		int32 Done() const
+		{
 			UE_LOG(LogSpaceMMOShotEffects, Display, TEXT("Shot effects: %s, %d problem(s)."),
 				Problems == 0 ? TEXT("Result: Succeeded") : TEXT("Result: FAILED"), Problems);
 
@@ -963,5 +1097,5 @@ int32 USpaceMMOBuildShotEffectsCommandlet::Main(const FString& Params)
 
 	FRun Run;
 
-	return Run.Run(FParse::Param(*Params, TEXT("vent")));
+	return Run.Run(FParse::Param(*Params, TEXT("vent")), FParse::Param(*Params, TEXT("shock")));
 }

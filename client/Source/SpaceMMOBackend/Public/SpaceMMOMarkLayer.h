@@ -17,6 +17,10 @@ class USpaceMMOCombatComponent;
  * <strong>A marked target behind cover shows no diamond.</strong> Showing the mark through walls is what the Exposed
  * upgrade is to buy (docs/weapons/laser-rifle.md), so the plain mark must not.
  *
+ * And what a Disruptor bolt does to this player (task 231), by the same day's other mock: SLOWED with its seconds, where
+ * MARKED goes and above it when both are on; and, if it stopped something of theirs, INTERRUPTED under the crosshair, a
+ * blink of ice from the screen's edges, and the charge's ring breaking apart.
+ *
  * Painted rather than built of widgets, as the crosshair is: every part of it is lines and one shape. Made by the combat
  * HUD over its own canvas of bars and numbers, so both measure the screen the same way.
  */
@@ -49,6 +53,17 @@ public:
 	 * empty one. Half its height is HalfHeight; it is 0.72 as wide. Pure, for the tests.
 	 */
 	static TArray<FVector2D> DiamondFill(const FVector2D& Centre, double HalfHeight, double Left);
+
+	/** INTERRUPTED at the crosshair is whole for the first of these and gone by the second; the rest of it is brief. */
+	static constexpr double WordWholeSeconds = 0.8;
+	static constexpr double WordGoneSeconds = 1.2;
+	static constexpr double BreakSeconds = 0.35;
+
+	/**
+	 * This player's own interruption, so long after it: how solid the word is, and how far into the break the ring and the
+	 * edges are, nothing to one and one when over. Pure, for the tests.
+	 */
+	static void InterruptedAt(double SecondsSince, float& OutWord, float& OutBreak);
 
 	/** "3 s": whole seconds, rounded up, so it never says 0 while the mark is on. */
 	static FString SecondsLine(double SecondsLeft);
@@ -86,7 +101,22 @@ private:
 	double OwnSecondsLeft = 0.0;
 	FVector2D OwnAt = FVector2D::ZeroVector;
 
+	/** And of their own slow, with where that chip is. */
+	double OwnSlowLeft = 0.0;
+	FVector2D OwnSlowAt = FVector2D::ZeroVector;
+
+	/** Their own interruption: the word, the break, whether a ring breaks, and how far under the crosshair the word is. */
+	float WordOpacity = 0.0f;
+	float Break = 1.0f;
+	bool bRingBreaks = false;
+	double WordBelow = 0.0;
+
+	/** The word under the crosshair. */
+	FSlateFontInfo InterruptedFont;
+
 	TSet<FString> Shown;
+	bool bSaidSlowed = false;
+	bool bSaidInterrupted = false;
 
 	UPROPERTY()
 	TObjectPtr<class UWidget> HealthPanel;

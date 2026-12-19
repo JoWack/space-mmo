@@ -303,7 +303,8 @@ FWalkState FCharacterWalkModel::Step(
 	// the instant they leave the ground decelerates mid-jump, and a jump that travels less far the
 	// faster you were going is the sort of thing that feels broken without being explicable. Air
 	// control is already a quarter of ground acceleration, so this changes very little up there.
-	const double TopSpeed = Config.TopSpeed(bSprinting);
+	// Slowed, the speed they accelerate toward is lower, so it comes on as a drag over a few steps and not a jolt.
+	const double TopSpeed = Config.TopSpeed(bSprinting) * FMath::Max(Result.SpeedFactor, 0.0);
 
 	const FVector Wanted =
 		((Forward * Clean.Move.X) + (Right * Clean.Move.Y)).GetClampedToMaxSize(1.0)

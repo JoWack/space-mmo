@@ -14,6 +14,7 @@
 #include "SpaceMMOCharacterPawn.h"
 #include "SpaceMMOCombatRules.h"
 #include "SpaceMMOCreatureActor.h"
+#include "SpaceMMODisruptorAbility.h"
 #include "SpaceMMOFightSubsystem.h"
 #include "SpaceMMOHeldWeapon.h"
 #include "SpaceMMOLootSubsystem.h"
@@ -23,6 +24,7 @@
 #include "SpaceMMOPlayerController.h"
 #include "SpaceMMORenderOrigin.h"
 #include "SpaceMMORifle.h"
+#include "SpaceMMOShockActor.h"
 #include "SpaceMMOShot.h"
 #include "SpaceMMOStationActor.h"
 #include "SpaceMMOVentAbility.h"
@@ -170,7 +172,28 @@ namespace
 			return FString();
 		}
 
+		// Said under the crosshair as it happened (task 231).
+		if (Refusal == TEXT("interrupted"))
+		{
+			return FString();
+		}
+
 		return Refusal.IsEmpty() ? FString(TEXT("That shot was refused")) : Refusal;
+	}
+}
+
+const TCHAR* LexToString(const ESpaceMMOInterrupted What)
+{
+	switch (What)
+	{
+	case ESpaceMMOInterrupted::Charge:
+		return TEXT("a charge");
+	case ESpaceMMOInterrupted::Vent:
+		return TEXT("a Vent");
+	case ESpaceMMOInterrupted::Blow:
+		return TEXT("a blow");
+	default:
+		return TEXT("nothing");
 	}
 }
 
@@ -455,7 +478,10 @@ void USpaceMMOCombatComponent::TickComponent(
 		ReportStamina(false);
 		WatchChargeOnServer();
 		WatchVentOnServer();
+		PassSpeedOn();
 	}
+
+	ShowSlowed();
 }
 
 void USpaceMMOCombatComponent::EndPlay(const EEndPlayReason::Type EndPlayReason)
@@ -1010,7 +1036,7 @@ int32 USpaceMMOCombatComponent::NumberShot()
 }
 
 void USpaceMMOCombatComponent::ShowOwnShot(
-	const FVector& AimPointKilometres, const int32 Shot, const bool bHeavy, const double Charge)
+	const FVector& AimPointKilometres, const int32 Shot, const bool bHeavy, const double Charge, const bool bDisrupts)
 {
 	if (HeldWeapon != nullptr)
 	{
@@ -1032,7 +1058,12 @@ void USpaceMMOCombatComponent::ShowOwnShot(
 	}
 
 	DrawOwnBolt(AimPointKilometres, bHeavy ? FSpaceMMOCharge::Pierces(HeavyRates, Charge) : 0,
-		ASpaceMMOBoltActor::PackLook(bHeavy, Charge));
+		bDisrupts ? ASpaceMMOBoltActor::DisruptorLook : ASpaceMMOBoltActor::PackLook(bHeavy, Charge));
+}
+
+uint8 USpaceMMOCombatComponent::FShotPower::Look() const
+{
+	return bDisrupts ? ASpaceMMOBoltActor::DisruptorLook : ASpaceMMOBoltActor::PackLook(bHeavy, Charge);
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -1051,6 +1082,11 @@ void USpaceMMOCombatComponent::GrantWeaponAbilities()
 bool USpaceMMOCombatComponent::MayUseFocusedAbility() const
 {
 	return !bDead && !WeaponName.IsEmpty() && HeavyRates.Has() && !IsOverheatedNow();
+}
+
+bool USpaceMMOCombatComponent::MayUseBoltAbility() const
+{
+	return !bDead && !WeaponName.IsEmpty() && !IsOverheatedNow();
 }
 
 FSpaceMMOAbilityOnKey USpaceMMOCombatComponent::AbilityOn(const int32 Slot) const
@@ -1177,6 +1213,11 @@ bool USpaceMMOCombatComponent::UseVentForTest()
 {
 	return UseAbility(USpaceMMOVentAbility::StaticClass(), FVector::ZeroVector);
 }
+
+bool USpaceMMOCombatComponent::UseDisruptorForTest(const FVector& AimPointKilometres)
+{
+	return UseAbility(USpaceMMODisruptorAbility::StaticClass(), AimPointKilometres);
+}
 #endif
 
 void USpaceMMOCombatComponent::PinpointHere(const FVector& AimPointKilometres, const int32 Shot)
@@ -1240,6 +1281,199 @@ void USpaceMMOCombatComponent::PinpointOnServer(const FVector& AimPointKilometre
 		CharacterId, Shot, Power.WeaponDamage, HeatAdded, Power.Pierces);
 
 	Fire(AimPointKilometres, Shot, FPlatformTime::Seconds(), Power);
+}
+
+// Disruptor bolt (task 231)
+
+void USpaceMMOCombatComponent::DisruptorHere(const FVector& AimPointKilometres, const int32 Shot)
+{
+	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Abilities: Disruptor bolt used, shot %d."), Shot);
+
+	// A plain bolt waits its cooldown after this as after any shot; the server holds the same.
+	LastRequestSeconds = GetWorld()->GetRealTimeSeconds();
+
+	ShowOwnShot(AimPointKilometres, Shot, false, 0.0, true);
+}
+
+void USpaceMMOCombatComponent::DisruptorOnServer(const FVector& AimPointKilometres, const int32 Shot)
+{
+	if (GetOwner() == nullptr || !GetOwner()->HasAuthority() || CharacterId == 0 || AimPointKilometres.ContainsNaN())
+	{
+		return;
+	}
+
+	EndServerCharge(TEXT("Disruptor bolt took its place"));
+
+	const double Now = ServerNowSeconds();
+
+	FShotPower Power;
+	Power.WeaponDamage = WeaponDamage;
+	Power.bDisrupts = true;
+
+	double HeatAdded = 0.0;
+
+	if (!TakeHeat(Power, Shot, Now, HeatAdded))
+	{
+		return;
+	}
+
+	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Abilities: character %d used Disruptor bolt with shot %d: %d weapon damage, %.1f heat."),
+		CharacterId, Shot, Power.WeaponDamage, HeatAdded);
+
+	Fire(AimPointKilometres, Shot, FPlatformTime::Seconds(), Power);
+}
+
+void USpaceMMOCombatComponent::DisruptReached(const FTracedShot& Traced, const int32 Shot)
+{
+	AActor* const Reached = Traced.Creature != nullptr ? static_cast<AActor*>(Traced.Creature)
+		: Traced.Target != nullptr ? Traced.Target->GetOwner() : nullptr;
+
+	if (Reached == nullptr)
+	{
+		return;
+	}
+
+	const FString Whom = Traced.Creature != nullptr
+		? Traced.Creature->GetDisplayName() : FString::Printf(TEXT("character %d"), Traced.Target->CharacterId);
+
+	const ESpaceMMOInterrupted What = Traced.Creature != nullptr
+		? (Traced.Creature->Interrupt() ? ESpaceMMOInterrupted::Blow : ESpaceMMOInterrupted::Nothing)
+		: Traced.Target->Interrupt();
+
+	if (USpaceMMOAbilitySystemComponent* const Theirs = USpaceMMOAbilitySystemComponent::Of(Reached))
+	{
+		Theirs->Slow(USpaceMMOAbilitySystemComponent::Of(GetOwner()));
+
+		UE_LOG(LogSpaceMMOBackend, Log,
+			TEXT("Abilities: character %d disrupted %s with shot %d: interrupted %s, slowed to %.0f%% for %.1f s."),
+			CharacterId, *Whom, Shot, LexToString(What), Theirs->SpeedFactor() * 100.0, Theirs->SlowSecondsLeft());
+	}
+	else
+	{
+		UE_LOG(LogSpaceMMOBackend, Warning, TEXT("Abilities: shot %d cannot slow %s: nothing there to hold an effect."), Shot, *Whom);
+	}
+
+	if (What != ESpaceMMOInterrupted::Nothing)
+	{
+		ClientInterruptedThem(Reached, Shot);
+	}
+}
+
+ESpaceMMOInterrupted USpaceMMOCombatComponent::Interrupt()
+{
+	if (GetOwner() == nullptr || !GetOwner()->HasAuthority() || bDead)
+	{
+		return ESpaceMMOInterrupted::Nothing;
+	}
+
+	if (VentBlastServerSeconds >= 0.0)
+	{
+		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Abilities: character %d's Vent, shot %d, was interrupted %.2f s before its blast."),
+			CharacterId, VentShot, VentBlastServerSeconds - ServerNowSeconds());
+
+		VentBlastServerSeconds = -1.0;
+		MulticastInterrupted(ESpaceMMOInterrupted::Vent, 0.0f);
+
+		return ESpaceMMOInterrupted::Vent;
+	}
+
+	// Only one others can see: the press of a shot about to be tapped off is not something they are doing yet.
+	const double Charge = FSpaceMMOCharge::TellFraction(ChargeTell, ServerNowSeconds());
+
+	if (Charge < 0.0)
+	{
+		return ESpaceMMOInterrupted::Nothing;
+	}
+
+	EndServerCharge(TEXT("interrupted"));
+
+	// Until they press again. Their release may be on its way already, sent before they heard.
+	bChargeWasInterrupted = true;
+	MulticastInterrupted(ESpaceMMOInterrupted::Charge, static_cast<float>(Charge));
+
+	return ESpaceMMOInterrupted::Charge;
+}
+
+void USpaceMMOCombatComponent::MulticastInterrupted_Implementation(const ESpaceMMOInterrupted What, const float Charge)
+{
+	UWorld* const World = GetWorld();
+
+	if (World == nullptr || World->GetNetMode() == NM_DedicatedServer)
+	{
+		return;
+	}
+
+	const APawn* const Pawn = Cast<APawn>(GetOwner());
+
+	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Abilities: %s of %s's was interrupted."), LexToString(What), *DisplayName);
+
+	if (What == ESpaceMMOInterrupted::Vent)
+	{
+		// The heat is gone all the same, so the arc empties at once, with no blast to empty into.
+		VentedRealSeconds = -1.0;
+
+		if (VentLook.IsValid())
+		{
+			VentLook->CallOff();
+		}
+
+		if (HeldWeapon != nullptr)
+		{
+			HeldWeapon->EndVent();
+		}
+	}
+	else if (What == ESpaceMMOInterrupted::Charge)
+	{
+		ASpaceMMOShockActor::BurstCharge(*this, Charge);
+	}
+
+	if (Pawn != nullptr && Pawn->IsLocallyControlled())
+	{
+		InterruptedRealSeconds = World->GetRealTimeSeconds();
+		bInterruptedCharge = What == ESpaceMMOInterrupted::Charge;
+
+		// Still holding the button, they are charging nothing: they have to press it again.
+		CancelCharge(TEXT("interrupted"));
+	}
+}
+
+void USpaceMMOCombatComponent::ClientInterruptedThem_Implementation(AActor* Target, const int32 Shot)
+{
+	// Its hit is here already: both are sent reliably, the hit first.
+	for (FSpaceMMODealtHit& Hit : RecentHits)
+	{
+		if (Hit.Shot == Shot && Hit.Target == Target)
+		{
+			Hit.bInterrupted = true;
+		}
+	}
+
+	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Abilities: shot %d interrupted %s, %.0f ms after the press."),
+		Shot, *GetNameSafe(Target), MillisecondsSinceSent(Shot));
+}
+
+void USpaceMMOCombatComponent::PassSpeedOn()
+{
+	ASpaceMMOCharacterPawn* const Walker = Cast<ASpaceMMOCharacterPawn>(GetOwner());
+	const USpaceMMOAbilitySystemComponent* const Effects = USpaceMMOAbilitySystemComponent::Of(Walker);
+	const double Factor = Effects != nullptr ? Effects->SpeedFactor() : 1.0;
+
+	if (Walker == nullptr || Walker->GetSpeedFactor() == Factor)
+	{
+		return;
+	}
+
+	Walker->SetSpeedFactor(Factor);
+
+	UE_LOG(LogSpaceMMOBackend, Log, TEXT("Abilities: character %d moves at %.0f%% of their speed."), CharacterId, Factor * 100.0);
+}
+
+void USpaceMMOCombatComponent::ShowSlowed()
+{
+	if (const ASpaceMMOCharacterPawn* const Walker = Cast<ASpaceMMOCharacterPawn>(GetOwner()))
+	{
+		ASpaceMMOShockActor::FollowSlow(*GetOwner(), Walker->GetBodyMesh(), ShockLook);
+	}
 }
 
 // Vent (task 231)
@@ -1454,6 +1688,11 @@ void USpaceMMOCombatComponent::AfterLanding(const FTracedShot& Traced, const int
 	if (Power.bMarks)
 	{
 		MarkReached(Traced, Shot);
+	}
+
+	if (Power.bDisrupts)
+	{
+		DisruptReached(Traced, Shot);
 	}
 
 	if (Power.ShoveMetres <= 0.0)
@@ -1716,6 +1955,13 @@ void USpaceMMOCombatComponent::SpawnShotLook(const FVector& StartKilometres, con
 	const FVector Up = Shooter != nullptr ? Shooter->GetSurfaceNormal() : FVector::UpVector;
 	const FSystemCoordinate Start(BoltStartKilometres(StartKilometres));
 
+	if (Look == ASpaceMMOBoltActor::DisruptorLook)
+	{
+		Bolt->LaunchDisruptor(Start, FSystemCoordinate(EndKilometres), EndedOn, EndNormal, Up);
+
+		return;
+	}
+
 	if (!ASpaceMMOBoltActor::IsBeamLook(Look))
 	{
 		Bolt->Launch(Start, FSystemCoordinate(EndKilometres), EndedOn, EndNormal, Up);
@@ -1817,6 +2063,7 @@ void USpaceMMOCombatComponent::ServerBeginCharge_Implementation()
 	}
 
 	ChargeBeganServerSeconds = ServerNowSeconds();
+	bChargeWasInterrupted = false;
 	DodgesAtServerCharge = DodgesStarted();
 	ChargeTell = FSpaceMMOCharge::Tell(HeavyRates, ChargeBeganServerSeconds, ServerReadySeconds());
 }
@@ -1874,8 +2121,10 @@ void USpaceMMOCombatComponent::ServerFire_Implementation(const FVector AimPointK
 {
 	// Whatever this shot was, the press it came from is over (task 232).
 	const double ChargeBegan = ChargeBeganServerSeconds;
+	const bool bInterrupted = bChargeWasInterrupted;
 	ChargeBeganServerSeconds = -1.0;
 	ChargeTell = FSpaceMMOChargeTell();
+	bChargeWasInterrupted = false;
 
 	if (!GetOwner() || !GetOwner()->HasAuthority() || bDead || CharacterId == 0 || WeaponName.IsEmpty())
 	{
@@ -1884,6 +2133,17 @@ void USpaceMMOCombatComponent::ServerFire_Implementation(const FVector AimPointK
 
 	if (AimPointKilometres.ContainsNaN())
 	{
+		return;
+	}
+
+	// Let go before its owner heard that it was interrupted (task 231). Not fired as a basic one either, as a release with
+	// no press on record is below: the bolt that stopped it stopped the whole of it.
+	if (bHeavyAsked && bInterrupted)
+	{
+		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Combat: shot %d from character %d refused: its charge was interrupted."), Shot, CharacterId);
+
+		ClientShotRefused(TEXT("interrupted"), Shot);
+
 		return;
 	}
 
@@ -2334,7 +2594,7 @@ void USpaceMMOCombatComponent::Fire(
 	}
 
 	MulticastBolt(Last.MuzzleKilometres, Last.EndKilometres, Last.EndedOn, Last.EndNormal, Shot,
-		ASpaceMMOBoltActor::PackLook(Power.bHeavy, Power.Charge), Through);
+		Power.Look(), Through);
 
 	for (int32 Index = 0; Index < Stretches.Num(); ++Index)
 	{
@@ -2417,7 +2677,8 @@ void USpaceMMOCombatComponent::FireStretch(const FTracedShot& Traced, const int3
 	}
 
 	// The API's own hit, until task 207 retires it, judges with the weapon's damage as it reads it: a heavy attack does
-	// a basic one's there, pierces as here, and marks nobody (ADR-0019); nor does Vent shove anybody there.
+	// a basic one's there, pierces as here, and marks nobody (ADR-0019); nor does Vent shove anybody there, nor Disruptor
+	// bolt stop or slow them.
 	USpaceMMOBackendClient* const Client = Backend();
 
 	if (Client == nullptr)
@@ -2681,10 +2942,10 @@ void USpaceMMOCombatComponent::Die(const FString& Killer, const int32 KillerChar
 	bDrawnByChoice = false;
 	DrawChoiceServerSeconds = ServerNowSeconds();
 
-	// A mark ends with them. Their cooldowns do not: dying is not a way to have an ability back.
+	// A mark or a slow ends with them. Their cooldowns do not: dying is not a way to have an ability back.
 	if (USpaceMMOAbilitySystemComponent* const Effects = USpaceMMOAbilitySystemComponent::Of(GetOwner()))
 	{
-		Effects->ClearMarks();
+		Effects->ClearAfflictions();
 	}
 
 	ShowDeathOnBody();
@@ -2786,6 +3047,7 @@ void USpaceMMOCombatComponent::ClientHitConfirmed_Implementation(
 	Dealt.bKilled = bKilled;
 	Dealt.ArrivedSeconds = Now;
 	Dealt.Target = Target;
+	Dealt.Shot = Shot;
 
 	RecentHits.Add(Dealt);
 

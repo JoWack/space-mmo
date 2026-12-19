@@ -8,6 +8,7 @@
 #include "Net/UnrealNetwork.h"
 #include "SpaceMMOBackendLog.h"
 #include "SpaceMMOCombatRules.h"
+#include "SpaceMMODisruptorAbility.h"
 #include "SpaceMMOHeat.h"
 #include "SpaceMMOPinpointAbility.h"
 #include "SpaceMMOVentAbility.h"
@@ -19,6 +20,9 @@ namespace SpaceMMO::AbilityTags
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(UsePinpoint, "Ability.Rifle.Pinpoint", "Asks for Pinpoint, with where it is aimed.");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(CooldownVent, "Cooldown.Rifle.Vent", "Vent was used lately.");
 	UE_DEFINE_GAMEPLAY_TAG_COMMENT(UseVent, "Ability.Rifle.Vent", "Asks for Vent.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(Slowed, "State.Slowed", "Slowed by a Disruptor bolt.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(CooldownDisruptor, "Cooldown.Rifle.Disruptor", "Disruptor bolt was used lately.");
+	UE_DEFINE_GAMEPLAY_TAG_COMMENT(UseDisruptor, "Ability.Rifle.Disruptor", "Asks for Disruptor bolt, with where it is aimed.");
 }
 
 namespace
@@ -36,6 +40,7 @@ namespace
 	{
 		return NodeKey == TEXT("pinpoint") ? USpaceMMOPinpointAbility::StaticClass()
 			: NodeKey == TEXT("vent") ? USpaceMMOVentAbility::StaticClass()
+			: NodeKey == TEXT("disruptor_bolt") ? USpaceMMODisruptorAbility::StaticClass()
 			: nullptr;
 	}
 }
@@ -82,6 +87,26 @@ USpaceMMOVentCooldown::USpaceMMOVentCooldown()
 	GiveTag(*Tags, SpaceMMO::AbilityTags::CooldownVent);
 }
 
+USpaceMMODisruptorCooldown::USpaceMMODisruptorCooldown()
+{
+	DurationPolicy = EGameplayEffectDurationType::HasDuration;
+	DurationMagnitude = FGameplayEffectModifierMagnitude(FScalableFloat(FSpaceMMODisruptor::CooldownSeconds));
+
+	UTargetTagsGameplayEffectComponent* const Tags = CreateDefaultSubobject<UTargetTagsGameplayEffectComponent>(TEXT("Tags"));
+	GEComponents.Add(Tags);
+	GiveTag(*Tags, SpaceMMO::AbilityTags::CooldownDisruptor);
+}
+
+USpaceMMOSlowEffect::USpaceMMOSlowEffect()
+{
+	DurationPolicy = EGameplayEffectDurationType::HasDuration;
+	DurationMagnitude = FGameplayEffectModifierMagnitude(FScalableFloat(FSpaceMMODisruptor::SlowSeconds));
+
+	UTargetTagsGameplayEffectComponent* const Tags = CreateDefaultSubobject<UTargetTagsGameplayEffectComponent>(TEXT("Tags"));
+	GEComponents.Add(Tags);
+	GiveTag(*Tags, SpaceMMO::AbilityTags::Slowed);
+}
+
 USpaceMMOMarkEffect::USpaceMMOMarkEffect()
 {
 	DurationPolicy = EGameplayEffectDurationType::HasDuration;
@@ -112,6 +137,7 @@ void USpaceMMOAbilitySystemComponent::GetLifetimeReplicatedProps(TArray<FLifetim
 	Super::GetLifetimeReplicatedProps(OutLifetimeProps);
 
 	DOREPLIFETIME(USpaceMMOAbilitySystemComponent, MarkEndsServerSeconds);
+	DOREPLIFETIME(USpaceMMOAbilitySystemComponent, SlowEndsServerSeconds);
 }
 
 void USpaceMMOAbilitySystemComponent::InitAbilityActorInfo(AActor* InOwnerActor, AActor* InAvatarActor)
@@ -162,7 +188,7 @@ void USpaceMMOAbilitySystemComponent::SetCharacter(const int32 InCharacterId)
 	{
 		SetEquipped({});
 		RemoveActiveEffects(FGameplayEffectQuery());
-		ClearMarks();
+		ClearAfflictions();
 
 		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Abilities: character %d's are put away; this player is character %d now."),
 			CharacterId, InCharacterId);
@@ -230,6 +256,17 @@ void USpaceMMOAbilitySystemComponent::SetEquipped(const TArray<FString>& NodeKey
 
 void USpaceMMOAbilitySystemComponent::Mark(UAbilitySystemComponent* By)
 {
+	Afflict(By, USpaceMMOMarkEffect::StaticClass(), MarkEndsServerSeconds);
+}
+
+void USpaceMMOAbilitySystemComponent::Slow(UAbilitySystemComponent* By)
+{
+	Afflict(By, USpaceMMOSlowEffect::StaticClass(), SlowEndsServerSeconds);
+}
+
+void USpaceMMOAbilitySystemComponent::Afflict(UAbilitySystemComponent* By, const TSubclassOf<UGameplayEffect> Effect,
+	double& EndsServerSeconds)
+{
 	if (!IsOwnerActorAuthoritative())
 	{
 		return;
@@ -239,7 +276,7 @@ void USpaceMMOAbilitySystemComponent::Mark(UAbilitySystemComponent* By)
 	// shooter's allies alone).
 	UAbilitySystemComponent* const From = By != nullptr ? By : this;
 	const FGameplayEffectSpecHandle Spec =
-		From->MakeOutgoingSpec(USpaceMMOMarkEffect::StaticClass(), 1.0f, From->MakeEffectContext());
+		From->MakeOutgoingSpec(Effect, 1.0f, From->MakeEffectContext());
 
 	if (!Spec.IsValid())
 	{
@@ -248,24 +285,33 @@ void USpaceMMOAbilitySystemComponent::Mark(UAbilitySystemComponent* By)
 
 	const FActiveGameplayEffectHandle Handle = From->ApplyGameplayEffectSpecToTarget(*Spec.Data, this);
 
-	if (const FActiveGameplayEffect* const Effect = GetActiveGameplayEffect(Handle))
+	if (const FActiveGameplayEffect* const Active = GetActiveGameplayEffect(Handle))
 	{
-		MarkEndsServerSeconds = FMath::Max(MarkEndsServerSeconds, ServerNowSeconds() + Effect->GetDuration());
+		EndsServerSeconds = FMath::Max(EndsServerSeconds, ServerNowSeconds() + Active->GetDuration());
 	}
 }
 
-void USpaceMMOAbilitySystemComponent::ClearMarks()
+void USpaceMMOAbilitySystemComponent::ClearAfflictions()
 {
 	if (IsOwnerActorAuthoritative())
 	{
-		RemoveActiveEffectsWithGrantedTags(FGameplayTagContainer(SpaceMMO::AbilityTags::Marked));
+		FGameplayTagContainer Tags(SpaceMMO::AbilityTags::Marked);
+		Tags.AddTag(SpaceMMO::AbilityTags::Slowed);
+
+		RemoveActiveEffectsWithGrantedTags(Tags);
 		MarkEndsServerSeconds = -1.0;
+		SlowEndsServerSeconds = -1.0;
 	}
 }
 
-double USpaceMMOAbilitySystemComponent::MarkSecondsLeft() const
+double USpaceMMOAbilitySystemComponent::SecondsUntil(const double ServerSeconds) const
 {
-	return MarkEndsServerSeconds < 0.0 ? 0.0 : FMath::Max(0.0, MarkEndsServerSeconds - ServerNowSeconds());
+	return ServerSeconds < 0.0 ? 0.0 : FMath::Max(0.0, ServerSeconds - ServerNowSeconds());
+}
+
+double USpaceMMOAbilitySystemComponent::SpeedFactor() const
+{
+	return HasMatchingGameplayTag(SpaceMMO::AbilityTags::Slowed) ? FSpaceMMODisruptor::SlowedFactor : 1.0;
 }
 
 int32 USpaceMMOAbilitySystemComponent::DamageTakenPercent() const

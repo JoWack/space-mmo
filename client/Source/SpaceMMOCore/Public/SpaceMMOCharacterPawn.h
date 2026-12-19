@@ -85,6 +85,10 @@ struct FCharacterNetState
 
 	UPROPERTY()
 	uint8 ShovesStarted = 0;
+
+	/** What is left of their top speed (task 231): the owner steps by the server's, or it would run ahead and be pulled back. */
+	UPROPERTY()
+	float SpeedFactor = 1.0f;
 };
 
 /** Which way a body goes down (task 201): away from the shot that killed it. */
@@ -458,6 +462,18 @@ public:
 	/** Whether a shove is carrying them now, as this machine has it; and how many have. */
 	bool IsShoved() const { return FCharacterWalkModel::IsShoved(WalkState); }
 	uint8 GetShovesStarted() const { return WalkState.ShovesStarted; }
+
+	/** Server: what the effects on them leave of their top speed (task 231), one for all of it. */
+	void SetSpeedFactor(const double Factor)
+	{
+		if (HasAuthority())
+		{
+			WalkState.SpeedFactor = Factor;
+		}
+	}
+
+	/** And what that is, as this machine has it. */
+	double GetSpeedFactor() const { return WalkState.SpeedFactor; }
 
 	/** The stagger clips config names: thrown backward, hit from in front, and thrown forward. */
 	const FSoftObjectPath& GetShovedBackClip() const { return ShovedBackClip; }

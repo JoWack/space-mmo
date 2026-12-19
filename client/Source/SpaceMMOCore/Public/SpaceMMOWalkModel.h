@@ -261,6 +261,13 @@ struct SPACEMMOCORE_API FWalkState
 	double ShoveSeconds = 0.0;
 	uint8 ShovesStarted = 0;
 
+	/**
+	 * What an effect on them leaves of their top speed (task 231; ADR-0019 point 4): one for none, 0.7 for Disruptor's
+	 * slow. Running and sprinting only. A roll is the way out of a slow and goes as far as ever, and so does a jump. Only
+	 * the server sets it; the owner is told, and steps by it too.
+	 */
+	double SpeedFactor = 1.0;
+
 	/** Orientation, with Z aligned to whatever counts as up where the character is standing. */
 	UPROPERTY(BlueprintReadWrite, Category = "SpaceMMO|Walk")
 	FQuat Rotation = FQuat::Identity;

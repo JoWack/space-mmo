@@ -47,7 +47,7 @@ Distance, weak points and timing. Little heat, little area, high single-target d
 | **Steady stance** | Active, 20 s | For 6 s you cannot move, but your bolts add no heat and your range grows 50%. Moving ends it. |
 | ↳ Braced | Upgrade | Damage taken while in the stance is reduced 20%. |
 | ↳ Quick set | Upgrade | You may take three steps without ending it. |
-| **Disruptor bolt** | Active, 15 s | A bolt that interrupts whatever the target is doing and slows them 30% for 3 s. |
+| **Disruptor bolt** | Active, 15 s | A bolt that interrupts a charge, a Vent or a creature's blow, and slows its target 30% for 3 s. Costs a bolt's heat and does a bolt's damage. |
 | ↳ Feedback | Upgrade | An interrupted ability goes on cooldown for 3 s longer. |
 | ↳ Snare | Upgrade | The slow becomes a 1 s root. |
 | Long sight | Passive | +10% damage against targets more than 30 m away. |

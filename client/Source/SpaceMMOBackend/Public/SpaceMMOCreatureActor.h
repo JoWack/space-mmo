@@ -179,6 +179,18 @@ public:
 	void Shove(const FVector& Way, double Metres);
 	bool IsShoved() const { return ShoveMetres > 0.0; }
 
+	/**
+	 * Server: stops a blow it has begun and not yet landed (task 231): it flinches instead, and waits its usual time to
+	 * attack again. False, and nothing done, with no blow on its way.
+	 */
+	bool Interrupt();
+
+#if WITH_DEV_AUTOMATION_TESTS
+	/** For the tests: a blow begun, due this long from now, and how many are. */
+	void BeginBlowForTest(const double Seconds) { BlowsDue = {Seconds}; }
+	int32 GetBlowsDueForTest() const { return BlowsDue.Num(); }
+#endif
+
 	bool IsDead() const { return bDead; }
 	int32 GetHealth() const { return Health; }
 	int32 GetMaxHealth() const { return MaxHealth; }
@@ -235,6 +247,9 @@ private:
 	/** The effects on it (ADR-0019): so far only a mark. It has no abilities; its attacks are its brain's. */
 	UPROPERTY()
 	TObjectPtr<USpaceMMOAbilitySystemComponent> Effects;
+
+	/** The arcs over it on this machine, while it is slowed (task 231). */
+	TWeakObjectPtr<class ASpaceMMOShockActor> ShockLook;
 
 	UPROPERTY(ReplicatedUsing = OnRep_Asset)
 	FString Asset;

@@ -51,6 +51,9 @@ namespace SpaceMMO::ShotEffects
  * then, so the shooter and whoever is hit can both tell the charge that pierces. Joe chose that look, "ice at full", from
  * the mock on 17 December. Where it went through somebody, a smaller flash and sparks come out of their far side.
  *
+ * Disruptor bolt (task 231) flies as the bolt does, in ice, with arcs round it, and bursts in arcs where it lands. Joe
+ * chose ice over violet on 18 December.
+ *
  * Drawn on every client and never replicated: the server multicasts the two ends and what the shot met, and each
  * machine draws its own. Held in system space and placed against the render origin every frame, so a rebase mid-flight
  * cannot strand it. It lives until the last of its landing is gone; at most MaxScorches scorches are kept in a world,
@@ -85,18 +88,29 @@ public:
 	void LaunchBeam(const FSystemCoordinate& Start, const FSystemCoordinate& End, ESpaceMMOBoltEnd EndedOn,
 		const FVector& Normal, const FVector& Up, float Charge, const TArray<FSystemCoordinate>& Through);
 
+	/** Disruptor bolt (task 231): a bolt in ice, with arcs round it and out of its landing. */
+	void LaunchDisruptor(const FSystemCoordinate& Start, const FSystemCoordinate& End, ESpaceMMOBoltEnd EndedOn,
+		const FVector& Normal, const FVector& Up);
+
 	/**
-	 * A shot's look in one byte, for the multicast: 0 a bolt, otherwise the beam, its charge in the rest. A full charge
-	 * comes back as exactly one, as the ice depends on it.
+	 * A shot's look in one byte, for the multicast: 0 a bolt, 1 a Disruptor bolt, otherwise the beam, its charge in the
+	 * rest. A full charge comes back as exactly one, as the ice depends on it.
 	 */
 	static uint8 PackLook(bool bBeam, double Charge);
-	static bool IsBeamLook(uint8 Look) { return Look != 0; }
+	static constexpr uint8 DisruptorLook = 1;
+	static bool IsBeamLook(uint8 Look) { return Look > DisruptorLook; }
 	static float BeamChargeOf(uint8 Look);
 
 	/** The beam is bright this long, thins and fades by BeamGoneSeconds, and leaves a faint thread till BeamThreadSeconds. */
 	static constexpr double BeamBrightSeconds = 0.06;
 	static constexpr double BeamGoneSeconds = 0.3;
 	static constexpr double BeamThreadSeconds = 0.5;
+
+	/** A Disruptor bolt's landing: how long its light and arcs last, how many there are, how far they go, how often they jump. */
+	static constexpr double ShockSeconds = 0.3;
+	static constexpr int32 ShockArcs = 7;
+	static constexpr double ShockArcCentimetres = 55.0;
+	static constexpr double ShockJumpsPerSecond = 25.0;
 
 	/** Its glow across, and its white core's, at no charge and at full: 8 to 18 cm round 2 to 4. */
 	static double BeamSheathCentimetres(float Charge) { return 8.0 + 10.0 * FMath::Clamp(Charge, 0.0f, 1.0f); }
@@ -151,6 +165,10 @@ public:
 	const TArray<TObjectPtr<UStaticMeshComponent>>& GetExitFlashes() const { return ExitFlashes; }
 	const TArray<TObjectPtr<UNiagaraComponent>>& GetExitSparks() const { return ExitSparks; }
 
+	/** Whether it is a Disruptor bolt, and its arcs as drawn. */
+	bool IsDisruptor() const { return bDisruptor; }
+	const class USpaceMMOShockArcs* GetArcs() const { return Arcs; }
+
 	/** Removes this bolt's scorch now; the cap's way of making room. */
 	void EndScorch();
 
@@ -171,6 +189,10 @@ protected:
 
 	UPROPERTY(VisibleAnywhere, Category = "SpaceMMO|Combat")
 	TObjectPtr<class UStaticMeshComponent> Flash;
+
+	/** A Disruptor bolt's only. */
+	UPROPERTY(Transient)
+	TObjectPtr<class USpaceMMOShockArcs> Arcs;
 
 	UPROPERTY(Transient)
 	TObjectPtr<UNiagaraComponent> Sparks;
@@ -219,6 +241,11 @@ private:
 
 	/** Where it came out of each one it went through, in system space. */
 	TArray<FSystemCoordinate> ExitPositions;
+
+	/** A Disruptor bolt's arcs: round it as it flies, from Tail to Travelled metres along; out of the landing after. */
+	void DrawArcs(const FVector& Start, const FVector& End, double Tail, double Travelled);
+
+	bool bDisruptor = false;
 
 	/** Negative for a bolt; the charge for a beam. */
 	float BeamCharge = -1.0f;

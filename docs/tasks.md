@@ -12954,8 +12954,8 @@ a machine 98% busy and standing still with no screen open. It did not repeat. Re
 bottom of it. Grouping or scrolling them is interface, so Joe's to choose.
 
 **Step 5 begun 18 December: Vent and Disruptor bolt proposed and mocked, then chosen by Joe ("Yes to all"): Vent as hot
-air and dust (A), Disruptor's arcs in ice (A), and Vent used while overheated, ending the lock. Vent is built (below);
-Disruptor bolt is next.** Why these two: with Pinpoint they fill the bar, one is close defence and one is control, they come one from each tree, and
+air and dust (A), Disruptor's arcs in ice (A), and Vent used while overheated, ending the lock. Both are built
+(below).** Why these two: with Pinpoint they fill the bar, one is close defence and one is control, they come one from each tree, and
 between them they teach the walk model the two things most later abilities need (a shove, a speed factor). ADR-0019 had
 already named Vent a good second.
 
@@ -13008,6 +13008,36 @@ slowed, so in those pictures the one thrown has landed before the ring is out; a
 
 **Not checked in play**: Vent on a creature (tested headless), on somebody mid-air or against a wall, on a slope, at night,
 in first person, and with more than one person in reach.
+
+**Disruptor bolt built 19 December**, which fills the three keys:
+- *The ability*: `USpaceMMODisruptorAbility`, on the same base. A bolt from the same muzzle at the same speed as any other, for
+  a bolt's damage (55) and 8 heat; not while overheated. What it does besides, it does only to whoever it hurts.
+- *The interrupt*, decided on the server as the bolt lands (`Interrupt`):
+  - **a charge others can see** (held 0.2 s, the muzzle light's own rule) ends and nothing is fired, and the button, still
+    held, does nothing until pressed again. A release already on its way when it landed is refused, so it is who was first
+    on the server that counts. A tap is not a charge, so a bolt cannot be interrupted;
+  - **a Vent in its quarter second** never blasts. Its heat is gone and its cooldown runs: that is the price of being caught;
+  - **a creature's blow not yet landed** is gone, and it stands through its flinch.
+- *The slow* is a GameplayEffect of 3 s whose factor (0.7) reaches the walk model as `FWalkState::SpeedFactor`: the server
+  steps by it and the owner adopts it with their net state and predicts by it. Run and sprint only: a dodge, a jump and a
+  shove are not slowed. A second bolt starts the 3 s again and does not slow further. Death clears it. Creatures
+  walk and run by it too.
+- *The look*: ice arcs on one component (`USpaceMMOShockArcs`, flat strips turned to the eye, pulled 35 cm toward it so a
+  body does not swallow them), used round the bolt, where it lands, at the muzzle of a stopped charge and over the body for
+  as long as the slow lasts, with a pool of light at the feet. `ASpaceMMOShockActor` follows the tag, not the bolt, so
+  somebody who comes into view of a slowed person sees it too.
+- *The words* as mocked: INTERRUPTED under the crosshair with the charge ring breaking, SLOWED counting above the health bar (over MARKED
+  when both), and INTERRUPTED under the shooter's damage number. **One difference**: the mock put the shooter's word
+  right of the body; the game's damage number stands on the body, so the word does too.
+
+Checked by `SpaceMMO.Disruptor.*` and `SpaceMMO.Walk.ASlowSlowsTheirLegsOnly`, seen failing against fifteen planted bugs. Played
+with `tools/playtest/scenarios/disruptor.py`, three players: a charge and a Vent stopped, on the server and on every machine; the
+one hit walking at 4.2 m/s of their 6.0, the same on their own screen, and back to 6.0 after; marked and slowed at once; and a Rooftop
+Predator slowed and its blow stopped. `vent.py` and `pinpoint.py` pass again.
+
+**Not checked in play**: at night, in first person, sprinting or dodging while slowed, on another race's body than an
+orc's, two people using it on one, and through a real connection's delay (all of this ran on one machine, about 1 ms away).
+**The upgrades** (Feedback, Snare) can be taken on the tree and do nothing yet, like every other upgrade.
 
 ## 232 — Heat and the heavy attack, decided on the game server
 

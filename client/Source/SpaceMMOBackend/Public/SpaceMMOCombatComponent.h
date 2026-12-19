@@ -32,7 +32,31 @@ struct SPACEMMOBACKEND_API FSpaceMMODealtHit
 
 	/** Whom it hit, for their bar over their head. */
 	TWeakObjectPtr<AActor> Target;
+
+	/** The shot it was, and whether that interrupted something they were doing (task 231), which is said with it. */
+	int32 Shot = 0;
+	bool bInterrupted = false;
 };
+
+/** What a Disruptor bolt stopped somebody doing (task 231). */
+UENUM()
+enum class ESpaceMMOInterrupted : uint8
+{
+	/** Nothing: there was nothing under way. They are slowed all the same. */
+	Nothing,
+
+	/** A heavy attack's charge, held. */
+	Charge,
+
+	/** A Vent, in the quarter second between its press and its blast. The heat it let go is gone. */
+	Vent,
+
+	/** A creature's blow, on its way. */
+	Blow,
+};
+
+/** Its name in a log line. */
+SPACEMMOBACKEND_API const TCHAR* LexToString(ESpaceMMOInterrupted What);
 
 /** What is on one of the ability keys, for the bar (task 231 step 4). */
 struct FSpaceMMOAbilityOnKey
@@ -241,6 +265,27 @@ public:
 	/** Server: Vent itself. The heat goes now and is the blast's, which comes FSpaceMMOVent::FlareSeconds later. */
 	void VentOnServer(int32 Shot);
 
+	/** Whether an ability that fires an ordinary bolt may be used now: alive, armed, and not overheated. */
+	bool MayUseBoltAbility() const;
+
+	/** Owner: Disruptor bolt pressed. The bolt in its ice, the recoil and the heat at once, as a shot's are on the click. */
+	void DisruptorHere(const FVector& AimPointKilometres, int32 Shot);
+
+	/** Server: Disruptor bolt itself: a bolt's shot, interrupting and slowing whoever it reaches. */
+	void DisruptorOnServer(const FVector& AimPointKilometres, int32 Shot);
+
+	/**
+	 * Server: stops whatever they are in the middle of, if anything (task 231), and tells every machine, their own
+	 * among them. A press too young for anybody to have seen a charge from it is left alone: it may be a tap.
+	 */
+	ESpaceMMOInterrupted Interrupt();
+
+	/** Owner: when something of this player's was last interrupted, by this machine's real clock; negative for never. */
+	double GetInterruptedSeconds() const { return InterruptedRealSeconds; }
+
+	/** And whether it was a charge, whose ring breaks. */
+	bool WasChargeInterrupted() const { return bInterruptedCharge; }
+
 	/** Owner: the server refused an ability. Its guessed heat goes, and Vent's look; GAS takes back its cooldown. */
 	void AbilityRejected(FString Ability, int32 Shot);
 
@@ -317,6 +362,17 @@ public:
 	bool IsDeadForTest() const { return bDead; }
 	bool UsePinpointForTest(const FVector& AimPointKilometres);
 	bool UseVentForTest();
+	bool UseDisruptorForTest(const FVector& AimPointKilometres);
+
+	/** For the tests: the owner's own press held, and whether it still is. */
+	void HoldPressForTest(const double PressedRealSeconds) { FirePressedSeconds = PressedRealSeconds; }
+	bool IsPressHeldForTest() const { return FirePressedSeconds >= 0.0; }
+
+	/** And a release arriving at the server. */
+	void ServerFireForTest(const FVector& Aim, const int32 Shot, const bool bHeavy) { ServerFire_Implementation(Aim, Shot, bHeavy); }
+
+	/** And the server handing their speed to their body, as it does every frame. */
+	void PassSpeedOnForTest() { PassSpeedOn(); }
 
 	/** For the tests: the server's clock reaching the blast of a Vent under way. */
 	void WatchVentForTest() { WatchVentOnServer(); }
@@ -383,8 +439,8 @@ protected:
 	 * Draws a bolt everywhere but on the shooter's own screen, which drew it on the click (task 198): from the muzzle
 	 * to wherever it stopped, and its landing on what it stopped on (task 224), facing out along EndNormal.
 	 *
-	 * Look is ASpaceMMOBoltActor::PackLook's: a bolt, or the heavy attack's beam and its charge (task 232), which went
-	 * into each of ThroughKilometres on its way, the people it pierced.
+	 * Look is ASpaceMMOBoltActor::PackLook's: a bolt, a Disruptor bolt, or the heavy attack's beam and its charge (task
+	 * 232), which went into each of ThroughKilometres on its way, the people it pierced.
 	 */
 	UFUNCTION(NetMulticast, Unreliable)
 	void MulticastBolt(FVector StartKilometres, FVector EndKilometres, ESpaceMMOBoltEnd EndedOn,
@@ -397,6 +453,18 @@ protected:
 	UFUNCTION(Client, Reliable)
 	void ClientHitConfirmed(
 		int32 Damage, EBackendHitZone Zone, FVector PointKilometres, bool bKilled, AActor* Target, int32 Shot);
+
+	/**
+	 * Something of this character's was interrupted (task 231). Reliable, as a lost one would leave its owner holding a
+	 * charge the server has ended, and everyone watching a blast that never was. Every machine ends what it draws of it,
+	 * and bursts a charge at the muzzle, as full as it was; the owner's drops the press.
+	 */
+	UFUNCTION(NetMulticast, Reliable)
+	void MulticastInterrupted(ESpaceMMOInterrupted What, float Charge);
+
+	/** This player's shot interrupted somebody: said with its damage. */
+	UFUNCTION(Client, Reliable)
+	void ClientInterruptedThem(AActor* Target, int32 Shot);
 
 	/** This player's Pinpoint marked somebody: the brackets snap onto them. */
 	UFUNCTION(Client, Reliable)
@@ -578,6 +646,12 @@ private:
 
 		/** How far whoever it hits and leaves alive is shoved, away from it (Vent, task 231). */
 		double ShoveMetres = 0.0;
+
+		/** Whether it interrupts and slows whoever it hits and leaves alive (Disruptor bolt, task 231). */
+		bool bDisrupts = false;
+
+		/** How it is drawn, as ASpaceMMOBoltActor packs it. */
+		uint8 Look() const;
 	};
 
 	/** Server: the heavy attack at a charge, nothing to one. */
@@ -587,7 +661,7 @@ private:
 	bool TakeHeat(const FShotPower& Power, int32 Shot, double Now, double& OutAdded);
 
 	/** Owner: everything a shot shows on the click: its heat, recoil, bolt or beam, and the end of a sprint. */
-	void ShowOwnShot(const FVector& AimPointKilometres, int32 Shot, bool bHeavy, double Charge);
+	void ShowOwnShot(const FVector& AimPointKilometres, int32 Shot, bool bHeavy, double Charge, bool bDisrupts = false);
 
 	/** Owner: the next shot's number, with the time it was sent. */
 	int32 NumberShot();
@@ -601,7 +675,16 @@ private:
 	/** Server: the blast, from where they stand now, on everyone it reaches and may hurt. */
 	void Blast(double Heat, int32 Shot);
 
-	/** Server: what landed and left them alive also does: marks them, or shoves them. */
+	/** Server: interrupts and slows whoever a Disruptor bolt reached, and tells its owner if there was anything to stop. */
+	void DisruptReached(const FTracedShot& Traced, int32 Shot);
+
+	/** Server, each frame: what the effects on them leave of their speed, to the body that walks. */
+	void PassSpeedOn();
+
+	/** Every machine that draws, each frame: the arcs over them, while they are slowed. */
+	void ShowSlowed();
+
+	/** Server: what landed and left them alive also does: marks, disrupts or shoves them. */
 	void AfterLanding(const FTracedShot& Traced, int32 Shot, const FShotPower& Power);
 
 	/** Every machine that draws: Vent's flare and blast on this body, Heat out of a hundred. */
@@ -781,6 +864,16 @@ private:
 
 	/** The last Vent drawn on this machine, to call off. */
 	TWeakObjectPtr<class ASpaceMMOVentActor> VentLook;
+
+	/** Server: their last charge was interrupted and the key not pressed since: the release on its way fires nothing. */
+	bool bChargeWasInterrupted = false;
+
+	/** Owner: when this player was last interrupted, and whether in a charge; see GetInterruptedSeconds. */
+	double InterruptedRealSeconds = -1.0;
+	bool bInterruptedCharge = false;
+
+	/** The arcs over this body on this machine, while it is slowed. */
+	TWeakObjectPtr<class ASpaceMMOShockActor> ShockLook;
 
 	TWeakObjectPtr<AActor> LastMarked;
 	double LastMarkedSeconds = -1.0;

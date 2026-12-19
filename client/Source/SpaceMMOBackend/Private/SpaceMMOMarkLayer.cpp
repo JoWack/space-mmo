@@ -31,6 +31,18 @@ namespace
 	const FVector2D ChipSize(168.0, 33.0);
 	constexpr double ChipAbovePanel = 6.0;
 
+	// The interruption's, from its own mock: the word's middle under the crosshair, clear of OVERHEATED when that is there
+	// too; the ring's quarters and how far they fly; and how far in from each edge the ice comes.
+	constexpr double WordBelowCrosshair = 63.0;
+	constexpr double WordBelowOverheated = 82.0;
+	constexpr double RingRadius = 27.0;
+	constexpr double RingPieceRadians = 1.1;
+	constexpr double RingFlies = 24.0;
+	constexpr float RingThickness = 5.0f;
+	constexpr double EdgeFromSides = 180.0;
+	constexpr double EdgeFromTop = 135.0;
+	constexpr float EdgeOpacity = 0.5f;
+
 	/** The dark behind every ice line, so pale sand does not hide it. */
 	FLinearColor Dark(const float Alpha)
 	{
@@ -71,6 +83,7 @@ USpaceMMOMarkLayer::USpaceMMOMarkLayer(const FObjectInitializer& ObjectInitializ
 	// In Slate's points, 4/3 px each: the mock's 18 px.
 	WordFont = FCoreStyle::GetDefaultFontStyle("Bold", 13);
 	SecondsFont = FCoreStyle::GetDefaultFontStyle("Regular", 13);
+	InterruptedFont = FCoreStyle::GetDefaultFontStyle("Bold", 16);
 	ChipBrush = SpaceMMO::Style::Rounded(Dark(0.78f), SpaceMMO::Style::Ice(), 1.5f, FVector4(4.5, 4.5, 4.5, 4.5));
 }
 
@@ -120,6 +133,21 @@ TArray<FVector2D> USpaceMMOMarkLayer::DiamondFill(const FVector2D& Centre, const
 	return Level < 0.0
 		? TArray<FVector2D>{At - Across, At + Across, Centre + Side, Bottom, Centre - Side}
 		: TArray<FVector2D>{At - Across, At + Across, Bottom};
+}
+
+void USpaceMMOMarkLayer::InterruptedAt(const double SecondsSince, float& OutWord, float& OutBreak)
+{
+	if (SecondsSince < 0.0)
+	{
+		OutWord = 0.0f;
+		OutBreak = 1.0f;
+
+		return;
+	}
+
+	OutWord = static_cast<float>(
+		1.0 - FMath::Clamp((SecondsSince - WordWholeSeconds) / (WordGoneSeconds - WordWholeSeconds), 0.0, 1.0));
+	OutBreak = static_cast<float>(FMath::Clamp(SecondsSince / BreakSeconds, 0.0, 1.0));
 }
 
 FString USpaceMMOMarkLayer::SecondsLine(const double SecondsLeft)
@@ -259,6 +287,9 @@ void USpaceMMOMarkLayer::NativeTick(const FGeometry& Geometry, const float Delta
 	Diamonds.Reset();
 	bBrackets = false;
 	OwnSecondsLeft = 0.0;
+	OwnSlowLeft = 0.0;
+	WordOpacity = 0.0f;
+	Break = 1.0f;
 
 	TSet<FString> NowShown;
 
@@ -346,6 +377,30 @@ void USpaceMMOMarkLayer::NativeTick(const FGeometry& Geometry, const float Delta
 		{
 			NowShown.Add(TEXT("This player"));
 		}
+
+		OwnSlowLeft = Own->SlowSecondsLeft();
+		OwnSlowAt = OwnSecondsLeft > 0.0 ? OwnAt - FVector2D(0.0, ChipSize.Y + ChipAbovePanel) : OwnAt;
+	}
+
+	// And stopped in something of theirs.
+	if (Combat->GetInterruptedSeconds() >= 0.0 && !Combat->IsDead())
+	{
+		InterruptedAt(World->GetRealTimeSeconds() - Combat->GetInterruptedSeconds(), WordOpacity, Break);
+		bRingBreaks = Combat->WasChargeInterrupted();
+		WordBelow = Combat->IsOverheatedNow() ? WordBelowOverheated : WordBelowCrosshair;
+	}
+
+	if ((OwnSlowLeft > 0.0) != bSaidSlowed)
+	{
+		bSaidSlowed = OwnSlowLeft > 0.0;
+		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Mark: SLOWED is %s."), bSaidSlowed ? TEXT("shown") : TEXT("no longer shown"));
+	}
+
+	if ((WordOpacity > 0.0f) != bSaidInterrupted)
+	{
+		bSaidInterrupted = WordOpacity > 0.0f;
+		UE_LOG(LogSpaceMMOBackend, Log, TEXT("Mark: INTERRUPTED is %s%s."), bSaidInterrupted ? TEXT("shown") : TEXT("no longer shown"),
+			bSaidInterrupted && bRingBreaks ? TEXT(", the ring breaking") : TEXT(""));
 	}
 
 	SayWhatChanged(NowShown);
@@ -376,25 +431,111 @@ int32 USpaceMMOMarkLayer::NativePaint(const FPaintArgs& Args, const FGeometry& G
 		}
 	}
 
-	if (OwnSecondsLeft > 0.0)
+	const auto Measured = [](const FString& Text, const FSlateFontInfo& Font)
+	{
+		return FVector2D(FSlateApplication::Get().GetRenderer()->GetFontMeasureService()->Measure(Text, Font));
+	};
+
+	const auto Chip = [&](const FVector2D& At, const FString& Says, const double SecondsLeft)
 	{
 		FSlateDrawElement::MakeBox(
-			Elements, Base, Geometry.ToPaintGeometry(ChipSize, FSlateLayoutTransform(FVector2f(OwnAt))), &ChipBrush,
+			Elements, Base, Geometry.ToPaintGeometry(ChipSize, FSlateLayoutTransform(FVector2f(At))), &ChipBrush,
 			ESlateDrawEffect::None, ChipBrush.GetTint(FWidgetStyle()));
-
-		Diamond(Elements, Base + 1, Geometry, OwnAt + FVector2D(18.0, ChipSize.Y * 0.5), 10.5, OwnSecondsLeft / FSpaceMMOPinpoint::MarkSeconds);
 
 		const auto Word = [&](const FString& Text, const FSlateFontInfo& Font, const double X, const FLinearColor& Colour)
 		{
-			const FVector2D Extent = FSlateApplication::Get().GetRenderer()->GetFontMeasureService()->Measure(Text, Font);
+			const FVector2D Extent = Measured(Text, Font);
 
 			FSlateDrawElement::MakeText(Elements, Base + 5,
-				Geometry.ToPaintGeometry(Extent, FSlateLayoutTransform(FVector2f(OwnAt + FVector2D(X, (ChipSize.Y - Extent.Y) * 0.5)))),
+				Geometry.ToPaintGeometry(Extent, FSlateLayoutTransform(FVector2f(At + FVector2D(X, (ChipSize.Y - Extent.Y) * 0.5)))),
 				Text, Font, ESlateDrawEffect::None, Colour);
 		};
 
-		Word(TEXT("MARKED"), WordFont, 34.5, SpaceMMO::Style::TextPrimary());
-		Word(SecondsLine(OwnSecondsLeft), SecondsFont, 122.0, SpaceMMO::Style::Ice());
+		Word(Says, WordFont, 34.5, SpaceMMO::Style::TextPrimary());
+		Word(SecondsLine(SecondsLeft), SecondsFont, 122.0, SpaceMMO::Style::Ice());
+	};
+
+	if (OwnSecondsLeft > 0.0)
+	{
+		Chip(OwnAt, TEXT("MARKED"), OwnSecondsLeft);
+		Diamond(Elements, Base + 1, Geometry, OwnAt + FVector2D(18.0, ChipSize.Y * 0.5), 10.5, OwnSecondsLeft / FSpaceMMOPinpoint::MarkSeconds);
+	}
+
+	if (OwnSlowLeft > 0.0)
+	{
+		Chip(OwnSlowAt, TEXT("SLOWED"), OwnSlowLeft);
+
+		// Two chevrons down.
+		for (const double Down : {-7.0, 1.0})
+		{
+			const FVector2D Tip = OwnSlowAt + FVector2D(18.0, ChipSize.Y * 0.5 + Down + 6.0);
+
+			FSlateDrawElement::MakeLines(Elements, Base + 5, Paint,
+				TArray<FVector2D>{Tip + FVector2D(-7.5, -6.0), Tip, Tip + FVector2D(7.5, -6.0)},
+				ESlateDrawEffect::None, SpaceMMO::Style::Ice(), true, 2.5f);
+		}
+	}
+
+	const FVector2D Screen = Geometry.GetLocalSize();
+
+	if (Break < 1.0f)
+	{
+		const float Edge = EdgeOpacity * (1.0f - Break);
+		const FLinearColor In = SpaceMMO::Style::Ice(0.0f);
+		const FLinearColor Out = SpaceMMO::Style::Ice(Edge);
+
+		// A gradient's stops run across for a vertical one, and down for a horizontal.
+		const auto FromEdge = [&](const FVector2D& At, const FVector2D& Size, const EOrientation Way, const bool bOutFirst)
+		{
+			const TArray<FSlateGradientStop> Stops = {
+				FSlateGradientStop(FVector2D::ZeroVector, bOutFirst ? Out : In), FSlateGradientStop(Size, bOutFirst ? In : Out)};
+
+			FSlateDrawElement::MakeGradient(
+				Elements, Base, Geometry.ToPaintGeometry(Size, FSlateLayoutTransform(FVector2f(At))), Stops, Way, ESlateDrawEffect::None);
+		};
+
+		FromEdge(FVector2D::ZeroVector, FVector2D(EdgeFromSides, Screen.Y), Orient_Vertical, true);
+		FromEdge(FVector2D(Screen.X - EdgeFromSides, 0.0), FVector2D(EdgeFromSides, Screen.Y), Orient_Vertical, false);
+		FromEdge(FVector2D::ZeroVector, FVector2D(Screen.X, EdgeFromTop), Orient_Horizontal, true);
+		FromEdge(FVector2D(0.0, Screen.Y - EdgeFromTop), FVector2D(Screen.X, EdgeFromTop), Orient_Horizontal, false);
+	}
+
+	if (Break < 1.0f && bRingBreaks)
+	{
+		// The charge's ring in four, each flying out from the crosshair the way it faced.
+		const double Flown = RingFlies * (1.0 - FMath::Square(1.0 - Break));
+
+		for (int32 Piece = 0; Piece < 4; ++Piece)
+		{
+			const double Starts = Piece * UE_DOUBLE_HALF_PI + 0.2 + 0.4 * Break;
+			const double Faces = Starts + RingPieceRadians * 0.5;
+			const FVector2D Centre = Screen * 0.5 + FVector2D(FMath::Cos(Faces), FMath::Sin(Faces)) * Flown;
+
+			TArray<FVector2D> Curve;
+
+			for (int32 Step = 0; Step <= 10; ++Step)
+			{
+				const double Way = Starts + RingPieceRadians * Step / 10.0;
+				Curve.Add(Centre + FVector2D(FMath::Cos(Way), FMath::Sin(Way)) * RingRadius);
+			}
+
+			FSlateDrawElement::MakeLines(Elements, Base + 5, Paint, Curve, ESlateDrawEffect::None,
+				FLinearColor(1.0f, 1.0f, 1.0f, 1.0f - Break), true, RingThickness);
+		}
+	}
+
+	if (WordOpacity > 0.0f)
+	{
+		static const FString Interrupted(TEXT("INTERRUPTED"));
+		const FVector2D Extent = Measured(Interrupted, InterruptedFont);
+		const FVector2D At = Screen * 0.5 + FVector2D(0.0, WordBelow) - Extent * 0.5;
+
+		// Over a dark copy of itself, so pale sand does not hide it.
+		FSlateDrawElement::MakeText(Elements, Base + 4,
+			Geometry.ToPaintGeometry(Extent, FSlateLayoutTransform(FVector2f(At + FVector2D(1.5, 1.5)))),
+			Interrupted, InterruptedFont, ESlateDrawEffect::None, Dark(0.9f * WordOpacity));
+		FSlateDrawElement::MakeText(Elements, Base + 5, Geometry.ToPaintGeometry(Extent, FSlateLayoutTransform(FVector2f(At))),
+			Interrupted, InterruptedFont, ESlateDrawEffect::None, SpaceMMO::Style::Ice(WordOpacity));
 	}
 
 	return Base + 6;

@@ -13,6 +13,7 @@
 #include "SpaceMMOBackendLog.h"
 #include "SpaceMMOGlow.h"
 #include "SpaceMMORenderOrigin.h"
+#include "SpaceMMOShockArcs.h"
 #include "UObject/ConstructorHelpers.h"
 
 namespace
@@ -153,27 +154,39 @@ ASpaceMMOBoltActor::ASpaceMMOBoltActor()
 
 uint8 ASpaceMMOBoltActor::PackLook(const bool bBeam, const double Charge)
 {
-	return bBeam ? static_cast<uint8>(1 + FMath::RoundToInt(FMath::Clamp(Charge, 0.0, 1.0) * 254.0)) : 0;
+	return bBeam ? static_cast<uint8>(2 + FMath::RoundToInt(FMath::Clamp(Charge, 0.0, 1.0) * 253.0)) : 0;
 }
 
 float ASpaceMMOBoltActor::BeamChargeOf(const uint8 Look)
 {
-	return Look == 0 ? -1.0f : static_cast<float>(Look - 1) / 254.0f;
+	return IsBeamLook(Look) ? static_cast<float>(Look - 2) / 253.0f : -1.0f;
 }
 
 FLinearColor ASpaceMMOBoltActor::GetShotColour() const
 {
-	return IsBeam() && BeamCharge >= 1.0f ? IceColour : BoltColour;
+	return bDisruptor || BeamCharge >= 1.0f ? IceColour : BoltColour;
 }
 
 double ASpaceMMOBoltActor::FlashLifeSeconds() const
 {
-	return FlashSeconds + (IsBeam() ? 0.08 * BeamCharge : 0.0);
+	return bDisruptor ? ShockSeconds : FlashSeconds + (IsBeam() ? 0.08 * BeamCharge : 0.0);
 }
 
 double ASpaceMMOBoltActor::FlashSizeCentimetres() const
 {
 	return FlashCentimetres * (IsBeam() ? 1.0 + BeamCharge : 1.0);
+}
+
+void ASpaceMMOBoltActor::LaunchDisruptor(const FSystemCoordinate& Start, const FSystemCoordinate& End,
+	const ESpaceMMOBoltEnd InEndedOn, const FVector& Normal, const FVector& Up)
+{
+	bDisruptor = true;
+
+	Arcs = NewObject<USpaceMMOShockArcs>(this, TEXT("Arcs"));
+	Arcs->SetupAttachment(RootComponent);
+	Arcs->RegisterComponent();
+
+	Launch(Start, End, InEndedOn, Normal, Up);
 }
 
 void ASpaceMMOBoltActor::LaunchBeam(const FSystemCoordinate& Start, const FSystemCoordinate& End,
@@ -211,7 +224,7 @@ void ASpaceMMOBoltActor::Launch(const FSystemCoordinate& Start, const FSystemCoo
 	// a material instance, as it was from 194 until 19 October, it was ignored and the bolt drew grey-white (SpaceMMOGlow).
 	SpaceMMO::Glow::Apply(Streak, GetShotColour());
 	SpaceMMO::Glow::Apply(Inner, GetShotColour());
-	SpaceMMO::Glow::Apply(Core, IsBeam() && BeamCharge >= 1.0f ? IceWhite : WhiteHot);
+	SpaceMMO::Glow::Apply(Core, bDisruptor || BeamCharge >= 1.0f ? IceWhite : WhiteHot);
 	SpaceMMO::Glow::Apply(Flash, WhiteHot);
 
 	Place();
@@ -400,7 +413,7 @@ void ASpaceMMOBoltActor::Land(const FVector& EndWorld, const FVector& Direction)
 	}
 
 	UE_LOG(LogSpaceMMOBackend, Log, TEXT("%s: lands on %s after %.1f m: a flash, %s%s%s."),
-		IsBeam() ? TEXT("Beam") : TEXT("Bolt"), LexToString(EndedOn), LengthMetres,
+		IsBeam() ? TEXT("Beam") : bDisruptor ? TEXT("Disruptor bolt") : TEXT("Bolt"), LexToString(EndedOn), LengthMetres,
 		Sparks != nullptr ? TEXT("sparks") : TEXT("no sparks"),
 		Dust != nullptr ? TEXT(", dust") : TEXT(""),
 		Scorch != nullptr ? *FString::Printf(TEXT(" and a scorch, %d of %d kept"), Kept, MaxScorches) : TEXT(""));
@@ -476,6 +489,43 @@ void ASpaceMMOBoltActor::PlaceBeam(const FVector& Direction)
 	SpaceMMO::Glow::SetColour(Streak, SheathColour);
 }
 
+void ASpaceMMOBoltActor::DrawArcs(const FVector& Start, const FVector& End, const double Tail, const double Travelled)
+{
+	if (Arcs == nullptr)
+	{
+		return;
+	}
+
+	const FVector Direction = (End - Start).GetSafeNormal();
+	FVector Eye = Start;
+	USpaceMMOShockArcs::EyeOf(GetWorld(), Eye);
+
+	if (!bLanded)
+	{
+		// A new shape every time it is drawn: it is gone in a fifth of a second.
+		TArray<FSpaceMMOShockArc> Round;
+
+		for (int32 Which = 0; Which < 3 && Travelled > Tail; ++Which)
+		{
+			FSpaceMMOShockArc& Arc = Round.AddDefaulted_GetRef();
+			Arc.From = Start + Direction * Tail * 100.0;
+			Arc.To = Start + Direction * Travelled * 100.0;
+			Arc.Jag = 0.09;
+		}
+
+		Arcs->Draw(Round, Eye, FMath::FloorToInt32(Elapsed * 1000.0), 1.0f);
+
+		return;
+	}
+
+	const double Since = SinceLanded();
+	const double Left = EndedOn == ESpaceMMOBoltEnd::Air ? 0.0 : FMath::Clamp(1.0 - Since / ShockSeconds, 0.0, 1.0);
+	const double Grown = 1.0 - FMath::Square(1.0 - FMath::Clamp(Since / 0.08, 0.0, 1.0));
+
+	Arcs->Draw(Left > 0.0 ? USpaceMMOShockArcs::Star(End, Eye, ShockArcs, ShockArcCentimetres * (0.3 + 0.7 * Grown))
+		: TArray<FSpaceMMOShockArc>(), Eye, FMath::FloorToInt32(Since * ShockJumpsPerSecond), static_cast<float>(Left));
+}
+
 void ASpaceMMOBoltActor::Place()
 {
 	const UWorld* World = GetWorld();
@@ -534,12 +584,21 @@ void ASpaceMMOBoltActor::Place()
 			CoreWidthCentimetres / MeshUnits, CoreWidthCentimetres / MeshUnits, Shown * 100.0 / MeshUnits));
 	}
 
+	DrawArcs(Start, End, Tail, Travelled);
+
 	// Where it landed, on anything but air: a quick flash that swells and goes from white to the shot's colour. A beam's
 	// is larger with its charge, and its exits flash with it.
 	const bool bFlashing = IsFlashing();
 	const double FlashThrough = FMath::Clamp(SinceLanded() / FlashLifeSeconds(), 0.0, 1.0);
 	const double FlashSize = FlashSizeCentimetres() * (0.4 + 0.6 * FlashThrough);
-	const FLinearColor FlashColour = FMath::Lerp(WhiteHot, GetShotColour(), static_cast<float>(FlashThrough));
+	FLinearColor FlashColour = FMath::Lerp(WhiteHot, GetShotColour(), static_cast<float>(FlashThrough));
+
+	if (bDisruptor)
+	{
+		// A glow the arcs come out of, going as they do, rather than a ball in front of them.
+		FlashColour = FMath::Lerp(IceWhite, IceColour, static_cast<float>(FlashThrough));
+		FlashColour.A = static_cast<float>(0.5 * (1.0 - FlashThrough));
+	}
 
 	Flash->SetVisibility(bFlashing);
 
